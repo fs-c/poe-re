@@ -65,6 +65,11 @@ public:
                                                            const std::vector<MemoryRegion>& regions,
                                                            std::size_t alignment = 1) const;
 
+    // `insn` is the start of an instruction whose signed 32-bit displacement is at
+    // `disp_off`. Target = insn + insn_len + disp. Example: `cmp [rip+X], rbp`.
+    [[nodiscard]] std::optional<std::uintptr_t> resolve_rip_rel32(std::uintptr_t insn, std::size_t disp_off,
+                                                                 std::size_t insn_len) const;
+
 private:
     bool finish_attach(HANDLE handle, std::uint32_t pid);
     bool resolve_main_module();

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace poe {
 
@@ -23,7 +24,23 @@ struct PlayerSnapshot {
 
 std::optional<PlayerSnapshot> read_player(const Process& proc, std::uintptr_t player_addr);
 
-// InGameState+0x2C8 → ClientInstanceSession+0xC810 → Player*
+// Session-holder AOB in .text → g_SessionHolder → session+0xC810 → Player*.
 std::optional<PlayerSnapshot> find_local_player(const Process& proc);
+std::vector<std::uintptr_t> scan_session_holder(const Process& proc);
+
+// Scans AOB once, then follows the cached globals on later refresh() calls.
+class LocalPlayerLocator {
+public:
+    void reset();
+    std::optional<PlayerSnapshot> refresh(const Process& proc);
+    [[nodiscard]] bool has_globals() const { return !session_holder_globals_.empty(); }
+
+private:
+    bool ensure_globals(const Process& proc);
+
+    std::uintptr_t image_base_ = 0;
+    std::vector<std::uintptr_t> session_holder_globals_;
+    std::vector<std::uintptr_t> the_game_globals_;
+};
 
 } // namespace poe

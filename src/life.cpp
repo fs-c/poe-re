@@ -13,8 +13,8 @@ std::optional<VitalPool> read_pool_at(const Process& proc, std::uintptr_t pool_a
 
     const auto vtable = proc.read<std::uintptr_t>(pool_addr + off::kPoolVtable);
     const auto owner = proc.read<std::uintptr_t>(pool_addr + off::kPoolOwnerLife);
-    const auto addend = proc.read<std::int32_t>(pool_addr + off::kPoolDisplayedAddend);
-    const auto scale = proc.read<float>(pool_addr + off::kPoolDisplayedScale);
+    const auto addend = proc.read<std::int32_t>(pool_addr + off::kPoolReservedFlat);
+    const auto scale = proc.read<std::int32_t>(pool_addr + off::kPoolReservedScale);
     const auto max = proc.read<std::int32_t>(pool_addr + off::kPoolMax);
     const auto current = proc.read<std::int32_t>(pool_addr + off::kPoolCurrent);
     if (!vtable || !owner || !addend || !scale || !max || !current) {
@@ -23,8 +23,8 @@ std::optional<VitalPool> read_pool_at(const Process& proc, std::uintptr_t pool_a
 
     pool.vtable = *vtable;
     pool.owner_life = *owner;
-    pool.displayed_addend = *addend;
-    pool.displayed_scale = *scale;
+    pool.reserved_flat = *addend;
+    pool.reserved_scale = *scale;
     pool.max = *max;
     pool.current = *current;
     return pool;

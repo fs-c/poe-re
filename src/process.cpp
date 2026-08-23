@@ -2,6 +2,7 @@
 #include "poe/offsets.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <tlhelp32.h>
 
 namespace poe {
@@ -114,27 +115,54 @@ bool Process::read(std::uintptr_t address, void* dst, std::size_t bytes) const {
 }
 
 std::optional<std::string> Process::read_ascii(std::uintptr_t address, std::size_t max_len) const {
-    std::string buf(max_len, '\0');
-    if (!read(address, buf.data(), max_len)) {
+    if (address == 0 || max_len == 0) {
         return std::nullopt;
     }
-    const auto n = buf.find('\0');
-    if (n != std::string::npos) {
-        buf.resize(n);
+    std::string out;
+    out.reserve(max_len);
+    char chunk[16];
+    while (out.size() < max_len) {
+        auto want = (std::min)(sizeof(chunk), max_len - out.size());
+        while (want > 0 && !read(address + out.size(), chunk, want)) {
+            want /= 2;
+        }
+        if (want == 0) {
+            return out.empty() ? std::nullopt : std::optional{out};
+        }
+        for (std::size_t i = 0; i < want; ++i) {
+            if (chunk[i] == '\0') {
+                return out;
+            }
+            out.push_back(chunk[i]);
+        }
     }
-    return buf;
+    return out;
 }
 
 std::optional<std::wstring> Process::read_utf16(std::uintptr_t address, std::size_t max_chars) const {
-    std::wstring buf(max_chars, L'\0');
-    if (!read(address, buf.data(), max_chars * sizeof(wchar_t))) {
+    if (address == 0 || max_chars == 0) {
         return std::nullopt;
     }
-    const auto n = buf.find(L'\0');
-    if (n != std::wstring::npos) {
-        buf.resize(n);
+    std::wstring out;
+    out.reserve(max_chars);
+    wchar_t chunk[16];
+    while (out.size() < max_chars) {
+        auto want = (std::min)(std::size_t{16}, max_chars - out.size());
+        while (want > 0 &&
+               !read(address + out.size() * sizeof(wchar_t), chunk, want * sizeof(wchar_t))) {
+            want /= 2;
+        }
+        if (want == 0) {
+            return out.empty() ? std::nullopt : std::optional{out};
+        }
+        for (std::size_t i = 0; i < want; ++i) {
+            if (chunk[i] == L'\0') {
+                return out;
+            }
+            out.push_back(chunk[i]);
+        }
     }
-    return buf;
+    return out;
 }
 
 bool Process::pointer_in_image(std::uintptr_t p) const {
@@ -265,6 +293,16 @@ std::vector<std::uintptr_t> Process::find_pattern(const BytePattern& pattern,
         }
     }
     return hits;
+}
+
+std::optional<std::uintptr_t> Process::resolve_rip_rel32(std::uintptr_t insn, std::size_t disp_off,
+                                                         std::size_t insn_len) const {
+    const auto disp = read<std::int32_t>(insn + disp_off);
+    if (!disp) {
+        return std::nullopt;
+    }
+    return static_cast<std::uintptr_t>(static_cast<std::intptr_t>(insn) + static_cast<std::intptr_t>(insn_len) +
+                                       *disp);
 }
 
 } // namespace poe

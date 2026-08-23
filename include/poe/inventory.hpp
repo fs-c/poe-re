@@ -1,5 +1,6 @@
 #pragma once
 
+#include "poe/handle.hpp"
 #include "poe/offsets.hpp"
 #include "poe/process.hpp"
 
@@ -12,7 +13,9 @@ namespace poe {
 struct InventorySlot {
     std::uint8_t type_id = 0;
     std::uintptr_t address = 0;
+    std::uintptr_t inventory = 0;
     std::int32_t payload_tag = 0;
+    std::uintptr_t inner = 0;
 };
 
 struct InventoriesSnapshot {
@@ -22,6 +25,16 @@ struct InventoriesSnapshot {
     std::vector<InventorySlot> slots;
 };
 
+struct InventoryItem {
+    int slot_index = -1;
+    int grid_x = -1;
+    int grid_y = -1;
+    std::uintptr_t entity = 0;
+};
+
 std::optional<InventoriesSnapshot> read_inventories(const Process& proc, std::uintptr_t inventories_addr);
+std::optional<std::uintptr_t> get_inventories_component(const Process& proc, const GameObjectHandle& handle);
+std::optional<InventorySlot> find_inventory_slot(const InventoriesSnapshot& snap, std::uint8_t type_id);
+std::vector<InventoryItem> read_inventory_items(const Process& proc, std::uintptr_t inventory_obj);
 
 } // namespace poe

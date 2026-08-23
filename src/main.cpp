@@ -1,3 +1,4 @@
+#include "poe/flask.hpp"
 #include "poe/inventory.hpp"
 #include "poe/life.hpp"
 #include "poe/offsets.hpp"
@@ -22,6 +23,7 @@ void print_usage() {
         << "Uses PROCESS_VM_READ only. Does not write memory or inject code.\n\n"
         << "Usage:\n"
         << "  poe-memdump [opts] player\n"
+        << "  poe-memdump [opts] flasks\n"
         << "  poe-memdump [opts] scan [--min-life N]\n"
         << "  poe-memdump [opts] life <hex-addr>\n"
         << "  poe-memdump [opts] watch <hex-addr> [--ms N]\n"
@@ -32,7 +34,7 @@ void print_usage() {
         << "  --exe NAME    Process exe (default: PathOfExileSteam.exe)\n"
         << "  --min-life N  Hide Life candidates with max life below N\n"
         << "  --ms N        Watch refresh interval (default 500)\n"
-        << "  --raw         Hex-dump the Life object (life/watch/player)\n";
+        << "  --raw         Hex-dump Life (life/watch/player) or flask inventory (flasks)\n";
 }
 
 std::uintptr_t parse_addr(std::string_view s) {
@@ -49,9 +51,9 @@ std::uintptr_t parse_addr(std::string_view s) {
 
 void print_pool(const char* name, const poe::VitalPool& pool, std::uintptr_t image_base) {
     const auto vtable_rva = pool.vtable >= image_base ? pool.vtable - image_base : 0;
-    std::printf("  %-5s  %7d / %-7d  ratio=%5.1f%%  vtable=0x%llX (rva 0x%llX)\n", name, pool.current,
-                pool.max, pool.ratio() * 100.0, static_cast<unsigned long long>(pool.vtable),
-                static_cast<unsigned long long>(vtable_rva));
+    std::printf("  %-5s  %7d / %-7d  unused=%-7d  reserved=%-7d  ratio=%5.1f%%  vtable=0x%llX (rva 0x%llX)\n",
+                name, pool.current, pool.max, pool.unused(), pool.reserved(), pool.ratio() * 100.0,
+                static_cast<unsigned long long>(pool.vtable), static_cast<unsigned long long>(vtable_rva));
 }
 
 void print_life(const poe::Process& proc, const poe::LifeSnapshot& snap, bool raw) {
@@ -94,6 +96,39 @@ void print_player(const poe::Process& proc, const poe::PlayerSnapshot& snap, boo
         print_life(proc, *snap.life, raw);
     } else {
         std::printf("  life                <unreadable>\n");
+    }
+}
+
+void print_flasks(const poe::Process& proc, const poe::FlaskBarSnapshot& snap, bool raw) {
+    std::printf("Flasks  source=%s  inventories=0x%llX  inventory=0x%llX  tree=0x%llX\n",
+                snap.source ? snap.source : "?", static_cast<unsigned long long>(snap.inventories),
+                static_cast<unsigned long long>(snap.inventory),
+                static_cast<unsigned long long>(snap.item_tree));
+    for (const auto& slot : snap.slots) {
+        if (!slot.occupied) {
+            std::printf("  [%d] empty\n", slot.index + 1);
+            continue;
+        }
+        const char* kind = slot.tincture ? "tincture" : "flask";
+        const char* name = slot.name.empty() ? kind : slot.name.c_str();
+        std::printf("  [%d] %s  charges %d/%d  per_use=%d  uses=%d\n", slot.index + 1, name, slot.current,
+                    slot.max, slot.per_use, slot.uses);
+        std::printf("       item=0x%llX  flask=0x%llX  charges=0x%llX\n",
+                    static_cast<unsigned long long>(slot.item), static_cast<unsigned long long>(slot.flask),
+                    static_cast<unsigned long long>(slot.charges));
+    }
+    if (raw && snap.inventory != 0) {
+        std::vector<std::uint8_t> bytes(0x1C0);
+        if (proc.read(snap.inventory, bytes.data(), bytes.size())) {
+            std::printf("  inventory raw +0x000..+0x1BF:\n");
+            for (std::size_t i = 0; i < bytes.size(); i += 16) {
+                std::printf("    +%03zX  ", i);
+                for (std::size_t j = 0; j < 16 && i + j < bytes.size(); ++j) {
+                    std::printf("%02X ", bytes[i + j]);
+                }
+                std::printf("\n");
+            }
+        }
     }
 }
 
@@ -159,6 +194,36 @@ int cmd_statics(const poe::Process& proc) {
     if (ctor_hits.empty()) {
         rc = 1;
     }
+
+    const auto session_hits = poe::scan_session_holder(proc);
+    std::printf("Session-holder AOB:       %zu hit(s)%s\n", session_hits.size(),
+                session_hits.size() == 1 ? "" : "  MISMATCH");
+    if (session_hits.size() != 1) {
+        rc = 1;
+    }
+
+    const struct {
+        const char* name;
+        std::uint64_t rva;
+        const char* expected;
+    } ascii_names[] = {
+        {"Inventories", poe::off::kInventoriesTypeNameRva, "Inventories"},
+        {"Flask", poe::off::kFlaskTypeNameRva, "Flask"},
+        {"Charges", poe::off::kChargesTypeNameRva, "Charges"},
+        {"Tincture", poe::off::kTinctureTypeNameRva, "Tincture"},
+        {"Mods", poe::off::kModsTypeNameRva, "Mods"},
+        {"Base", poe::off::kBaseTypeNameRva, "Base"},
+    };
+    for (const auto& n : ascii_names) {
+        const auto text = proc.read_ascii(proc.rva_to_va(n.rva), 16);
+        const bool ok = text && *text == n.expected;
+        std::printf("%-12s type name RVA 0x%llX -> \"%s\"  %s\n", n.name,
+                    static_cast<unsigned long long>(n.rva), text ? text->c_str() : "<unreadable>",
+                    ok ? "MATCH" : "MISMATCH");
+        if (!ok) {
+            rc = 1;
+        }
+    }
     return rc;
 }
 
@@ -169,6 +234,58 @@ int cmd_player(const poe::Process& proc, bool raw) {
         return 1;
     }
     print_player(proc, *snap, raw);
+    if (const auto flasks = poe::read_flask_bar(proc, snap->handle, snap->session)) {
+        std::printf("\n");
+        print_flasks(proc, *flasks, raw);
+    } else {
+        std::printf("  flasks              <unreadable>\n");
+    }
+    return 0;
+}
+
+int cmd_flasks(const poe::Process& proc, bool raw) {
+    const auto player = poe::find_local_player(proc);
+    if (!player) {
+        std::cerr << "No local player. Are you in an instance?\n";
+        return 1;
+    }
+    const auto snap = poe::read_flask_bar(proc, player->handle, player->session);
+    if (!snap) {
+        std::cerr << "Could not read the flask bar.\n";
+        return 1;
+    }
+    print_flasks(proc, *snap, raw);
+    if (raw && player->session != 0) {
+        const auto cache = player->session + poe::off::kSessionInventoryCache;
+        const auto begin = proc.read<std::uintptr_t>(cache + poe::off::kSessionInvMapBegin);
+        const auto end = proc.read<std::uintptr_t>(cache + poe::off::kSessionInvMapEnd);
+        std::printf("  session=0x%llX  cache=0x%llX\n", static_cast<unsigned long long>(player->session),
+                    static_cast<unsigned long long>(cache));
+        if (begin && end && *end >= *begin) {
+            const auto bytes = *end - *begin;
+            const auto count =
+                poe::off::kSessionInvMapStride ? bytes / poe::off::kSessionInvMapStride : 0;
+            std::printf("  session inv map begin=0x%llX end=0x%llX count=%llu\n",
+                        static_cast<unsigned long long>(*begin), static_cast<unsigned long long>(*end),
+                        static_cast<unsigned long long>(count));
+            const auto n = count > 32 ? 32 : count;
+            for (std::uint64_t i = 0; i < n; ++i) {
+                const auto entry = *begin + i * poe::off::kSessionInvMapStride;
+                const auto key = proc.read<std::uint32_t>(entry + poe::off::kSessionInvMapKey);
+                const auto inv = proc.read<std::uintptr_t>(entry + poe::off::kSessionInvMapPtr);
+                std::int32_t type = -1;
+                if (inv && *inv != 0) {
+                    if (const auto t = proc.read<std::int32_t>(*inv + poe::off::kInventoryTypeId)) {
+                        type = *t;
+                    }
+                }
+                std::printf("    [%llu] key=%u inv=0x%llX type=%d\n", static_cast<unsigned long long>(i),
+                            key ? *key : 0u, static_cast<unsigned long long>(inv ? *inv : 0), type);
+            }
+        } else {
+            std::printf("  session inv map unreadable\n");
+        }
+    }
     return 0;
 }
 
@@ -221,8 +338,9 @@ int cmd_inventories(const poe::Process& proc, std::uintptr_t addr) {
                 snap->slots.size());
     for (std::size_t i = 0; i < snap->slots.size(); ++i) {
         const auto& s = snap->slots[i];
-        std::printf("  [%02zu] type=%3u  payload_tag=%d  slot=0x%llX\n", i, s.type_id, s.payload_tag,
-                    static_cast<unsigned long long>(s.address));
+        std::printf("  [%02zu] type=%3u  payload_tag=%d  slot=0x%llX  inv=0x%llX  inner=0x%llX\n", i, s.type_id,
+                    s.payload_tag, static_cast<unsigned long long>(s.address),
+                    static_cast<unsigned long long>(s.inventory), static_cast<unsigned long long>(s.inner));
     }
     return 0;
 }
@@ -300,6 +418,9 @@ int main(int argc, char** argv) {
     }
     if (cmd == "player") {
         return cmd_player(proc, raw);
+    }
+    if (cmd == "flasks") {
+        return cmd_flasks(proc, raw);
     }
     if (cmd == "scan") {
         return cmd_scan(proc, min_life, raw);

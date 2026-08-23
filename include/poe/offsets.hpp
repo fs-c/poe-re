@@ -14,8 +14,14 @@ inline constexpr std::uint64_t kGhidraImageBase = 0x140000000ull;
 inline constexpr std::uint64_t kComponentTypeNamesRva = 0x2FDADE0ull;
 
 // FindComponentTypeInMap keys are the addresses of these literals, not the text.
-inline constexpr std::uint64_t kLifeTypeNameRva = 0x35A4D0Cull;   // "Life"
-inline constexpr std::uint64_t kPlayerTypeNameRva = 0x301BC18ull; // "Player"
+inline constexpr std::uint64_t kLifeTypeNameRva = 0x35A4D0Cull;         // "Life"
+inline constexpr std::uint64_t kPlayerTypeNameRva = 0x301BC18ull;       // "Player"
+inline constexpr std::uint64_t kInventoriesTypeNameRva = 0x359A618ull;  // "Inventories"
+inline constexpr std::uint64_t kFlaskTypeNameRva = 0x3636EBCull;        // "Flask"
+inline constexpr std::uint64_t kChargesTypeNameRva = 0x3637068ull;      // "Charges"
+inline constexpr std::uint64_t kTinctureTypeNameRva = 0x3636FA8ull;     // "Tincture"
+inline constexpr std::uint64_t kModsTypeNameRva = 0x35DCC84ull;         // "Mods" (GetModsComponent 0x14013F800)
+inline constexpr std::uint64_t kBaseTypeNameRva = 0x35DD380ull;         // "Base" (GetBaseComponent 0x140140C30)
 
 // ConstructLifeComponent (0x141E65780)
 inline constexpr std::uint64_t kLifeVtableRva = 0x35A45F8ull;
@@ -46,8 +52,12 @@ inline constexpr std::uint32_t kLifePoolEs = 0x210;
 
 inline constexpr std::uint32_t kPoolVtable = 0x00;
 inline constexpr std::uint32_t kPoolOwnerLife = 0x08;
-inline constexpr std::uint32_t kPoolDisplayedAddend = 0x10;
-inline constexpr std::uint32_t kPoolDisplayedScale = 0x14;
+// GetVitalPoolDisplayedValue (0x1401F1590): reserved = flat + max * scale / 10000.
+// Scale is int32 (not float); 50% reservation → 5000. HUD reserved overlay uses this.
+inline constexpr std::uint32_t kPoolReservedFlat = 0x10;
+inline constexpr std::uint32_t kPoolReservedScale = 0x14;
+inline constexpr std::uint32_t kPoolDisplayedAddend = kPoolReservedFlat;
+inline constexpr std::uint32_t kPoolDisplayedScale = kPoolReservedScale;
 inline constexpr std::uint32_t kPoolMax = 0x2C;
 inline constexpr std::uint32_t kPoolCurrent = 0x30;
 
@@ -65,8 +75,35 @@ inline constexpr std::uint64_t kInGameStateAllocSize = 0x10A0ull;
 inline constexpr std::uint32_t kInGameStateAllocSizeField = 0x08;
 inline constexpr std::uint32_t kInGameStateSession = 0x2C8; // ClientInstanceSession*
 
+// GetOrCreateSessionHolder (0x1400F35B0):
+//   cmp qword ptr [rip+g_SessionHolder], rbp
+//   jnz already
+//   mov ecx, 0x360
+// Unique in .text. RIP-rel at +3 of the first insn (len 7) → g_SessionHolder.
+inline constexpr std::string_view kSessionHolderAob =
+    "48 39 2D ?? ?? ?? ?? 0F 85 ?? ?? ?? ?? B9 60 03 00 00";
+inline constexpr std::uint32_t kRipRelCmpDisp = 3;
+inline constexpr std::uint32_t kRipRelCmpLen = 7;
+inline constexpr std::uint32_t kSessionHolderSession = 0x348; // ClientInstanceSession*
+
+// GetOrCreateTheGame (0x1400F2600): same cmp/jnz shape, alloc size 0x130.
+// *g_TheGame + 0x88 → GameStateController*; controller+0x978 → InGameState*.
+inline constexpr std::string_view kTheGameAob =
+    "48 39 2D ?? ?? ?? ?? 0F 85 ?? ?? ?? ?? B9 30 01 00 00";
+inline constexpr std::uint32_t kTheGameStateController = 0x88;
+inline constexpr std::uint32_t kGameStateControllerInGameState = 0x978;
+
 // ClientInstanceSession_GetLocalPlayer (0x1400F3450): return *(this + 0xC810)
 inline constexpr std::uint32_t kSessionLocalPlayer = 0xC810;
+
+// FlaskBar (BindFlaskBarToSession 0x14029D610): session-side inventory cache.
+// Container at +0xC890, sorted (key, shared_ptr) entries at +0x168/+0x170, stride 0x18.
+inline constexpr std::uint32_t kSessionInventoryCache = 0xC890;
+inline constexpr std::uint32_t kSessionInvMapBegin = 0x168;
+inline constexpr std::uint32_t kSessionInvMapEnd = 0x170;
+inline constexpr std::uint32_t kSessionInvMapStride = 0x18;
+inline constexpr std::uint32_t kSessionInvMapKey = 0x00;
+inline constexpr std::uint32_t kSessionInvMapPtr = 0x08;
 
 // Inventories component
 inline constexpr std::uint32_t kInventoriesSlotBegin = 0xC8;
@@ -74,5 +111,57 @@ inline constexpr std::uint32_t kInventoriesSlotEnd = 0xD0;
 inline constexpr std::uint32_t kInventorySlotStride = 0x88;
 inline constexpr std::uint32_t kInventorySlotType = 0x00;
 inline constexpr std::uint32_t kInventorySlotPayload = 0x08;
+inline constexpr std::uint32_t kInventoryInner = 0x18; // pointer to grid/item container
+
+// FlaskBar inventory: Inventories.dat Flask / Flask1, type 0x0B. Five slots.
+inline constexpr std::uint8_t kInventoryTypeFlask = 0x0B;
+inline constexpr std::uint32_t kFlaskBarSlots = 5;
+
+// Session/inner inventory object used by FlaskBar
+inline constexpr std::uint32_t kInventoryTypeId = 0x144;
+inline constexpr std::uint32_t kInventoryItemTree = 0x188;
+inline constexpr std::uint32_t kInventoryItemCount = 0x190;
+
+// MSVC std::map node (item tree at +0x188).
+// pair<GridPos, Holder*>: key.x/y at +0x20/+0x24, holder* at +0x28.
+// FlaskBar_UpdateSlotFromItem reads slot from holder+8, not from the node.
+inline constexpr std::uint32_t kTreeLeft = 0x00;
+inline constexpr std::uint32_t kTreeParent = 0x08;
+inline constexpr std::uint32_t kTreeRight = 0x10;
+inline constexpr std::uint32_t kTreeIsNil = 0x19;
+inline constexpr std::uint32_t kTreeKeyX = 0x20;
+inline constexpr std::uint32_t kTreeKeyY = 0x24;
+inline constexpr std::uint32_t kTreeHolderPtr = 0x28;
+inline constexpr std::uint32_t kInvHolderItem = 0x00;
+inline constexpr std::uint32_t kInvHolderSlot = 0x08;
+
+// Inner grid: std::vector of slot entries (scanned; 5 flasks).
+inline constexpr std::uint32_t kInventoryGridVecBegin = 0x30;
+inline constexpr std::uint32_t kInventoryGridVecEnd = 0x38;
+
+// Charges component (GetChargesComponent 0x1402BA7B0)
+inline constexpr std::uint32_t kChargesStats = 0x10;
+inline constexpr std::uint32_t kChargesCurrent = 0x18;
+inline constexpr std::uint32_t kChargesStatsMax = 0x10;
+inline constexpr std::uint32_t kChargesStatsPerUse = 0x18;
+
+// Flask component (GetFlaskComponent 0x1402BA740)
+inline constexpr std::uint32_t kFlaskTypePtr = 0x28;
+inline constexpr std::uint32_t kFlaskTypeKind = 0x10;
+
+// Base component (GetBaseComponent 0x140140C30)
+// +0x10 → BaseInfo. Display name is BaseInfo+0x48 (wchar_t*).
+// inner+0x68 → packed BaseItemTypes row; row+0x20 is the same name; row+0xA0 is often empty.
+inline constexpr std::uint32_t kBaseInner = 0x10;
+inline constexpr std::uint32_t kBaseInfoNamePtr = 0x48;
+inline constexpr std::uint32_t kBaseInnerRow = 0x68;
+inline constexpr std::uint32_t kBaseInfoMetadataPtr = 0x80;
+inline constexpr std::uint32_t kBaseItemTypeNamePtr = 0x20;
+
+// Mods component: after FlaskBar runs, +0x2E2 means display wstring at +0x38 is filled
+inline constexpr std::uint32_t kModsNameReady = 0x2E2;
+inline constexpr std::uint32_t kModsDisplayName = 0x38;
+inline constexpr std::uint32_t kModsDisplayNameSize = 0x50;
+inline constexpr std::uint32_t kModsDisplayNameCap = 0x58;
 
 } // namespace poe::off
