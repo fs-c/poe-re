@@ -17,6 +17,7 @@ inline constexpr std::uint64_t kComponentTypeNamesRva = 0x2FDADE0ull;
 inline constexpr std::uint64_t kLifeTypeNameRva = 0x35A4D0Cull;         // "Life"
 inline constexpr std::uint64_t kPlayerTypeNameRva = 0x301BC18ull;       // "Player"
 inline constexpr std::uint64_t kInventoriesTypeNameRva = 0x359A618ull;  // "Inventories"
+inline constexpr std::uint64_t kBuffsTypeNameRva = 0x359A3E0ull;        // "Buffs" (GetBuffsComponent 0x1401EB240)
 inline constexpr std::uint64_t kFlaskTypeNameRva = 0x3636EBCull;        // "Flask"
 inline constexpr std::uint64_t kChargesTypeNameRva = 0x3637068ull;      // "Charges"
 inline constexpr std::uint64_t kTinctureTypeNameRva = 0x3636FA8ull;     // "Tincture"
@@ -163,5 +164,29 @@ inline constexpr std::uint32_t kModsNameReady = 0x2E2;
 inline constexpr std::uint32_t kModsDisplayName = 0x38;
 inline constexpr std::uint32_t kModsDisplayNameSize = 0x50;
 inline constexpr std::uint32_t kModsDisplayNameCap = 0x58;
+
+// Buffs component (GetBuffsComponent 0x1401EB240, DumpBuffsComponent 0x141E10120).
+// std::vector<Buff*> of active status effects.
+inline constexpr std::uint32_t kBuffsListBegin = 0x160;
+inline constexpr std::uint32_t kBuffsListEnd = 0x168;
+inline constexpr std::uint32_t kBuffsListCap = 0x170;
+inline constexpr std::uint32_t kBuffsScanBytes = 0x180;
+
+// Buff instance (DumpBuff 0x141E10220). Definition handle is {row*, loader*} at +0x08.
+inline constexpr std::uint32_t kBuffDefinition = 0x08;
+inline constexpr std::uint32_t kBuffLoader = 0x10;
+inline constexpr std::uint32_t kBuffMaxTime = 0x18;     // float seconds (after 16-byte definition handle)
+inline constexpr std::uint32_t kBuffTimer = 0x1C;       // float seconds remaining
+inline constexpr std::uint32_t kBuffSourceId = 0x28;    // int32, compared to entity+0x88
+inline constexpr std::uint32_t kBuffCharges = 0x40;     // uint16, printed by DumpBuff
+inline constexpr std::uint32_t kBuffFlags = 0xD0;
+inline constexpr std::uint8_t kBuffFlagHidden = 0x10;   // HUD / dump skip subsequent entries
+inline constexpr std::uint32_t kBuffMagnitudesBegin = 0x130;
+inline constexpr std::uint32_t kBuffMagnitudesEnd = 0x138;
+inline constexpr std::uint32_t kBuffScanBytes = 0x140;
+
+// BuffDefinitions.dat row (size 0x13A). First pointer is the Id string.
+inline constexpr std::uint32_t kBuffDefNamePtr = 0x00;
+inline constexpr std::uint32_t kBuffDefInvisible = 0x10; // HUD skips the icon if non-zero
 
 } // namespace poe::off

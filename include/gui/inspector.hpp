@@ -1,5 +1,6 @@
 #pragma once
 
+#include "poe/buffs.hpp"
 #include "poe/flask.hpp"
 #include "poe/player.hpp"
 #include "poe/process.hpp"
@@ -29,6 +30,7 @@ private:
     std::string status_ = "Waiting for Path of Exile…";
     std::optional<poe::PlayerSnapshot> player_;
     std::optional<poe::FlaskBarSnapshot> flasks_;
+    std::optional<poe::BuffsSnapshot> buffs_;
     std::chrono::steady_clock::time_point next_attach_{};
     std::chrono::steady_clock::time_point next_poll_{};
     std::chrono::steady_clock::time_point next_aob_{};

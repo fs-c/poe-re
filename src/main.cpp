@@ -1,3 +1,4 @@
+#include "poe/buffs.hpp"
 #include "poe/flask.hpp"
 #include "poe/inventory.hpp"
 #include "poe/life.hpp"
@@ -24,6 +25,7 @@ void print_usage() {
         << "Usage:\n"
         << "  poe-memdump [opts] player\n"
         << "  poe-memdump [opts] flasks\n"
+        << "  poe-memdump [opts] buffs\n"
         << "  poe-memdump [opts] scan [--min-life N]\n"
         << "  poe-memdump [opts] life <hex-addr>\n"
         << "  poe-memdump [opts] watch <hex-addr> [--ms N]\n"
@@ -34,7 +36,7 @@ void print_usage() {
         << "  --exe NAME    Process exe (default: PathOfExileSteam.exe)\n"
         << "  --min-life N  Hide Life candidates with max life below N\n"
         << "  --ms N        Watch refresh interval (default 500)\n"
-        << "  --raw         Hex-dump Life (life/watch/player) or flask inventory (flasks)\n";
+        << "  --raw         Hex-dump Life, flask inventory, or Buffs component\n";
 }
 
 std::uintptr_t parse_addr(std::string_view s) {
@@ -132,6 +134,57 @@ void print_flasks(const poe::Process& proc, const poe::FlaskBarSnapshot& snap, b
     }
 }
 
+void print_buffs(const poe::Process& proc, const poe::BuffsSnapshot& snap, bool raw) {
+    std::printf("Buffs @ 0x%llX  count=%zu\n", static_cast<unsigned long long>(snap.address),
+                snap.buffs.size());
+    for (std::size_t i = 0; i < snap.buffs.size(); ++i) {
+        const auto& b = snap.buffs[i];
+        const char* name = b.name.empty() ? "<unnamed>" : b.name.c_str();
+        std::printf("  [%zu] %s", i, name);
+        if (b.charges > 1) {
+            std::printf("  x%u", b.charges);
+        }
+        if (b.timed()) {
+            std::printf("  %.1f/%.1fs", b.timer, b.max_time);
+        } else if (b.max_time > 0.05f) {
+            std::printf("  max=%.1fs", b.max_time);
+        }
+        if (b.hidden) {
+            std::printf("  hidden");
+        }
+        if (b.invisible) {
+            std::printf("  invisible");
+        }
+        std::printf("\n");
+        std::printf("       buff=0x%llX  def=0x%llX  source=%d  flags=0x%02X",
+                    static_cast<unsigned long long>(b.address), static_cast<unsigned long long>(b.definition),
+                    b.source_id, b.flags);
+        if (!b.magnitudes.empty()) {
+            std::printf("  mag=");
+            for (std::size_t m = 0; m < b.magnitudes.size(); ++m) {
+                if (m != 0) {
+                    std::printf(",");
+                }
+                std::printf("%d", b.magnitudes[m]);
+            }
+        }
+        std::printf("\n");
+    }
+    if (raw && snap.address != 0) {
+        std::vector<std::uint8_t> bytes(poe::off::kBuffsScanBytes);
+        if (proc.read(snap.address, bytes.data(), bytes.size())) {
+            std::printf("  component raw +0x000..+0x17F:\n");
+            for (std::size_t i = 0; i < bytes.size(); i += 16) {
+                std::printf("    +%03zX  ", i);
+                for (std::size_t j = 0; j < 16 && i + j < bytes.size(); ++j) {
+                    std::printf("%02X ", bytes[i + j]);
+                }
+                std::printf("\n");
+            }
+        }
+    }
+}
+
 bool attach(poe::Process& proc, std::uint32_t pid, const std::wstring& exe) {
     if (pid != 0) {
         if (!proc.attach_by_pid(pid)) {
@@ -208,6 +261,7 @@ int cmd_statics(const poe::Process& proc) {
         const char* expected;
     } ascii_names[] = {
         {"Inventories", poe::off::kInventoriesTypeNameRva, "Inventories"},
+        {"Buffs", poe::off::kBuffsTypeNameRva, "Buffs"},
         {"Flask", poe::off::kFlaskTypeNameRva, "Flask"},
         {"Charges", poe::off::kChargesTypeNameRva, "Charges"},
         {"Tincture", poe::off::kTinctureTypeNameRva, "Tincture"},
@@ -239,6 +293,12 @@ int cmd_player(const poe::Process& proc, bool raw) {
         print_flasks(proc, *flasks, raw);
     } else {
         std::printf("  flasks              <unreadable>\n");
+    }
+    if (const auto buffs = poe::read_buffs(proc, snap->handle)) {
+        std::printf("\n");
+        print_buffs(proc, *buffs, raw);
+    } else {
+        std::printf("  buffs               <unreadable>\n");
     }
     return 0;
 }
@@ -286,6 +346,21 @@ int cmd_flasks(const poe::Process& proc, bool raw) {
             std::printf("  session inv map unreadable\n");
         }
     }
+    return 0;
+}
+
+int cmd_buffs(const poe::Process& proc, bool raw) {
+    const auto player = poe::find_local_player(proc);
+    if (!player) {
+        std::cerr << "No local player. Are you in an instance?\n";
+        return 1;
+    }
+    const auto snap = poe::read_buffs(proc, player->handle);
+    if (!snap) {
+        std::cerr << "Could not read Buffs.\n";
+        return 1;
+    }
+    print_buffs(proc, *snap, raw);
     return 0;
 }
 
@@ -421,6 +496,9 @@ int main(int argc, char** argv) {
     }
     if (cmd == "flasks") {
         return cmd_flasks(proc, raw);
+    }
+    if (cmd == "buffs") {
+        return cmd_buffs(proc, raw);
     }
     if (cmd == "scan") {
         return cmd_scan(proc, min_life, raw);

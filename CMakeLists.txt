@@ -13,6 +13,7 @@ add_library(libpoe STATIC
     src/player.cpp
     src/inventory.cpp
     src/flask.cpp
+    src/buffs.cpp
 )
 target_include_directories(libpoe PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(libpoe PUBLIC cxx_std_20)

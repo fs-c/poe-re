@@ -79,6 +79,7 @@ void Inspector::try_attach() {
         locator_.reset();
         player_.reset();
         flasks_.reset();
+        buffs_.reset();
         next_poll_ = {};
         next_aob_ = {};
         return;
@@ -106,10 +107,12 @@ void Inspector::poll() {
     player_ = locator_.refresh(proc_);
     if (!player_) {
         flasks_.reset();
+        buffs_.reset();
         status_ = "Attached — not in an instance";
         return;
     }
     flasks_ = poe::read_flask_bar(proc_, player_->handle, player_->session);
+    buffs_ = poe::read_buffs(proc_, player_->handle);
     status_ = "In instance";
 }
 
@@ -122,6 +125,7 @@ void Inspector::tick() {
             locator_.reset();
             player_.reset();
             flasks_.reset();
+            buffs_.reset();
             next_aob_ = {};
             status_ = "Process closed — waiting…";
         }
@@ -172,35 +176,69 @@ void Inspector::draw() {
     ImGui::TextUnformatted("Flasks");
     if (!flasks_) {
         ImGui::TextDisabled("Flask bar unreadable");
-        ImGui::End();
-        return;
+    } else {
+        for (const auto& slot : flasks_->slots) {
+            ImGui::PushID(slot.index);
+            if (!slot.occupied) {
+                ImGui::TextDisabled("[%d] empty", slot.index + 1);
+                ImGui::PopID();
+                continue;
+            }
+            const char* kind = slot.tincture ? "tincture" : "flask";
+            if (!slot.name.empty()) {
+                ImGui::Text("[%d] %s", slot.index + 1, slot.name.c_str());
+            } else {
+                ImGui::Text("[%d] %s", slot.index + 1, kind);
+            }
+            char overlay[80];
+            if (slot.max > 0) {
+                std::snprintf(overlay, sizeof(overlay), "%d / %d  (%d uses, %d/use)", slot.current, slot.max,
+                              slot.uses, slot.per_use);
+            } else {
+                std::snprintf(overlay, sizeof(overlay), "%d charges", slot.current);
+            }
+            const float ratio = slot.max > 0 ? static_cast<float>(slot.current) / static_cast<float>(slot.max) : 0.0f;
+            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.82f, 0.62f, 0.18f, 1.0f));
+            ImGui::ProgressBar(ratio, ImVec2(-1.0f, 0.0f), overlay);
+            ImGui::PopStyleColor();
+            ImGui::PopID();
+        }
     }
 
-    for (const auto& slot : flasks_->slots) {
-        ImGui::PushID(slot.index);
-        if (!slot.occupied) {
-            ImGui::TextDisabled("[%d] empty", slot.index + 1);
+    ImGui::Separator();
+    ImGui::TextUnformatted("Status effects");
+    if (!buffs_) {
+        ImGui::TextDisabled("Buffs unreadable");
+    } else if (buffs_->buffs.empty()) {
+        ImGui::TextDisabled("None");
+    } else {
+        int shown = 0;
+        for (std::size_t i = 0; i < buffs_->buffs.size(); ++i) {
+            const auto& b = buffs_->buffs[i];
+            if (b.hidden || b.invisible) {
+                continue;
+            }
+            ImGui::PushID(static_cast<int>(i));
+            const char* name = b.name.empty() ? "<unnamed>" : b.name.c_str();
+            if (b.charges > 1) {
+                ImGui::Text("%s  x%u", name, b.charges);
+            } else {
+                ImGui::TextUnformatted(name);
+            }
+            if (b.timed()) {
+                char overlay[48];
+                std::snprintf(overlay, sizeof(overlay), "%.1f / %.1fs", b.timer, b.max_time);
+                const float ratio = b.max_time > 0.0f ? b.timer / b.max_time : 0.0f;
+                ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.55f, 0.72f, 0.38f, 1.0f));
+                ImGui::ProgressBar(ratio, ImVec2(-1.0f, 0.0f), overlay);
+                ImGui::PopStyleColor();
+            }
             ImGui::PopID();
-            continue;
+            ++shown;
         }
-        const char* kind = slot.tincture ? "tincture" : "flask";
-        if (!slot.name.empty()) {
-            ImGui::Text("[%d] %s", slot.index + 1, slot.name.c_str());
-        } else {
-            ImGui::Text("[%d] %s", slot.index + 1, kind);
+        if (shown == 0) {
+            ImGui::TextDisabled("None visible");
         }
-        char overlay[80];
-        if (slot.max > 0) {
-            std::snprintf(overlay, sizeof(overlay), "%d / %d  (%d uses, %d/use)", slot.current, slot.max,
-                          slot.uses, slot.per_use);
-        } else {
-            std::snprintf(overlay, sizeof(overlay), "%d charges", slot.current);
-        }
-        const float ratio = slot.max > 0 ? static_cast<float>(slot.current) / static_cast<float>(slot.max) : 0.0f;
-        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.82f, 0.62f, 0.18f, 1.0f));
-        ImGui::ProgressBar(ratio, ImVec2(-1.0f, 0.0f), overlay);
-        ImGui::PopStyleColor();
-        ImGui::PopID();
     }
 
     ImGui::End();
