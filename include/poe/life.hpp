@@ -1,0 +1,57 @@
+#pragma once
+
+#include "poe/offsets.hpp"
+#include "poe/pattern.hpp"
+#include "poe/process.hpp"
+
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+namespace poe {
+
+struct VitalPool {
+    std::uintptr_t address = 0;
+    std::uintptr_t vtable = 0;
+    std::uintptr_t owner_life = 0;
+    std::int32_t displayed_addend = 0;
+    float displayed_scale = 0.0f;
+    std::int32_t max = 0;
+    std::int32_t current = 0;
+
+    [[nodiscard]] bool looks_sane(std::int32_t max_cap) const {
+        if (max < 0 || max > max_cap) {
+            return false;
+        }
+        if (current < 0 || current > max + 5000) {
+            return false;
+        }
+        return true;
+    }
+
+    [[nodiscard]] float ratio() const {
+        if (max <= 0) {
+            return 0.0f;
+        }
+        return static_cast<float>(current) / static_cast<float>(max);
+    }
+};
+
+struct LifeSnapshot {
+    std::uintptr_t address = 0;
+    std::uintptr_t vtable = 0;
+    std::uintptr_t reservation_source = 0;
+    std::uintptr_t stat_source = 0;
+    VitalPool life{};
+    VitalPool mana{};
+    VitalPool es{};
+};
+
+std::optional<VitalPool> read_pool(const Process& proc, std::uintptr_t pool_addr);
+std::optional<LifeSnapshot> read_life(const Process& proc, std::uintptr_t life_addr);
+
+bool matches_life_signature(const Process& proc, const LifeSnapshot& snap);
+std::vector<LifeSnapshot> scan_life_components(const Process& proc, std::int32_t min_life_max);
+std::vector<std::uintptr_t> scan_life_ctor(const Process& proc);
+
+} // namespace poe
