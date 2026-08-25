@@ -1,8 +1,8 @@
 #pragma once
 
+#include "poe/game.hpp"
 #include "poe/handle.hpp"
 #include "poe/life.hpp"
-#include "poe/process.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -26,21 +26,18 @@ struct PlayerSnapshot {
     std::uintptr_t session = 0;
 };
 
-std::optional<PlayerSnapshot> read_player(const Process& proc,
+std::optional<PlayerSnapshot> read_player(const Game& game,
                                           std::uintptr_t player_addr);
 
-// Session-holder AOB in .text → g_SessionHolder → session+0xC810 → Player*.
-std::optional<PlayerSnapshot> find_local_player(const Process& proc);
-std::vector<std::uintptr_t> scan_session_holder(const Process& proc);
-[[nodiscard]] bool escape_menu_on_stack(const Process& proc,
+[[nodiscard]] bool escape_menu_on_stack(const Game& game,
                                         const PlayerSnapshot& snap);
 
 // AOB once (ensure_globals), then refresh() follows those globals.
 class LocalPlayerLocator {
    public:
     void reset();
-    bool ensure_globals(const Process& proc);
-    std::optional<PlayerSnapshot> refresh(const Process& proc);
+    bool ensure_globals(const Game& game);
+    std::optional<PlayerSnapshot> refresh(const Game& game);
     [[nodiscard]] bool ready() const {
         return ready_.load(std::memory_order_acquire);
     }

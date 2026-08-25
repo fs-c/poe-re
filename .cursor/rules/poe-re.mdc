@@ -5,9 +5,8 @@ alwaysApply: true
 
 # poe-re
 
-- Two applications: `poe-memdump` (CLI for quick iteration) + `poe-gui` (ImGui GUI for visualizing state) with a common static library `libpoe`
-    - When in doubt, extend only the CLI
-    - Minimise duplication, process/game-specific code should always be in the library
+- Injected overlay `poe-inproc` (loaded by `poe-load`) with game reads in static library `libpoe`
+    - Overlay/D3D lives in `src/overlay`; game-specific code belongs in the library
 - A Ghidra MCP is available and **PathOfExileSteam.exe** is loaded
     - When a symbol, offset, or type is confirmed, document it in Ghidra (rename, struct, plate comment)
 - Prefer unique `.text` AOB patterns to known sites over broad heap scans (for performance & robustness)

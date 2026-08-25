@@ -39,15 +39,15 @@ std::uint64_t golden_mix(std::uint64_t hash) {
     return lo ^ hi;
 }
 
-std::optional<std::uintptr_t> lookup_hash(const Process& proc,
+std::optional<std::uintptr_t> lookup_hash(const Game& game,
                                           std::uintptr_t map,
                                           std::uintptr_t slots,
                                           std::uintptr_t type_name_va) {
-    const auto entries = proc.read<std::uintptr_t>(map + 0x00);
-    const auto sentinel = proc.read<std::uintptr_t>(map + 0x08);
-    const auto buckets = proc.read<std::uintptr_t>(map + 0x18);
-    const auto buckets_end = proc.read<std::uintptr_t>(map + 0x20);
-    const auto shift = proc.read<std::uint8_t>(map + 0x3E);
+    const auto entries = game.read<std::uintptr_t>(map + 0x00);
+    const auto sentinel = game.read<std::uintptr_t>(map + 0x08);
+    const auto buckets = game.read<std::uintptr_t>(map + 0x18);
+    const auto buckets_end = game.read<std::uintptr_t>(map + 0x20);
+    const auto shift = game.read<std::uint8_t>(map + 0x3E);
     if (!entries || !sentinel || !buckets || !buckets_end || !shift) {
         return std::nullopt;
     }
@@ -69,8 +69,8 @@ std::optional<std::uintptr_t> lookup_hash(const Process& proc,
 
     for (std::size_t probe = 0; probe < bucket_count; ++probe) {
         const auto bucket = *buckets + index * 8;
-        const auto stored_tag = proc.read<std::uint32_t>(bucket);
-        const auto entry_index = proc.read<std::uint32_t>(bucket + 4);
+        const auto stored_tag = game.read<std::uint32_t>(bucket);
+        const auto entry_index = game.read<std::uint32_t>(bucket + 4);
         if (!stored_tag || !entry_index) {
             return std::nullopt;
         }
@@ -78,12 +78,12 @@ std::optional<std::uintptr_t> lookup_hash(const Process& proc,
             const auto entry =
                 *entries + static_cast<std::uintptr_t>(*entry_index) * 0x10;
             const auto key =
-                proc.read<std::uintptr_t>(entry + off::kComponentMapKey);
+                game.read<std::uintptr_t>(entry + off::kComponentMapKey);
             const auto slot =
-                proc.read<std::int32_t>(entry + off::kComponentMapSlot);
+                game.read<std::int32_t>(entry + off::kComponentMapSlot);
             if (key && slot && *key == type_name_va && *slot >= 0 &&
                 *slot <= kMaxSlot) {
-                return proc.read<std::uintptr_t>(
+                return game.read<std::uintptr_t>(
                     slots + static_cast<std::uintptr_t>(*slot) * 8);
             }
         } else if (*stored_tag < tag) {
@@ -95,23 +95,23 @@ std::optional<std::uintptr_t> lookup_hash(const Process& proc,
     return std::nullopt;
 }
 
-std::optional<std::uintptr_t> lookup_linear(const Process& proc,
+std::optional<std::uintptr_t> lookup_linear(const Game& game,
                                             std::uintptr_t map,
                                             std::uintptr_t slots,
                                             std::uintptr_t type_name_va) {
-    const auto begin = proc.read<std::uintptr_t>(map + 0x00);
-    const auto end = proc.read<std::uintptr_t>(map + 0x08);
+    const auto begin = game.read<std::uintptr_t>(map + 0x00);
+    const auto end = game.read<std::uintptr_t>(map + 0x08);
     if (!begin || !end || *begin == 0 || *end <= *begin ||
         (*end - *begin) > kMaxMapBytes) {
         return std::nullopt;
     }
     for (auto p = *begin; p + off::kComponentMapEntrySize <= *end;
          p += off::kComponentMapEntrySize) {
-        const auto key = proc.read<std::uintptr_t>(p + off::kComponentMapKey);
-        const auto slot = proc.read<std::int32_t>(p + off::kComponentMapSlot);
+        const auto key = game.read<std::uintptr_t>(p + off::kComponentMapKey);
+        const auto slot = game.read<std::int32_t>(p + off::kComponentMapSlot);
         if (key && slot && *key == type_name_va && *slot >= 0 &&
             *slot <= kMaxSlot) {
-            return proc.read<std::uintptr_t>(
+            return game.read<std::uintptr_t>(
                 slots + static_cast<std::uintptr_t>(*slot) * 8);
         }
     }
@@ -120,20 +120,20 @@ std::optional<std::uintptr_t> lookup_linear(const Process& proc,
 
 }  // namespace
 
-std::optional<GameObjectHandle> read_handle(const Process& proc,
+std::optional<GameObjectHandle> read_handle(const Game& game,
                                             std::uintptr_t handle_addr) {
     if (handle_addr == 0) {
         return std::nullopt;
     }
     const auto object_ref =
-        proc.read<std::uintptr_t>(handle_addr + off::kHandleObjectRef);
+        game.read<std::uintptr_t>(handle_addr + off::kHandleObjectRef);
     const auto slots =
-        proc.read<std::uintptr_t>(handle_addr + off::kHandleComponentSlots);
+        game.read<std::uintptr_t>(handle_addr + off::kHandleComponentSlots);
     if (!object_ref || !slots || *object_ref == 0 || *slots == 0) {
         return std::nullopt;
     }
     const auto game_object =
-        proc.read<std::uintptr_t>(*object_ref + off::kObjectRefGameObject);
+        game.read<std::uintptr_t>(*object_ref + off::kObjectRefGameObject);
     if (!game_object || *game_object == 0) {
         return std::nullopt;
     }
@@ -145,39 +145,39 @@ std::optional<GameObjectHandle> read_handle(const Process& proc,
     return h;
 }
 
-std::optional<std::uintptr_t> get_component(const Process& proc,
+std::optional<std::uintptr_t> get_component(const Game& game,
                                             const GameObjectHandle& handle,
                                             std::uintptr_t type_name_va) {
     if (handle.game_object == 0 || handle.slots == 0 || type_name_va == 0) {
         return std::nullopt;
     }
     const auto map = handle.game_object + off::kGameObjectComponentMap;
-    if (auto hit = lookup_hash(proc, map, handle.slots, type_name_va)) {
+    if (auto hit = lookup_hash(game, map, handle.slots, type_name_va)) {
         return hit;
     }
-    return lookup_linear(proc, map, handle.slots, type_name_va);
+    return lookup_linear(game, map, handle.slots, type_name_va);
 }
 
-std::optional<std::wstring> read_std_wstring(const Process& proc,
+std::optional<std::wstring> read_std_wstring(const Game& game,
                                              std::uintptr_t obj,
                                              std::uint32_t name_off,
                                              std::uint32_t size_off,
                                              std::uint32_t cap_off) {
-    const auto size = proc.read<std::uint64_t>(obj + size_off);
-    const auto cap = proc.read<std::uint64_t>(obj + cap_off);
+    const auto size = game.read<std::uint64_t>(obj + size_off);
+    const auto cap = game.read<std::uint64_t>(obj + cap_off);
     if (!size || !cap) {
         return std::nullopt;
     }
     std::uintptr_t data = obj + name_off;
     if (*cap > 7) {
-        const auto heap = proc.read<std::uintptr_t>(obj + name_off);
+        const auto heap = game.read<std::uintptr_t>(obj + name_off);
         if (!heap || *heap == 0) {
             return std::nullopt;
         }
         data = *heap;
     }
     const auto n = *size > 64 ? 64 : static_cast<std::size_t>(*size);
-    return proc.read_utf16(data, n + 1);
+    return game.read_utf16(data, n + 1);
 }
 
 }  // namespace poe

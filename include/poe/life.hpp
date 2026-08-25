@@ -1,12 +1,10 @@
 #pragma once
 
+#include "poe/game.hpp"
 #include "poe/offsets.hpp"
-#include "poe/pattern.hpp"
-#include "poe/process.hpp"
 
 #include <cstdint>
 #include <optional>
-#include <vector>
 
 namespace poe {
 
@@ -99,14 +97,8 @@ struct LifeSnapshot {
     }
 };
 
-std::optional<VitalPool> read_pool(const Process& proc,
-                                   std::uintptr_t pool_addr);
-std::optional<LifeSnapshot> read_life(const Process& proc,
+std::optional<VitalPool> read_pool(const Game& game, std::uintptr_t pool_addr);
+std::optional<LifeSnapshot> read_life(const Game& game,
                                       std::uintptr_t life_addr);
-
-bool matches_life_signature(const Process& proc, const LifeSnapshot& snap);
-std::vector<LifeSnapshot> scan_life_components(const Process& proc,
-                                               std::int32_t min_life_max);
-std::vector<std::uintptr_t> scan_life_ctor(const Process& proc);
 
 }  // namespace poe

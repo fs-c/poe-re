@@ -19,6 +19,11 @@
   ],
   "buildPresets": [
     {
+      "name": "msvc-debug",
+      "configurePreset": "msvc",
+      "configuration": "Debug"
+    },
+    {
       "name": "msvc-release",
       "configurePreset": "msvc",
       "configuration": "Release"

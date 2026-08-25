@@ -35,6 +35,8 @@ inline constexpr std::uint64_t kModsTypeNameRva =
     0x35DCC84ull;  // "Mods" (GetModsComponent 0x14013F800)
 inline constexpr std::uint64_t kBaseTypeNameRva =
     0x35DD380ull;  // "Base" (GetBaseComponent 0x140140C30)
+inline constexpr std::uint64_t kActorTypeNameRva =
+    0x35A754Cull;  // "Actor" (GetActorComponent 0x14013d890)
 
 // ConstructLifeComponent (0x141E65780)
 inline constexpr std::uint64_t kLifeVtableRva = 0x35A45F8ull;
@@ -261,6 +263,54 @@ inline constexpr std::uint32_t kBuffDefNamePtr = 0x00;
 inline constexpr std::uint32_t kBuffDefInvisible =
     0x10;  // HUD skips the icon if non-zero
 
+// Actor — DumpActorComponent (0x141e9c390). vfunc +0x148 returns this (skills
+// at +0x158). vector<shared_ptr<Skill>> stride 0x10. Cooldown records at
+// +0x170, stride 0x48.
+inline constexpr std::uint32_t kActorSkillsBegin = 0x158;
+inline constexpr std::uint32_t kActorSkillsEnd = 0x160;
+inline constexpr std::uint32_t kActorCooldownsBegin = 0x170;
+inline constexpr std::uint32_t kActorCooldownsEnd = 0x178;
+inline constexpr std::uint32_t kActorSkillStride = 0x10;
+inline constexpr std::uint32_t kActorCooldownStride = 0x48;
+
+// Skill instance (DumpActor / QueueSkillAndResolveWorld / FUN_14010c120).
+inline constexpr std::uint32_t kSkillFlags = 0x40;   // uint16
+inline constexpr std::uint32_t kSkillId = 0x42;      // int16; 0x2909 = Move
+inline constexpr std::uint32_t kSkillActiveRow = 0x48;  // {row*, loader*}
+inline constexpr std::uint32_t kSkillCooldownKey = 0xC0;  // uint32
+inline constexpr std::uint32_t kSkillUsable = 0xB0;  // uint8, non-zero if granted
+inline constexpr std::uint32_t kSkillInUse = 0xB1;   // uint8, non-zero if active
+inline constexpr std::int16_t kSkillIdMove = 0x2909;
+inline constexpr std::uint32_t kActiveSkillsIdPtr = 0x00;
+inline constexpr std::uint32_t kActiveSkillsDisplayedNamePtr = 0x08;
+
+// Cooldown record (FUN_141ee82f0). +0x04 matches Skill+0xC0. Uses vector of
+// 16-byte entries at +0x10/+0x18; max uses at +0x30.
+inline constexpr std::uint32_t kCooldownKey = 0x04;
+inline constexpr std::uint32_t kCooldownUsesBegin = 0x10;
+inline constexpr std::uint32_t kCooldownUsesEnd = 0x18;
+inline constexpr std::uint32_t kCooldownMaxUses = 0x30;
+inline constexpr std::uint32_t kCooldownFlags = 0x3C;  // copies Skill+0x40
+inline constexpr std::uint32_t kCooldownUseStride = 0x10;
+
+// Bound skill bar: InGameState_GetBoundSkill (0x140db7e30).
+// this+0x490 → table; table+0x410+slot*8 → slot; slot+0x320/+0x328 = skill.
+// slot 0..12 = use_bound_skill1..13 = DispatchBoundAction 7..0x13.
+inline constexpr std::uint32_t kInGameStateBoundSkills = 0x490;
+inline constexpr std::uint32_t kBoundSkillTableSlots = 0x410;
+inline constexpr std::uint32_t kBoundSkillSlotSkill = 0x320;
+inline constexpr std::uint32_t kBoundSkillSlotControl = 0x328;
+inline constexpr std::uint32_t kBoundSkillSlots = 13;
+inline constexpr std::uint32_t kBoundSkillActionBase = 7;
+
+// QueueSkillFromStateController (0x14015ed30). StateController = TheGame+0x88.
+// Loads SkillInputController via this+0x260 then +0x330.
+// Unique AOB is 0x0A into the function.
+inline constexpr std::uint64_t kQueueSkillFromStateControllerRva = 0x15ED30ull;
+inline constexpr std::string_view kQueueSkillFromStateControllerAob =
+    "48 8B 81 60 02 00 00 48 8B 88 30 03 00 00";
+inline constexpr std::uint32_t kQueueSkillFromStateControllerAobToEntry = 0x0A;
+
 // UseFlaskSlot (0x142160170). Unique in .text via session+0xC278 load.
 inline constexpr std::uint64_t kUseFlaskSlotRva = 0x2160170ull;
 inline constexpr std::string_view kUseFlaskSlotAob =
@@ -274,7 +324,11 @@ inline constexpr std::uint64_t kEscapeMenuControllerVtableRva = 0x31E5C98ull;
 
 // PushGameState (0x141524580). Unique via home-space RDX save + TEST R8B
 // deferred flag. Subtract kPushGameStateAobToEntry to get the entry.
-// (TheGame*, shared_ptr<State>*, bool deferred)
+// MSVC by-value shared_ptr: {obj*, control*}, use_count at control+8. The
+// callee destroys the parameter. Pass a local copy after LOCK INC use_count
+// — never the live TheGame slot (that steals the slot's ref).
+// (TheGame*, shared_ptr<State> /*by value*/, bool deferred)
+inline constexpr std::uint32_t kSharedPtrUseCount = 0x08;
 inline constexpr std::uint64_t kPushGameStateRva = 0x1524580ull;
 inline constexpr std::string_view kPushGameStateAob =
     "48 89 54 24 10 57 41 54 41 55 41 56 41 57 48 83 EC 70 48 8B FA 48 8B F1";

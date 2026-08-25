@@ -1,5 +1,5 @@
-#include "inproc/overlay.hpp"
-#include "inproc/log.hpp"
+#include "overlay/log.hpp"
+#include "overlay/overlay.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -7,34 +7,36 @@
 namespace {
 
 HANDLE g_ipc = nullptr;
-poe::inproc::IpcSlot* g_slot = nullptr;
+poe::overlay::IpcSlot* g_slot = nullptr;
 
 DWORD WINAPI boot(LPVOID) {
     Sleep(50);
     for (int i = 0; i < 50; ++i) {
-        if (poe::inproc::install_overlay()) {
+        if (poe::overlay::install_overlay()) {
             return 0;
         }
         Sleep(200);
     }
-        poe::inproc::dbg("overlay install gave up");
+    poe::overlay::dbg("overlay install gave up");
     return 1;
 }
 
-} // namespace
+}  // namespace
 
 extern "C" __declspec(dllexport) DWORD WINAPI poe_inproc_unload(LPVOID) {
-    poe::inproc::uninstall_overlay();
+    poe::overlay::uninstall_overlay();
     return 0;
 }
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(instance);
-        g_ipc = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(poe::inproc::IpcSlot),
-                                   poe::inproc::kIpcName);
+        g_ipc = CreateFileMappingW(
+            INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+            sizeof(poe::overlay::IpcSlot), poe::overlay::kIpcName);
         if (g_ipc != nullptr) {
-            g_slot = static_cast<poe::inproc::IpcSlot*>(MapViewOfFile(g_ipc, FILE_MAP_WRITE, 0, 0, sizeof(poe::inproc::IpcSlot)));
+            g_slot = static_cast<poe::overlay::IpcSlot*>(MapViewOfFile(
+                g_ipc, FILE_MAP_WRITE, 0, 0, sizeof(poe::overlay::IpcSlot)));
             if (g_slot != nullptr) {
                 g_slot->module = instance;
                 g_slot->unload = &poe_inproc_unload;
@@ -45,7 +47,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
             CloseHandle(thread);
         }
     } else if (reason == DLL_PROCESS_DETACH) {
-        poe::inproc::uninstall_overlay();
+        poe::overlay::uninstall_overlay();
         if (g_slot != nullptr) {
             UnmapViewOfFile(g_slot);
             g_slot = nullptr;

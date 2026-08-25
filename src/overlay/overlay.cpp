@@ -1,8 +1,9 @@
-#include "inproc/overlay.hpp"
-#include "inproc/log.hpp"
+#include "overlay/overlay.hpp"
+#include "overlay/log.hpp"
 
-#include "gui/inspector.hpp"
-#include "inproc/bridge.hpp"
+#include "overlay/actions.hpp"
+#include "overlay/hud.hpp"
+#include "overlay/settings.hpp"
 #include "poe/offsets.hpp"
 #include "poe/pattern.hpp"
 
@@ -13,25 +14,33 @@
 #include <d3d12.h>
 #include <dxgi1_5.h>
 
+#include "MinHook.h"
 #include "imgui.h"
-#include "imgui_internal.h"
 #include "imgui_impl_dx11.h"
 #include "imgui_impl_dx12.h"
 #include "imgui_impl_win32.h"
-#include "MinHook.h"
+#include "imgui_internal.h"
 
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
+#include <optional>
 #include <thread>
 
-extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hwnd,
+                                                             UINT msg,
+                                                             WPARAM wparam,
+                                                             LPARAM lparam);
 
-namespace poe::inproc {
+namespace poe::overlay {
 namespace {
 
 using PresentFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
-using Present1Fn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
+using Present1Fn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain1*,
+                                               UINT,
+                                               UINT,
+                                               const DXGI_PRESENT_PARAMETERS*);
 
 constexpr UINT kPresentIndex = 8;
 constexpr UINT kPresent1Index = 22;
@@ -39,9 +48,16 @@ constexpr UINT kResizeBuffersIndex = 13;
 constexpr UINT kResizeBuffers1Index = 39;
 constexpr UINT kDx12Frames = 4;
 
-using ResizeBuffersFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
-using ResizeBuffers1Fn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain3*, UINT, UINT, UINT, DXGI_FORMAT, UINT,
-                                                     const UINT*, IUnknown* const*);
+using ResizeBuffersFn = HRESULT(
+    STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
+using ResizeBuffers1Fn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain3*,
+                                                     UINT,
+                                                     UINT,
+                                                     UINT,
+                                                     DXGI_FORMAT,
+                                                     UINT,
+                                                     const UINT*,
+                                                     IUnknown* const*);
 
 PresentFn orig_present = nullptr;
 PresentFn orig_present_b = nullptr;
@@ -52,9 +68,10 @@ ResizeBuffersFn orig_resize_b = nullptr;
 ResizeBuffers1Fn orig_resize1 = nullptr;
 ResizeBuffers1Fn orig_resize1_b = nullptr;
 
-gui::Inspector g_inspector;
-Bridge g_bridge;
-bool g_resolved = false;
+poe::Game g_game;
+Hud g_hud{g_game};
+Actions g_actions;
+
 bool g_imgui = false;
 std::atomic<bool> g_drawing{false};
 std::atomic<bool> g_unloading{false};
@@ -66,6 +83,8 @@ std::atomic<bool> g_scan_run{false};
 std::thread g_scan_thread;
 std::atomic<std::uint32_t> g_pending_flasks{0};
 std::atomic<bool> g_pending_pause{false};
+std::mutex g_pending_skill_mu;
+std::optional<SkillUseRequest> g_pending_skill;
 std::atomic<bool> g_ui_mouse{false};
 std::atomic<bool> g_area_tick_hooked{false};
 std::atomic<bool> g_in_sim_tick{false};
@@ -112,12 +131,14 @@ void drop(T*& p) {
     }
 }
 
+#if !defined(NDEBUG)
 HMODULE module_from_addr(const void* p) {
     HMODULE mod = nullptr;
     if (p == nullptr) {
         return nullptr;
     }
-    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                           GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                        static_cast<LPCSTR>(p), &mod);
     return mod;
 }
@@ -131,8 +152,13 @@ const char* file_base(const char* path) {
     }
     return base;
 }
+#endif
 
 void dbg_mod(const char* tag, const void* p) {
+#if defined(NDEBUG)
+    (void)tag;
+    (void)p;
+#else
     if (p == nullptr) {
         dbg("%s nullptr", tag);
         return;
@@ -145,6 +171,7 @@ void dbg_mod(const char* tag, const void* p) {
     char path[MAX_PATH]{};
     GetModuleFileNameA(mod, path, MAX_PATH);
     dbg("%s %p %s", tag, p, file_base(path));
+#endif
 }
 
 bool swap_desc1(IDXGISwapChain* swap, DXGI_SWAP_CHAIN_DESC1* out) {
@@ -159,7 +186,8 @@ bool swap_desc1(IDXGISwapChain* swap, DXGI_SWAP_CHAIN_DESC1* out) {
 
 HWND hwnd_from_swap(IDXGISwapChain* swap) {
     DXGI_SWAP_CHAIN_DESC d{};
-    if (SUCCEEDED(swap->GetDesc(&d)) && d.OutputWindow != nullptr && IsWindow(d.OutputWindow)) {
+    if (SUCCEEDED(swap->GetDesc(&d)) && d.OutputWindow != nullptr &&
+        IsWindow(d.OutputWindow)) {
         return d.OutputWindow;
     }
     struct Ctx {
@@ -214,25 +242,31 @@ bool imgui_hit_test(HWND hwnd, LPARAM lparam) {
     if (!client_to_imgui(hwnd, lparam, &x, &y)) {
         return false;
     }
-    const ImGuiWindow* w = ImGui::FindWindowByName("poe-inproc");
+    const ImGuiWindow* w = ImGui::FindWindowByName("poe-re");
     if (w == nullptr || (!w->WasActive && !w->Active) || w->Hidden) {
         return false;
     }
     if ((w->Flags & ImGuiWindowFlags_NoInputs) != 0) {
         return false;
     }
-    return x >= w->Pos.x && x < w->Pos.x + w->Size.x && y >= w->Pos.y && y < w->Pos.y + w->Size.y;
+    return x >= w->Pos.x && x < w->Pos.x + w->Size.x && y >= w->Pos.y &&
+           y < w->Pos.y + w->Size.y;
 }
 
 bool is_mouse_msg(UINT msg) {
     return msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST;
 }
 
-LRESULT CALLBACK overlay_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+LRESULT CALLBACK overlay_wndproc(HWND hwnd,
+                                 UINT msg,
+                                 WPARAM wparam,
+                                 LPARAM lparam) {
     const bool mouse = is_mouse_msg(msg);
-    const bool down = msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK || msg == WM_RBUTTONDOWN ||
-                      msg == WM_MBUTTONDOWN || msg == WM_XBUTTONDOWN;
-    const bool up = msg == WM_LBUTTONUP || msg == WM_RBUTTONUP || msg == WM_MBUTTONUP || msg == WM_XBUTTONUP;
+    const bool down = msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK ||
+                      msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN ||
+                      msg == WM_XBUTTONDOWN;
+    const bool up = msg == WM_LBUTTONUP || msg == WM_RBUTTONUP ||
+                    msg == WM_MBUTTONUP || msg == WM_XBUTTONUP;
     const bool over_ui = mouse && imgui_hit_test(hwnd, lparam);
     if (down && over_ui) {
         g_ui_mouse.store(true);
@@ -280,17 +314,32 @@ void drain_actions() {
     const auto flask_bits = g_pending_flasks.exchange(0);
     for (int i = 0; i < 5; ++i) {
         if ((flask_bits & (1u << i)) != 0) {
-            g_bridge.use_flask(g_inspector.process(),
-                               static_cast<std::uint32_t>(i));
+            g_actions.use_flask(g_game, static_cast<std::uint32_t>(i));
         }
     }
     if (g_pending_pause.exchange(false)) {
-        g_bridge.open_pause(g_inspector.process());
+        dbg("drain pause");
+        g_actions.open_pause(g_game);
+    }
+    std::optional<SkillUseRequest> skill;
+    {
+        std::lock_guard<std::mutex> lock(g_pending_skill_mu);
+        skill.swap(g_pending_skill);
+    }
+    if (skill) {
+        g_actions.use_skill(
+            g_game, Actions::SkillUse{skill->skill, skill->control,
+                                      skill->action_index});
     }
 }
 
 void on_sim_tick() {
-    g_inspector.tick();
+    if (!g_actions.ready()) {
+        if (g_actions.resolve(g_game)) {
+            dbg("actions resolved");
+        }
+    }
+    g_hud.tick();
     drain_actions();
 }
 
@@ -300,10 +349,11 @@ void hk_area_tick(void* area, float dt) {
         return;
     }
 #if defined(_MSC_VER)
+    DWORD seh = 0;
     __try {
         on_sim_tick();
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        dbg("sim tick raised");
+    } __except (seh = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+        dbg("sim tick raised seh=%08X", seh);
     }
 #else
     on_sim_tick();
@@ -311,7 +361,7 @@ void hk_area_tick(void* area, float dt) {
     g_in_sim_tick.store(false);
 }
 
-bool hook_area_tick(const poe::Process& proc) {
+bool hook_area_tick(const poe::Game& game) {
     if (g_area_tick_hooked.load()) {
         return true;
     }
@@ -320,7 +370,7 @@ bool hook_area_tick(const poe::Process& proc) {
         return false;
     }
     const auto hits =
-        proc.find_pattern(*pattern, proc.executable_image_regions());
+        game.find_pattern(*pattern, game.executable_image_regions());
     if (hits.size() != 1) {
         dbg("Area_Tick AOB hits=%zu", hits.size());
         return false;
@@ -340,7 +390,13 @@ bool hook_area_tick(const poe::Process& proc) {
     return true;
 }
 
-bool hook_vt_pair(void** vt, UINT index, void* detour, void** orig, void* detour_b, void** orig_b, const char* name,
+bool hook_vt_pair(void** vt,
+                  UINT index,
+                  void* detour,
+                  void** orig,
+                  void* detour_b,
+                  void** orig_b,
+                  const char* name,
                   const char* name_b) {
     if (vt == nullptr) {
         return false;
@@ -357,16 +413,26 @@ bool hook_vt_pair(void** vt, UINT index, void* detour, void** orig, void* detour
 
 void release_drawn_buffers();
 
-HRESULT run_resize(IDXGISwapChain* swap, HRESULT(STDMETHODCALLTYPE* orig)(IDXGISwapChain*, UINT, UINT, UINT,
-                                                                         DXGI_FORMAT, UINT),
-                   UINT count, UINT w, UINT h, DXGI_FORMAT fmt, UINT flags) {
+HRESULT run_resize(IDXGISwapChain* swap,
+                   HRESULT(STDMETHODCALLTYPE* orig)(IDXGISwapChain*,
+                                                    UINT,
+                                                    UINT,
+                                                    UINT,
+                                                    DXGI_FORMAT,
+                                                    UINT),
+                   UINT count,
+                   UINT w,
+                   UINT h,
+                   DXGI_FORMAT fmt,
+                   UINT flags) {
     if (orig == nullptr) {
         return DXGI_ERROR_INVALID_CALL;
     }
     if (!g_cs_ready || g_unloading.load()) {
         return orig(swap, count, w, h, fmt, flags);
     }
-    dbg("ResizeBuffers swap=%p %ux%u count=%u fmt=%d", swap, w, h, count, static_cast<int>(fmt));
+    dbg("ResizeBuffers swap=%p %ux%u count=%u fmt=%d", swap, w, h, count,
+        static_cast<int>(fmt));
     EnterCriticalSection(&g_gpu_cs);
     release_drawn_buffers();
     HRESULT hr = E_FAIL;
@@ -380,23 +446,41 @@ HRESULT run_resize(IDXGISwapChain* swap, HRESULT(STDMETHODCALLTYPE* orig)(IDXGIS
     return hr;
 }
 
-HRESULT STDMETHODCALLTYPE hk_resize(IDXGISwapChain* swap, UINT count, UINT w, UINT h, DXGI_FORMAT fmt, UINT flags) {
+HRESULT STDMETHODCALLTYPE hk_resize(IDXGISwapChain* swap,
+                                    UINT count,
+                                    UINT w,
+                                    UINT h,
+                                    DXGI_FORMAT fmt,
+                                    UINT flags) {
     return run_resize(swap, orig_resize, count, w, h, fmt, flags);
 }
 
-HRESULT STDMETHODCALLTYPE hk_resize_b(IDXGISwapChain* swap, UINT count, UINT w, UINT h, DXGI_FORMAT fmt, UINT flags) {
+HRESULT STDMETHODCALLTYPE hk_resize_b(IDXGISwapChain* swap,
+                                      UINT count,
+                                      UINT w,
+                                      UINT h,
+                                      DXGI_FORMAT fmt,
+                                      UINT flags) {
     return run_resize(swap, orig_resize_b, count, w, h, fmt, flags);
 }
 
-HRESULT run_resize1(IDXGISwapChain3* swap, ResizeBuffers1Fn orig, UINT count, UINT w, UINT h, DXGI_FORMAT fmt,
-                    UINT flags, const UINT* masks, IUnknown* const* queues) {
+HRESULT run_resize1(IDXGISwapChain3* swap,
+                    ResizeBuffers1Fn orig,
+                    UINT count,
+                    UINT w,
+                    UINT h,
+                    DXGI_FORMAT fmt,
+                    UINT flags,
+                    const UINT* masks,
+                    IUnknown* const* queues) {
     if (orig == nullptr) {
         return DXGI_ERROR_INVALID_CALL;
     }
     if (!g_cs_ready || g_unloading.load()) {
         return orig(swap, count, w, h, fmt, flags, masks, queues);
     }
-    dbg("ResizeBuffers1 swap=%p %ux%u count=%u fmt=%d", swap, w, h, count, static_cast<int>(fmt));
+    dbg("ResizeBuffers1 swap=%p %ux%u count=%u fmt=%d", swap, w, h, count,
+        static_cast<int>(fmt));
     EnterCriticalSection(&g_gpu_cs);
     release_drawn_buffers();
     HRESULT hr = E_FAIL;
@@ -410,27 +494,46 @@ HRESULT run_resize1(IDXGISwapChain3* swap, ResizeBuffers1Fn orig, UINT count, UI
     return hr;
 }
 
-HRESULT STDMETHODCALLTYPE hk_resize1(IDXGISwapChain3* swap, UINT count, UINT w, UINT h, DXGI_FORMAT fmt, UINT flags,
-                                     const UINT* masks, IUnknown* const* queues) {
-    return run_resize1(swap, orig_resize1, count, w, h, fmt, flags, masks, queues);
+HRESULT STDMETHODCALLTYPE hk_resize1(IDXGISwapChain3* swap,
+                                     UINT count,
+                                     UINT w,
+                                     UINT h,
+                                     DXGI_FORMAT fmt,
+                                     UINT flags,
+                                     const UINT* masks,
+                                     IUnknown* const* queues) {
+    return run_resize1(swap, orig_resize1, count, w, h, fmt, flags, masks,
+                       queues);
 }
 
-HRESULT STDMETHODCALLTYPE hk_resize1_b(IDXGISwapChain3* swap, UINT count, UINT w, UINT h, DXGI_FORMAT fmt, UINT flags,
-                                       const UINT* masks, IUnknown* const* queues) {
-    return run_resize1(swap, orig_resize1_b, count, w, h, fmt, flags, masks, queues);
+HRESULT STDMETHODCALLTYPE hk_resize1_b(IDXGISwapChain3* swap,
+                                       UINT count,
+                                       UINT w,
+                                       UINT h,
+                                       DXGI_FORMAT fmt,
+                                       UINT flags,
+                                       const UINT* masks,
+                                       IUnknown* const* queues) {
+    return run_resize1(swap, orig_resize1_b, count, w, h, fmt, flags, masks,
+                       queues);
 }
 
 void hook_resize_on_swap(IDXGISwapChain* swap) {
     void** vt = *reinterpret_cast<void***>(swap);
-    hook_vt_pair(vt, kResizeBuffersIndex, reinterpret_cast<void*>(&hk_resize), reinterpret_cast<void**>(&orig_resize),
-                 reinterpret_cast<void*>(&hk_resize_b), reinterpret_cast<void**>(&orig_resize_b), "ResizeBuffers",
+    hook_vt_pair(vt, kResizeBuffersIndex, reinterpret_cast<void*>(&hk_resize),
+                 reinterpret_cast<void**>(&orig_resize),
+                 reinterpret_cast<void*>(&hk_resize_b),
+                 reinterpret_cast<void**>(&orig_resize_b), "ResizeBuffers",
                  "ResizeBuffers(b)");
     IDXGISwapChain3* sc3 = nullptr;
     if (SUCCEEDED(swap->QueryInterface(IID_PPV_ARGS(&sc3))) && sc3 != nullptr) {
         void** vt3 = *reinterpret_cast<void***>(sc3);
-        hook_vt_pair(vt3, kResizeBuffers1Index, reinterpret_cast<void*>(&hk_resize1),
-                     reinterpret_cast<void**>(&orig_resize1), reinterpret_cast<void*>(&hk_resize1_b),
-                     reinterpret_cast<void**>(&orig_resize1_b), "ResizeBuffers1", "ResizeBuffers1(b)");
+        hook_vt_pair(vt3, kResizeBuffers1Index,
+                     reinterpret_cast<void*>(&hk_resize1),
+                     reinterpret_cast<void**>(&orig_resize1),
+                     reinterpret_cast<void*>(&hk_resize1_b),
+                     reinterpret_cast<void**>(&orig_resize1_b),
+                     "ResizeBuffers1", "ResizeBuffers1(b)");
         sc3->Release();
     }
 }
@@ -444,11 +547,13 @@ bool ptr_readable(const void* p, std::size_t bytes) {
         return false;
     }
     const DWORD prot = mbi.Protect & 0xff;
-    if (prot == PAGE_NOACCESS || prot == PAGE_EXECUTE || prot == PAGE_EXECUTE_WRITECOPY) {
+    if (prot == PAGE_NOACCESS || prot == PAGE_EXECUTE ||
+        prot == PAGE_EXECUTE_WRITECOPY) {
         return false;
     }
     const auto* start = static_cast<const std::uint8_t*>(p);
-    const auto* region_end = static_cast<const std::uint8_t*>(mbi.BaseAddress) + mbi.RegionSize;
+    const auto* region_end =
+        static_cast<const std::uint8_t*>(mbi.BaseAddress) + mbi.RegionSize;
     return start + bytes <= region_end;
 }
 
@@ -477,7 +582,8 @@ ID3D12CommandQueue* as_direct_queue(void* p) {
 }
 
 void* read_ptr_at(void* obj, std::size_t off) {
-    auto* slot = reinterpret_cast<void**>(static_cast<std::uint8_t*>(obj) + off);
+    auto* slot =
+        reinterpret_cast<void**>(static_cast<std::uint8_t*>(obj) + off);
     if (!ptr_readable(slot, sizeof(void*))) {
         return nullptr;
     }
@@ -550,7 +656,8 @@ void ensure_queue(IDXGISwapChain* swap) {
     g_queue_search_swap = swap;
     g_queue = queue_at_learned_offset(swap);
     if (g_queue == nullptr) {
-        dbg("no DIRECT queue at dummy offset 0x%zx (swapchain %p)", g_queue_off, swap);
+        dbg("no DIRECT queue at dummy offset 0x%zx (swapchain %p)", g_queue_off,
+            swap);
     }
 }
 
@@ -570,7 +677,8 @@ bool bind_d3d11(IDXGISwapChain* swap) {
     if (g_d3d11_rtv == nullptr || bb != g_d3d11_bb) {
         drop_d3d11_rtv();
         g_d3d11_bb = bb;
-        if (FAILED(g_d3d11->CreateRenderTargetView(bb, nullptr, &g_d3d11_rtv))) {
+        if (FAILED(
+                g_d3d11->CreateRenderTargetView(bb, nullptr, &g_d3d11_rtv))) {
             bb->Release();
             g_d3d11_bb = nullptr;
             return false;
@@ -625,16 +733,18 @@ bool ensure_dx12_buffers(IDXGISwapChain* swap, IDXGISwapChain3* sc3) {
     if (count == 0) {
         return false;
     }
-    if (g_bound_swap == swap && g_bb[0] != nullptr && g_bb_w == d1.Width && g_bb_h == d1.Height &&
-        g_bb_count == count && g_bb_format == d1.Format) {
+    if (g_bound_swap == swap && g_bb[0] != nullptr && g_bb_w == d1.Width &&
+        g_bb_h == d1.Height && g_bb_count == count &&
+        g_bb_format == d1.Format) {
         return true;
     }
     if (g_bb[0] != nullptr) {
         if (g_bound_swap != swap) {
             dbg("swapchain object %p -> %p", g_bound_swap, swap);
         } else {
-            dbg("swapchain resize %ux%u fmt %d -> %ux%u fmt %d", g_bb_w, g_bb_h, static_cast<int>(g_bb_format),
-                d1.Width, d1.Height, static_cast<int>(d1.Format));
+            dbg("swapchain resize %ux%u fmt %d -> %ux%u fmt %d", g_bb_w, g_bb_h,
+                static_cast<int>(g_bb_format), d1.Width, d1.Height,
+                static_cast<int>(d1.Format));
         }
         drop_dx12_buffers();
     }
@@ -643,7 +753,8 @@ bool ensure_dx12_buffers(IDXGISwapChain* swap, IDXGISwapChain3* sc3) {
     g_bb_format = d1.Format;
     g_bb_w = d1.Width;
     g_bb_h = d1.Height;
-    D3D12_CPU_DESCRIPTOR_HANDLE cpu = g_rtv_heap->GetCPUDescriptorHandleForHeapStart();
+    D3D12_CPU_DESCRIPTOR_HANDLE cpu =
+        g_rtv_heap->GetCPUDescriptorHandleForHeapStart();
     for (UINT i = 0; i < g_bb_count; ++i) {
         if (FAILED(sc3->GetBuffer(i, IID_PPV_ARGS(&g_bb[i])))) {
             dbg("GetBuffer(%u) failed", i);
@@ -658,12 +769,16 @@ bool ensure_dx12_buffers(IDXGISwapChain* swap, IDXGISwapChain3* sc3) {
     return true;
 }
 
-void srv_alloc(ImGui_ImplDX12_InitInfo*, D3D12_CPU_DESCRIPTOR_HANDLE* cpu, D3D12_GPU_DESCRIPTOR_HANDLE* gpu) {
+void srv_alloc(ImGui_ImplDX12_InitInfo*,
+               D3D12_CPU_DESCRIPTOR_HANDLE* cpu,
+               D3D12_GPU_DESCRIPTOR_HANDLE* gpu) {
     *cpu = g_srv_heap->GetCPUDescriptorHandleForHeapStart();
     *gpu = g_srv_heap->GetGPUDescriptorHandleForHeapStart();
 }
 
-void srv_free(ImGui_ImplDX12_InitInfo*, D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE) {}
+void srv_free(ImGui_ImplDX12_InitInfo*,
+              D3D12_CPU_DESCRIPTOR_HANDLE,
+              D3D12_GPU_DESCRIPTOR_HANDLE) {}
 
 bool init_dx12(IDXGISwapChain* swap) {
     if (g_queue == nullptr) {
@@ -682,12 +797,14 @@ bool init_dx12(IDXGISwapChain* swap) {
     }
 
     g_d3d12 = device;
-    g_rtv_stride = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+    g_rtv_stride = device->GetDescriptorHandleIncrementSize(
+        D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
 
     D3D12_DESCRIPTOR_HEAP_DESC rtv_desc{};
     rtv_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
     rtv_desc.NumDescriptors = kDx12Frames;
-    if (FAILED(device->CreateDescriptorHeap(&rtv_desc, IID_PPV_ARGS(&g_rtv_heap)))) {
+    if (FAILED(device->CreateDescriptorHeap(&rtv_desc,
+                                            IID_PPV_ARGS(&g_rtv_heap)))) {
         sc3->Release();
         return false;
     }
@@ -695,22 +812,27 @@ bool init_dx12(IDXGISwapChain* swap) {
     srv_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
     srv_desc.NumDescriptors = 1;
     srv_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-    if (FAILED(device->CreateDescriptorHeap(&srv_desc, IID_PPV_ARGS(&g_srv_heap)))) {
+    if (FAILED(device->CreateDescriptorHeap(&srv_desc,
+                                            IID_PPV_ARGS(&g_srv_heap)))) {
         sc3->Release();
         return false;
     }
     for (UINT i = 0; i < kDx12Frames; ++i) {
-        if (FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&g_alloc[i])))) {
+        if (FAILED(device->CreateCommandAllocator(
+                D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&g_alloc[i])))) {
             sc3->Release();
             return false;
         }
     }
-    if (FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, g_alloc[0], nullptr, IID_PPV_ARGS(&g_cmd)))) {
+    if (FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                         g_alloc[0], nullptr,
+                                         IID_PPV_ARGS(&g_cmd)))) {
         sc3->Release();
         return false;
     }
     g_cmd->Close();
-    if (FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&g_fence)))) {
+    if (FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE,
+                                   IID_PPV_ARGS(&g_fence)))) {
         sc3->Release();
         return false;
     }
@@ -735,8 +857,8 @@ bool init_dx12(IDXGISwapChain* swap) {
     }
     sc3->Release();
     g_api = Api::Dx12;
-    dbg("imgui dx12 init ok, buffers=%u format=%d size=%ux%u", g_bb_count, static_cast<int>(g_bb_format), g_bb_w,
-        g_bb_h);
+    dbg("imgui dx12 init ok, buffers=%u format=%d size=%ux%u", g_bb_count,
+        static_cast<int>(g_bb_format), g_bb_w, g_bb_h);
     return true;
 }
 
@@ -770,12 +892,18 @@ bool init_imgui(IDXGISwapChain* swap) {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGui::StyleColorsDark();
-    ImGui::GetIO().IniFilename = nullptr;
+    if (const char* ini = imgui_ini_path()) {
+        ImGui::GetIO().IniFilename = ini;
+        install_settings(g_hud, &g_visible);
+    } else {
+        ImGui::GetIO().IniFilename = nullptr;
+    }
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
     ImGui_ImplWin32_Init(hwnd);
 
     ID3D12Device* d12 = nullptr;
-    const bool is_dx12 = SUCCEEDED(swap->GetDevice(IID_PPV_ARGS(&d12))) && d12 != nullptr;
+    const bool is_dx12 =
+        SUCCEEDED(swap->GetDevice(IID_PPV_ARGS(&d12))) && d12 != nullptr;
     if (d12 != nullptr) {
         d12->Release();
     }
@@ -792,12 +920,14 @@ bool init_imgui(IDXGISwapChain* swap) {
     }
 
     SetLastError(0);
-    const auto prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&overlay_wndproc));
+    const auto prev = SetWindowLongPtrW(
+        hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&overlay_wndproc));
     if (prev == 0 && GetLastError() != 0) {
         dbg("GWLP_WNDPROC failed (%lu)", GetLastError());
     } else {
         orig_wndproc = reinterpret_cast<WNDPROC>(prev);
-        dbg("subclass hwnd=%p ours=%p prev=%p", hwnd, overlay_wndproc, orig_wndproc);
+        dbg("subclass hwnd=%p ours=%p prev=%p", hwnd, overlay_wndproc,
+            orig_wndproc);
     }
 
     g_imgui = true;
@@ -859,10 +989,6 @@ void render_dx12(IDXGISwapChain* swap) {
 }
 
 void draw_overlay(IDXGISwapChain* swap) {
-    if (!g_area_tick_hooked.load()) {
-        drain_actions();
-    }
-
     DXGI_SWAP_CHAIN_DESC1 d1{};
     const bool have_d1 = swap_desc1(swap, &d1);
     if (have_d1 && (d1.Width < 64 || d1.Height < 64)) {
@@ -873,7 +999,8 @@ void draw_overlay(IDXGISwapChain* swap) {
 
     if (!g_imgui) {
         ID3D12Device* d12 = nullptr;
-        const bool dx12 = SUCCEEDED(swap->GetDevice(IID_PPV_ARGS(&d12))) && d12 != nullptr;
+        const bool dx12 =
+            SUCCEEDED(swap->GetDevice(IID_PPV_ARGS(&d12))) && d12 != nullptr;
         if (d12 != nullptr) {
             d12->Release();
         }
@@ -892,17 +1019,19 @@ void draw_overlay(IDXGISwapChain* swap) {
     }
     ImGui_ImplWin32_NewFrame();
     if (have_d1 && d1.Width > 0 && d1.Height > 0) {
-        ImGui::GetIO().DisplaySize = ImVec2(static_cast<float>(d1.Width), static_cast<float>(d1.Height));
+        ImGui::GetIO().DisplaySize =
+            ImVec2(static_cast<float>(d1.Width), static_cast<float>(d1.Height));
     }
     ImGui::NewFrame();
 
     if (ImGui::IsKeyPressed(ImGuiKey_Insert, false)) {
         g_visible = !g_visible;
+        mark_settings_dirty();
     }
 
-    g_inspector.set_action_note(g_bridge.note());
+    g_hud.set_action_note(g_actions.note());
     if (g_visible) {
-        g_inspector.draw();
+        g_hud.draw();
     }
     ImGui::Render();
 
@@ -940,21 +1069,27 @@ void draw_overlay_seh(IDXGISwapChain* swap, UINT flags) {
     LeaveCriticalSection(&g_gpu_cs);
 }
 
-HRESULT STDMETHODCALLTYPE hk_present(IDXGISwapChain* swap, UINT sync, UINT flags) {
+HRESULT STDMETHODCALLTYPE hk_present(IDXGISwapChain* swap,
+                                     UINT sync,
+                                     UINT flags) {
     if (!g_unloading.load()) {
         draw_overlay_seh(swap, flags);
     }
     return orig_present(swap, sync, flags);
 }
 
-HRESULT STDMETHODCALLTYPE hk_present_b(IDXGISwapChain* swap, UINT sync, UINT flags) {
+HRESULT STDMETHODCALLTYPE hk_present_b(IDXGISwapChain* swap,
+                                       UINT sync,
+                                       UINT flags) {
     if (!g_unloading.load()) {
         draw_overlay_seh(swap, flags);
     }
     return orig_present_b(swap, sync, flags);
 }
 
-HRESULT STDMETHODCALLTYPE hk_present1(IDXGISwapChain1* swap, UINT sync, UINT flags,
+HRESULT STDMETHODCALLTYPE hk_present1(IDXGISwapChain1* swap,
+                                      UINT sync,
+                                      UINT flags,
                                       const DXGI_PRESENT_PARAMETERS* params) {
     if (!g_unloading.load()) {
         draw_overlay_seh(swap, flags);
@@ -962,7 +1097,9 @@ HRESULT STDMETHODCALLTYPE hk_present1(IDXGISwapChain1* swap, UINT sync, UINT fla
     return orig_present1(swap, sync, flags, params);
 }
 
-HRESULT STDMETHODCALLTYPE hk_present1_b(IDXGISwapChain1* swap, UINT sync, UINT flags,
+HRESULT STDMETHODCALLTYPE hk_present1_b(IDXGISwapChain1* swap,
+                                        UINT sync,
+                                        UINT flags,
                                         const DXGI_PRESENT_PARAMETERS* params) {
     if (!g_unloading.load()) {
         draw_overlay_seh(swap, flags);
@@ -975,9 +1112,10 @@ HWND make_dummy_hwnd() {
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = DefWindowProcW;
     wc.hInstance = GetModuleHandleW(nullptr);
-    wc.lpszClassName = L"poe-inproc-dx";
+    wc.lpszClassName = L"poe-overlay-dx";
     RegisterClassExW(&wc);
-    return CreateWindowExW(0, wc.lpszClassName, L"", WS_POPUP, 0, 0, 2, 2, nullptr, nullptr, wc.hInstance, nullptr);
+    return CreateWindowExW(0, wc.lpszClassName, L"", WS_POPUP, 0, 0, 2, 2,
+                           nullptr, nullptr, wc.hInstance, nullptr);
 }
 
 bool hook_d3d11_dummy(HWND dummy) {
@@ -995,18 +1133,20 @@ bool hook_d3d11_dummy(HWND dummy) {
     IDXGISwapChain* swap = nullptr;
     D3D_FEATURE_LEVEL level{};
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0};
-    if (FAILED(D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 1, D3D11_SDK_VERSION,
-                                             &sd, &swap, &device, &level, &context))) {
+    if (FAILED(D3D11CreateDeviceAndSwapChain(
+            nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 1,
+            D3D11_SDK_VERSION, &sd, &swap, &device, &level, &context))) {
         dbg("d3d11 dummy swapchain failed");
         return false;
     }
     void** vt = *reinterpret_cast<void***>(swap);
-    hook_fn(vt[kPresentIndex], reinterpret_cast<void*>(&hk_present), reinterpret_cast<void**>(&orig_present), "d3d11 Present");
+    hook_fn(vt[kPresentIndex], reinterpret_cast<void*>(&hk_present),
+            reinterpret_cast<void**>(&orig_present), "d3d11 Present");
     IDXGISwapChain1* sc1 = nullptr;
     if (SUCCEEDED(swap->QueryInterface(IID_PPV_ARGS(&sc1))) && sc1 != nullptr) {
         void** vt1 = *reinterpret_cast<void***>(sc1);
-        hook_fn(vt1[kPresent1Index], reinterpret_cast<void*>(&hk_present1), reinterpret_cast<void**>(&orig_present1),
-                "d3d11 Present1");
+        hook_fn(vt1[kPresent1Index], reinterpret_cast<void*>(&hk_present1),
+                reinterpret_cast<void**>(&orig_present1), "d3d11 Present1");
         sc1->Release();
     }
     hook_resize_on_swap(swap);
@@ -1018,7 +1158,8 @@ bool hook_d3d11_dummy(HWND dummy) {
 
 bool hook_d3d12_dummy(HWND dummy) {
     ID3D12Device* device = nullptr;
-    if (FAILED(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)))) {
+    if (FAILED(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0,
+                                 IID_PPV_ARGS(&device)))) {
         dbg("D3D12CreateDevice dummy failed");
         return false;
     }
@@ -1044,7 +1185,8 @@ bool hook_d3d12_dummy(HWND dummy) {
     sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     sd.SampleDesc.Count = 1;
     IDXGISwapChain1* sc1 = nullptr;
-    if (FAILED(factory->CreateSwapChainForHwnd(queue, dummy, &sd, nullptr, nullptr, &sc1))) {
+    if (FAILED(factory->CreateSwapChainForHwnd(queue, dummy, &sd, nullptr,
+                                               nullptr, &sc1))) {
         dbg("d3d12 CreateSwapChainForHwnd dummy failed");
         factory->Release();
         queue->Release();
@@ -1053,22 +1195,24 @@ bool hook_d3d12_dummy(HWND dummy) {
     }
     IDXGISwapChain4* sc4 = nullptr;
     sc1->QueryInterface(IID_PPV_ARGS(&sc4));
-    IDXGISwapChain* hooked = sc4 != nullptr ? static_cast<IDXGISwapChain*>(sc4) : sc1;
+    IDXGISwapChain* hooked =
+        sc4 != nullptr ? static_cast<IDXGISwapChain*>(sc4) : sc1;
     void** vt = *reinterpret_cast<void***>(hooked);
     const bool present_taken = orig_present != nullptr;
     if (!present_taken) {
-        hook_fn(vt[kPresentIndex], reinterpret_cast<void*>(&hk_present), reinterpret_cast<void**>(&orig_present),
-                "d3d12 Present");
+        hook_fn(vt[kPresentIndex], reinterpret_cast<void*>(&hk_present),
+                reinterpret_cast<void**>(&orig_present), "d3d12 Present");
     } else if (vt[kPresentIndex] != reinterpret_cast<void*>(&hk_present)) {
-        hook_fn(vt[kPresentIndex], reinterpret_cast<void*>(&hk_present_b), reinterpret_cast<void**>(&orig_present_b),
-                "d3d12 Present(b)");
+        hook_fn(vt[kPresentIndex], reinterpret_cast<void*>(&hk_present_b),
+                reinterpret_cast<void**>(&orig_present_b), "d3d12 Present(b)");
     }
     void** vt1 = *reinterpret_cast<void***>(sc1);
     if (orig_present1 == nullptr) {
-        hook_fn(vt1[kPresent1Index], reinterpret_cast<void*>(&hk_present1), reinterpret_cast<void**>(&orig_present1),
-                "d3d12 Present1");
+        hook_fn(vt1[kPresent1Index], reinterpret_cast<void*>(&hk_present1),
+                reinterpret_cast<void**>(&orig_present1), "d3d12 Present1");
     } else {
-        hook_fn(vt1[kPresent1Index], reinterpret_cast<void*>(&hk_present1_b), reinterpret_cast<void**>(&orig_present1_b),
+        hook_fn(vt1[kPresent1Index], reinterpret_cast<void*>(&hk_present1_b),
+                reinterpret_cast<void**>(&orig_present1_b),
                 "d3d12 Present1(b)");
     }
     hook_resize_on_swap(hooked);
@@ -1085,45 +1229,43 @@ bool hook_d3d12_dummy(HWND dummy) {
 
 void scan_loop() {
     dbg("scanner start");
-    g_inspector.set_in_process(true);
     while (g_scan_run.load() && !g_unloading.load()) {
-        const bool hooked = g_area_tick_hooked.load();
-        if (!hooked) {
-            g_inspector.tick();
+        if (!g_area_tick_hooked.load()) {
+            hook_area_tick(g_game);
         }
-        if (g_inspector.process().is_open()) {
-            if (!g_bridge.ready()) {
-                if (g_bridge.resolve(g_inspector.process())) {
-                    g_resolved = true;
-                    dbg("scanner: actions resolved");
-                }
-            }
-            if (!hooked) {
-                hook_area_tick(g_inspector.process());
-            }
-        }
-        if (g_area_tick_hooked.load()) {
-            Sleep(500);
-        } else if (g_inspector.process().is_open() && !g_bridge.ready()) {
-            Sleep(2000);
-        } else {
-            Sleep(100);
-        }
+        Sleep(g_area_tick_hooked.load() ? 500 : 100);
     }
     dbg("scanner exit");
 }
 
-} // namespace
+}  // namespace
 
 bool install_overlay() {
-    dbg("install begin pid=%lu vulkan=%d d3d12=%d steamov=%d", GetCurrentProcessId(),
-        GetModuleHandleW(L"vulkan-1.dll") != nullptr, GetModuleHandleW(L"d3d12.dll") != nullptr,
+    dbg("install begin pid=%lu vulkan=%d d3d12=%d steamov=%d",
+        GetCurrentProcessId(), GetModuleHandleW(L"vulkan-1.dll") != nullptr,
+        GetModuleHandleW(L"d3d12.dll") != nullptr,
         GetModuleHandleW(L"GameOverlayRenderer64.dll") != nullptr);
+
+    if (!g_game.init()) {
+        dbg("game image unreadable");
+        return false;
+    }
 
     if (!g_cs_ready) {
         InitializeCriticalSection(&g_gpu_cs);
         g_cs_ready = true;
     }
+
+    g_hud.set_on_use_flask([](int slot) {
+        if (slot >= 0 && slot < 5) {
+            g_pending_flasks.fetch_or(1u << slot);
+        }
+    });
+    g_hud.set_on_use_skill([](SkillUseRequest use) {
+        std::lock_guard<std::mutex> lock(g_pending_skill_mu);
+        g_pending_skill = use;
+    });
+    g_hud.set_on_open_pause([] { g_pending_pause.store(true); });
 
     HWND dummy = make_dummy_hwnd();
     if (dummy == nullptr) {
@@ -1143,7 +1285,7 @@ bool install_overlay() {
     const bool dx11 = hook_d3d11_dummy(dummy);
     const bool dx12 = hook_d3d12_dummy(dummy);
     DestroyWindow(dummy);
-    UnregisterClassW(L"poe-inproc-dx", GetModuleHandleW(nullptr));
+    UnregisterClassW(L"poe-overlay-dx", GetModuleHandleW(nullptr));
 
     if (!dx11 && !dx12) {
         dbg("no Present hook installed");
@@ -1154,15 +1296,7 @@ bool install_overlay() {
         return false;
     }
     dbg("hooks enabled");
-    g_inspector.set_in_process(true);
-    g_inspector.set_overlay(true);
-    g_inspector.set_heading("poe-inproc");
-    g_inspector.set_on_use_flask([](int slot) {
-        if (slot >= 0 && slot < 5) {
-            g_pending_flasks.fetch_or(1u << slot);
-        }
-    });
-    g_inspector.set_on_open_pause([] { g_pending_pause.store(true); });
+    hook_area_tick(g_game);
     g_scan_run.store(true);
     g_scan_thread = std::thread(scan_loop);
     return true;
@@ -1177,7 +1311,8 @@ void uninstall_overlay() {
     if (g_cs_ready) {
         EnterCriticalSection(&g_gpu_cs);
     }
-    for (int i = 0; i < 100 && (g_drawing.load() || g_in_sim_tick.load()); ++i) {
+    for (int i = 0; i < 100 && (g_drawing.load() || g_in_sim_tick.load());
+         ++i) {
         Sleep(10);
     }
 
@@ -1198,7 +1333,8 @@ void uninstall_overlay() {
     g_area_tick_hooked.store(false);
 
     if (g_hwnd != nullptr && orig_wndproc != nullptr && IsWindow(g_hwnd)) {
-        SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(orig_wndproc));
+        SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC,
+                          reinterpret_cast<LONG_PTR>(orig_wndproc));
     }
     orig_wndproc = nullptr;
     g_hwnd = nullptr;
@@ -1234,7 +1370,6 @@ void uninstall_overlay() {
     }
 
     g_api = Api::None;
-    g_resolved = false;
     g_queue_search_swap = nullptr;
     g_bound_swap = nullptr;
     g_queue_off = 0;
@@ -1250,4 +1385,4 @@ void uninstall_overlay() {
     dbg("uninstalled");
 }
 
-} // namespace poe::inproc
+}  // namespace poe::overlay

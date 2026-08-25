@@ -2,6 +2,9 @@
 
 #include "poe/offsets.hpp"
 
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
 #include <cmath>
 #include <cstddef>
 #include <string>
@@ -43,17 +46,17 @@ bool printable_ascii(std::string_view s) {
     return true;
 }
 
-std::string read_dat_string(const Process& proc, std::uintptr_t ptr) {
+std::string read_dat_string(const Game& game, std::uintptr_t ptr) {
     if (ptr == 0) {
         return {};
     }
-    const auto b0 = proc.read<std::uint8_t>(ptr);
-    const auto b1 = proc.read<std::uint8_t>(ptr + 1);
+    const auto b0 = game.read<std::uint8_t>(ptr);
+    const auto b1 = game.read<std::uint8_t>(ptr + 1);
     if (!b0 || *b0 == 0) {
         return {};
     }
     if (b1 && *b1 == 0) {
-        const auto wide = proc.read_utf16(ptr, kMaxNameChars);
+        const auto wide = game.read_utf16(ptr, kMaxNameChars);
         if (!wide || wide->empty()) {
             return {};
         }
@@ -64,7 +67,7 @@ std::string read_dat_string(const Process& proc, std::uintptr_t ptr) {
         }
         return utf8_from_wide(*wide);
     }
-    const auto ascii = proc.read_ascii(ptr, kMaxNameChars);
+    const auto ascii = game.read_ascii(ptr, kMaxNameChars);
     if (!ascii || !printable_ascii(*ascii)) {
         return {};
     }
@@ -75,19 +78,18 @@ bool finite_time(float value) {
     return std::isfinite(value) && value >= 0.0f && value < 86400.0f;
 }
 
-std::optional<BuffSnapshot> read_buff(const Process& proc,
-                                      std::uintptr_t addr) {
+std::optional<BuffSnapshot> read_buff(const Game& game, std::uintptr_t addr) {
     if (addr == 0 || (addr & 7) != 0) {
         return std::nullopt;
     }
 
     const auto definition =
-        proc.read<std::uintptr_t>(addr + off::kBuffDefinition);
-    const auto charges = proc.read<std::uint16_t>(addr + off::kBuffCharges);
-    const auto flags = proc.read<std::uint8_t>(addr + off::kBuffFlags);
-    const auto source = proc.read<std::int32_t>(addr + off::kBuffSourceId);
-    const auto max_time = proc.read<float>(addr + off::kBuffMaxTime);
-    const auto timer = proc.read<float>(addr + off::kBuffTimer);
+        game.read<std::uintptr_t>(addr + off::kBuffDefinition);
+    const auto charges = game.read<std::uint16_t>(addr + off::kBuffCharges);
+    const auto flags = game.read<std::uint8_t>(addr + off::kBuffFlags);
+    const auto source = game.read<std::int32_t>(addr + off::kBuffSourceId);
+    const auto max_time = game.read<float>(addr + off::kBuffMaxTime);
+    const auto timer = game.read<float>(addr + off::kBuffTimer);
     if (!definition || !charges || !flags || !source || !max_time || !timer) {
         return std::nullopt;
     }
@@ -108,21 +110,21 @@ std::optional<BuffSnapshot> read_buff(const Process& proc,
 
     if (*definition != 0) {
         const auto name_ptr =
-            proc.read<std::uintptr_t>(*definition + off::kBuffDefNamePtr);
+            game.read<std::uintptr_t>(*definition + off::kBuffDefNamePtr);
         if (name_ptr && *name_ptr != 0) {
-            snap.name = read_dat_string(proc, *name_ptr);
+            snap.name = read_dat_string(game, *name_ptr);
         }
         const auto invisible =
-            proc.read<std::uint8_t>(*definition + off::kBuffDefInvisible);
+            game.read<std::uint8_t>(*definition + off::kBuffDefInvisible);
         if (invisible) {
             snap.invisible = *invisible != 0;
         }
     }
 
     const auto mag_begin =
-        proc.read<std::uintptr_t>(addr + off::kBuffMagnitudesBegin);
+        game.read<std::uintptr_t>(addr + off::kBuffMagnitudesBegin);
     const auto mag_end =
-        proc.read<std::uintptr_t>(addr + off::kBuffMagnitudesEnd);
+        game.read<std::uintptr_t>(addr + off::kBuffMagnitudesEnd);
     if (mag_begin && mag_end && *mag_end >= *mag_begin &&
         (*mag_end - *mag_begin) % 4 == 0) {
         const auto bytes = *mag_end - *mag_begin;
@@ -132,7 +134,7 @@ std::optional<BuffSnapshot> read_buff(const Process& proc,
         }
         snap.magnitudes.reserve(count);
         for (std::uint64_t i = 0; i < count; ++i) {
-            if (const auto v = proc.read<std::int32_t>(*mag_begin + i * 4)) {
+            if (const auto v = game.read<std::int32_t>(*mag_begin + i * 4)) {
                 snap.magnitudes.push_back(*v);
             }
         }
@@ -143,17 +145,17 @@ std::optional<BuffSnapshot> read_buff(const Process& proc,
 
 }  // namespace
 
-std::optional<BuffsSnapshot> read_buffs(const Process& proc,
+std::optional<BuffsSnapshot> read_buffs(const Game& game,
                                         const GameObjectHandle& handle) {
     const auto component =
-        get_component(proc, handle, proc.rva_to_va(off::kBuffsTypeNameRva));
+        get_component(game, handle, game.rva_to_va(off::kBuffsTypeNameRva));
     if (!component || *component == 0) {
         return std::nullopt;
     }
 
     const auto begin =
-        proc.read<std::uintptr_t>(*component + off::kBuffsListBegin);
-    const auto end = proc.read<std::uintptr_t>(*component + off::kBuffsListEnd);
+        game.read<std::uintptr_t>(*component + off::kBuffsListBegin);
+    const auto end = game.read<std::uintptr_t>(*component + off::kBuffsListEnd);
     if (!begin || !end) {
         return std::nullopt;
     }
@@ -171,11 +173,11 @@ std::optional<BuffsSnapshot> read_buffs(const Process& proc,
 
     snap.buffs.reserve(static_cast<std::size_t>(count));
     for (std::uint64_t i = 0; i < count; ++i) {
-        const auto ptr = proc.read<std::uintptr_t>(*begin + i * 8);
+        const auto ptr = game.read<std::uintptr_t>(*begin + i * 8);
         if (!ptr || *ptr == 0) {
             continue;
         }
-        if (auto buff = read_buff(proc, *ptr)) {
+        if (auto buff = read_buff(game, *ptr)) {
             snap.buffs.push_back(std::move(*buff));
         }
     }

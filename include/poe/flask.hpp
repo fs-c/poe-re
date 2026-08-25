@@ -1,7 +1,7 @@
 #pragma once
 
+#include "poe/game.hpp"
 #include "poe/handle.hpp"
-#include "poe/process.hpp"
 
 #include <array>
 #include <cstdint>
@@ -39,10 +39,13 @@ struct FlaskBarSnapshot {
 
 struct BuffsSnapshot;
 
-std::optional<FlaskBarSnapshot> read_flask_bar(const Process& proc, const GameObjectHandle& player_handle,
-                                               std::uintptr_t session);
+std::optional<FlaskBarSnapshot> read_flask_bar(
+    const Game& game,
+    const GameObjectHandle& player_handle,
+    std::uintptr_t session);
 
-// Assign each timed buff to at most one flask slot (source_id + flask buff def).
+// Assign each timed buff to at most one flask slot (source_id + flask buff
+// def).
 void apply_flask_effects(FlaskBarSnapshot& flasks, const BuffsSnapshot& buffs);
 
-} // namespace poe
+}  // namespace poe

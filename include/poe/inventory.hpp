@@ -1,8 +1,8 @@
 #pragma once
 
+#include "poe/game.hpp"
 #include "poe/handle.hpp"
 #include "poe/offsets.hpp"
-#include "poe/process.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -32,9 +32,16 @@ struct InventoryItem {
     std::uintptr_t entity = 0;
 };
 
-std::optional<InventoriesSnapshot> read_inventories(const Process& proc, std::uintptr_t inventories_addr);
-std::optional<std::uintptr_t> get_inventories_component(const Process& proc, const GameObjectHandle& handle);
-std::optional<InventorySlot> find_inventory_slot(const InventoriesSnapshot& snap, std::uint8_t type_id);
-std::vector<InventoryItem> read_inventory_items(const Process& proc, std::uintptr_t inventory_obj);
+std::optional<InventoriesSnapshot> read_inventories(
+    const Game& game,
+    std::uintptr_t inventories_addr);
+std::optional<std::uintptr_t> get_inventories_component(
+    const Game& game,
+    const GameObjectHandle& handle);
+std::optional<InventorySlot> find_inventory_slot(
+    const InventoriesSnapshot& snap,
+    std::uint8_t type_id);
+std::vector<InventoryItem> read_inventory_items(const Game& game,
+                                                std::uintptr_t inventory_obj);
 
-} // namespace poe
+}  // namespace poe

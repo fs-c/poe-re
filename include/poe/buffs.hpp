@@ -1,7 +1,7 @@
 #pragma once
 
+#include "poe/game.hpp"
 #include "poe/handle.hpp"
-#include "poe/process.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -33,6 +33,7 @@ struct BuffsSnapshot {
     std::vector<BuffSnapshot> buffs;
 };
 
-std::optional<BuffsSnapshot> read_buffs(const Process& proc, const GameObjectHandle& handle);
+std::optional<BuffsSnapshot> read_buffs(const Game& game,
+                                        const GameObjectHandle& handle);
 
-} // namespace poe
+}  // namespace poe
