@@ -15,3 +15,4 @@ alwaysApply: true
     - Use existing functions when possible, don't shy away from refactoring
     - If fallbacks are present that are unlikely to be hit, remove them and add logging instead
     - It's better to fail early than to continue with dubious fallbacks/data
+    - If you're implementing a new way of doing something, don't keep the old way as a fallback, keep the codebase lean

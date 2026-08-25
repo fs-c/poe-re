@@ -29,10 +29,13 @@ public:
     // Read-only attach. Never requests PROCESS_VM_WRITE or VM_OPERATION.
     bool attach_by_name(std::wstring_view exe_name);
     bool attach_by_pid(std::uint32_t pid);
+    // Current process: reads are direct copies, not ReadProcessMemory.
+    bool attach_self();
 
     void close();
 
     [[nodiscard]] bool is_open() const { return handle_ != nullptr; }
+    [[nodiscard]] bool in_process() const { return local_; }
     [[nodiscard]] std::uint32_t pid() const { return pid_; }
     [[nodiscard]] std::uintptr_t image_base() const { return image_base_; }
     [[nodiscard]] std::size_t image_size() const { return image_size_; }
@@ -75,6 +78,7 @@ private:
     bool resolve_main_module();
 
     HANDLE handle_ = nullptr;
+    bool local_ = false;
     std::uint32_t pid_ = 0;
     std::uintptr_t image_base_ = 0;
     std::size_t image_size_ = 0;

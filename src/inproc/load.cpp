@@ -1,0 +1,202 @@
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <tlhelp32.h>
+
+#include "inproc/overlay.hpp"
+
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+namespace {
+
+constexpr wchar_t kSteam[] = L"PathOfExileSteam.exe";
+constexpr wchar_t kStandalone[] = L"PathOfExile.exe";
+constexpr wchar_t kDllName[] = L"poe-inproc.dll";
+
+HANDLE g_stop = nullptr;
+
+BOOL WINAPI on_ctrl(DWORD) {
+    if (g_stop != nullptr) {
+        SetEvent(g_stop);
+    }
+    return TRUE;
+}
+
+std::uint32_t find_pid(const wchar_t* exe) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) {
+        return 0;
+    }
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    std::uint32_t pid = 0;
+    if (Process32FirstW(snap, &entry)) {
+        do {
+            if (_wcsicmp(entry.szExeFile, exe) == 0) {
+                pid = entry.th32ProcessID;
+                break;
+            }
+        } while (Process32NextW(snap, &entry));
+    }
+    CloseHandle(snap);
+    return pid;
+}
+
+std::wstring dll_path() {
+    wchar_t self[MAX_PATH]{};
+    const DWORD n = GetModuleFileNameW(nullptr, self, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) {
+        return {};
+    }
+    std::wstring path(self, n);
+    const auto slash = path.find_last_of(L"\\/");
+    if (slash == std::wstring::npos) {
+        return kDllName;
+    }
+    std::wstring dir = path.substr(0, slash + 1);
+    const std::wstring staged = dir + L"staged\\" + kDllName;
+    if (GetFileAttributesW(staged.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        return staged;
+    }
+    return dir + kDllName;
+}
+
+LPTHREAD_START_ROUTINE kernel_proc(const char* name) {
+    HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+    const FARPROC addr = kernel != nullptr ? GetProcAddress(kernel, name) : nullptr;
+    LPTHREAD_START_ROUTINE fn = nullptr;
+    static_assert(sizeof(fn) == sizeof(addr));
+    std::memcpy(&fn, &addr, sizeof(fn));
+    return fn;
+}
+
+bool remote_thread(HANDLE process, LPTHREAD_START_ROUTINE fn, void* arg, DWORD timeout_ms) {
+    HANDLE thread = CreateRemoteThread(process, nullptr, 0, fn, arg, 0, nullptr);
+    if (thread == nullptr) {
+        std::fprintf(stderr, "CreateRemoteThread failed (%lu)\n", GetLastError());
+        return false;
+    }
+    const DWORD wait = WaitForSingleObject(thread, timeout_ms);
+    CloseHandle(thread);
+    return wait == WAIT_OBJECT_0;
+}
+
+HANDLE open_slot(DWORD timeout_ms) {
+    const DWORD start = GetTickCount();
+    while (GetTickCount() - start < timeout_ms) {
+        HANDLE map = OpenFileMappingW(FILE_MAP_READ, FALSE, poe::inproc::kIpcName);
+        if (map != nullptr) {
+            return map;
+        }
+        Sleep(20);
+    }
+    return nullptr;
+}
+
+bool read_slot(poe::inproc::IpcSlot* out) {
+    HANDLE map = open_slot(5000);
+    if (map == nullptr) {
+        std::fprintf(stderr, "timed out waiting for poe-inproc slot\n");
+        return false;
+    }
+    auto* view = static_cast<poe::inproc::IpcSlot*>(
+        MapViewOfFile(map, FILE_MAP_READ, 0, 0, sizeof(poe::inproc::IpcSlot)));
+    if (view == nullptr) {
+        std::fprintf(stderr, "MapViewOfFile failed (%lu)\n", GetLastError());
+        CloseHandle(map);
+        return false;
+    }
+    *out = *view;
+    UnmapViewOfFile(view);
+    CloseHandle(map);
+    return out->module != nullptr && out->unload != nullptr;
+}
+
+int run(std::uint32_t pid, const std::wstring& path) {
+    HANDLE process = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION |
+                                     PROCESS_VM_WRITE | PROCESS_VM_READ | SYNCHRONIZE,
+                                 FALSE, pid);
+    if (process == nullptr) {
+        std::fprintf(stderr, "OpenProcess(%u) failed (%lu)\n", pid, GetLastError());
+        return 1;
+    }
+
+    const auto load = kernel_proc("LoadLibraryW");
+    const auto free_lib = kernel_proc("FreeLibrary");
+    if (load == nullptr || free_lib == nullptr) {
+        std::fprintf(stderr, "kernel32 LoadLibraryW/FreeLibrary missing\n");
+        CloseHandle(process);
+        return 1;
+    }
+
+    const std::size_t bytes = (path.size() + 1) * sizeof(wchar_t);
+    void* remote = VirtualAllocEx(process, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (remote == nullptr) {
+        std::fprintf(stderr, "VirtualAllocEx failed (%lu)\n", GetLastError());
+        CloseHandle(process);
+        return 1;
+    }
+    SIZE_T written = 0;
+    if (!WriteProcessMemory(process, remote, path.c_str(), bytes, &written) || written != bytes) {
+        std::fprintf(stderr, "WriteProcessMemory failed (%lu)\n", GetLastError());
+        VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+        CloseHandle(process);
+        return 1;
+    }
+    if (!remote_thread(process, load, remote, 15000)) {
+        VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+        CloseHandle(process);
+        return 1;
+    }
+    VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+
+    poe::inproc::IpcSlot slot{};
+    if (!read_slot(&slot)) {
+        CloseHandle(process);
+        return 1;
+    }
+    std::printf("loaded poe-inproc.dll at %p\n", slot.module);
+    std::printf("Ctrl+C or close this window to unload.\n");
+
+    g_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    SetConsoleCtrlHandler(on_ctrl, TRUE);
+    HANDLE wait[2] = {g_stop, process};
+    const DWORD which = WaitForMultipleObjects(2, wait, FALSE, INFINITE);
+    if (which == WAIT_OBJECT_0 + 1) {
+        std::printf("game exited\n");
+        CloseHandle(g_stop);
+        CloseHandle(process);
+        return 0;
+    }
+
+    std::printf("unloading...\n");
+    remote_thread(process, slot.unload, nullptr, 10000);
+    remote_thread(process, free_lib, slot.module, 10000);
+    std::printf("unloaded\n");
+    CloseHandle(g_stop);
+    CloseHandle(process);
+    return 0;
+}
+
+} // namespace
+
+int main() {
+    const auto path = dll_path();
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        std::fwprintf(stderr, L"missing %s\n", path.c_str());
+        return 1;
+    }
+
+    std::uint32_t pid = find_pid(kSteam);
+    if (pid == 0) {
+        pid = find_pid(kStandalone);
+    }
+    if (pid == 0) {
+        std::fprintf(stderr, "Path of Exile is not running\n");
+        return 1;
+    }
+    std::fwprintf(stdout, L"pid %u\n%s\n", pid, path.c_str());
+    return run(pid, path);
+}

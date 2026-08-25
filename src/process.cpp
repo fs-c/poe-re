@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <tlhelp32.h>
 
 namespace poe {
@@ -18,6 +19,22 @@ std::wstring filename_of(const std::wstring& path) {
     return path.substr(slash + 1);
 }
 
+#if defined(_MSC_VER)
+bool copy_from_this_process(const void* src, void* dst, std::size_t bytes) {
+    __try {
+        std::memcpy(dst, src, bytes);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+#else
+bool copy_from_this_process(const void* src, void* dst, std::size_t bytes) {
+    std::memcpy(dst, src, bytes);
+    return true;
+}
+#endif
+
 } // namespace
 
 Process::~Process() {
@@ -25,10 +42,11 @@ Process::~Process() {
 }
 
 void Process::close() {
-    if (handle_ != nullptr) {
+    if (handle_ != nullptr && !local_) {
         CloseHandle(handle_);
-        handle_ = nullptr;
     }
+    handle_ = nullptr;
+    local_ = false;
     pid_ = 0;
     image_base_ = 0;
     image_size_ = 0;
@@ -42,6 +60,15 @@ bool Process::attach_by_pid(std::uint32_t pid) {
         return false;
     }
     return finish_attach(handle, pid);
+}
+
+bool Process::attach_self() {
+    close();
+    if (!finish_attach(GetCurrentProcess(), GetCurrentProcessId())) {
+        return false;
+    }
+    local_ = true;
+    return true;
 }
 
 bool Process::attach_by_name(std::wstring_view exe_name) {
@@ -106,6 +133,9 @@ bool Process::resolve_main_module() {
 bool Process::read(std::uintptr_t address, void* dst, std::size_t bytes) const {
     if (handle_ == nullptr || dst == nullptr || bytes == 0) {
         return false;
+    }
+    if (local_) {
+        return copy_from_this_process(reinterpret_cast<const void*>(address), dst, bytes);
     }
     SIZE_T got = 0;
     if (!ReadProcessMemory(handle_, reinterpret_cast<LPCVOID>(address), dst, bytes, &got)) {

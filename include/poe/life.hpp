@@ -15,7 +15,7 @@ struct VitalPool {
     std::uintptr_t vtable = 0;
     std::uintptr_t owner_life = 0;
     std::int32_t reserved_flat = 0;
-    std::int32_t reserved_scale = 0; // units of 1/10000 of max
+    std::int32_t reserved_scale = 0;  // units of 1/10000 of max
     std::int32_t max = 0;
     std::int32_t current = 0;
 
@@ -29,11 +29,11 @@ struct VitalPool {
         return true;
     }
 
-    // Matches GetVitalPoolDisplayedValue (0x1401F1590). This is the slice the HUD
-    // paints as reserved overlay — not empty, but unavailable.
+    // Matches GetVitalPoolDisplayedValue (0x1401F1590). This is the slice the
+    // HUD paints as reserved overlay — not empty, but unavailable.
     [[nodiscard]] std::int32_t reserved() const {
-        const float scaled =
-            static_cast<float>(reserved_scale) * static_cast<float>(max) * 0.0001f;
+        const float scaled = static_cast<float>(reserved_scale) *
+                             static_cast<float>(max) * 0.0001f;
         auto from_scale = static_cast<std::int32_t>(scaled);
         if (scaled > 0.0f && static_cast<float>(from_scale) != scaled) {
             ++from_scale;
@@ -82,13 +82,31 @@ struct LifeSnapshot {
     VitalPool life{};
     VitalPool mana{};
     VitalPool es{};
+
+    // Life + ES against the unreserved caps (what the HUD treats as usable).
+    [[nodiscard]] std::int32_t ehp_current() const {
+        return life.current + es.current;
+    }
+    [[nodiscard]] std::int32_t ehp_unreserved_max() const {
+        return life.unreserved_max() + es.unreserved_max();
+    }
+    [[nodiscard]] float ehp_unreserved_ratio() const {
+        const std::int32_t cap = ehp_unreserved_max();
+        if (cap <= 0) {
+            return 0.0f;
+        }
+        return static_cast<float>(ehp_current()) / static_cast<float>(cap);
+    }
 };
 
-std::optional<VitalPool> read_pool(const Process& proc, std::uintptr_t pool_addr);
-std::optional<LifeSnapshot> read_life(const Process& proc, std::uintptr_t life_addr);
+std::optional<VitalPool> read_pool(const Process& proc,
+                                   std::uintptr_t pool_addr);
+std::optional<LifeSnapshot> read_life(const Process& proc,
+                                      std::uintptr_t life_addr);
 
 bool matches_life_signature(const Process& proc, const LifeSnapshot& snap);
-std::vector<LifeSnapshot> scan_life_components(const Process& proc, std::int32_t min_life_max);
+std::vector<LifeSnapshot> scan_life_components(const Process& proc,
+                                               std::int32_t min_life_max);
 std::vector<std::uintptr_t> scan_life_ctor(const Process& proc);
 
-} // namespace poe
+}  // namespace poe

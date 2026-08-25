@@ -7,20 +7,21 @@
   },
   "configurePresets": [
     {
-      "name": "ninja",
-      "displayName": "Ninja",
-      "generator": "Ninja",
+      "name": "msvc",
+      "displayName": "MSVC x64",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
       "binaryDir": "${sourceDir}/build",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
       }
     }
   ],
   "buildPresets": [
     {
-      "name": "ninja-release",
-      "configurePreset": "ninja"
+      "name": "msvc-release",
+      "configurePreset": "msvc",
+      "configuration": "Release"
     }
   ]
 }

@@ -20,7 +20,7 @@ int hex_nibble(char c) {
     return -1;
 }
 
-} // namespace
+}  // namespace
 
 void BytePattern::recompute_needle() {
     needle_off_ = 0;
@@ -51,7 +51,8 @@ std::optional<BytePattern> BytePattern::parse(std::string_view text) {
     BytePattern out;
     std::size_t i = 0;
     while (i < text.size()) {
-        while (i < text.size() && std::isspace(static_cast<unsigned char>(text[i]))) {
+        while (i < text.size() &&
+               std::isspace(static_cast<unsigned char>(text[i]))) {
             ++i;
         }
         if (i >= text.size()) {
@@ -85,7 +86,8 @@ std::optional<BytePattern> BytePattern::parse(std::string_view text) {
     return out;
 }
 
-BytePattern BytePattern::from_bytes(std::vector<std::uint8_t> bytes, std::vector<std::uint8_t> mask) {
+BytePattern BytePattern::from_bytes(std::vector<std::uint8_t> bytes,
+                                    std::vector<std::uint8_t> mask) {
     BytePattern out;
     out.bytes_ = std::move(bytes);
     out.mask_ = std::move(mask);
@@ -126,7 +128,8 @@ void BytePattern::put_u64(std::size_t offset, std::uint64_t value) {
     recompute_needle();
 }
 
-bool BytePattern::matches_at(std::span<const std::uint8_t> haystack, std::size_t pos) const {
+bool BytePattern::matches_at(std::span<const std::uint8_t> haystack,
+                             std::size_t pos) const {
     if (pos + bytes_.size() > haystack.size()) {
         return false;
     }
@@ -138,8 +141,9 @@ bool BytePattern::matches_at(std::span<const std::uint8_t> haystack, std::size_t
     return true;
 }
 
-std::vector<std::size_t> BytePattern::find_all(std::span<const std::uint8_t> haystack,
-                                               std::size_t alignment) const {
+std::vector<std::size_t> BytePattern::find_all(
+    std::span<const std::uint8_t> haystack,
+    std::size_t alignment) const {
     std::vector<std::size_t> hits;
     if (bytes_.empty() || haystack.size() < bytes_.size()) {
         return hits;
@@ -149,25 +153,29 @@ std::vector<std::size_t> BytePattern::find_all(std::span<const std::uint8_t> hay
     }
 
     if (needle_len_ == 0) {
-        for (std::size_t pos = 0; pos + bytes_.size() <= haystack.size(); pos += alignment) {
+        for (std::size_t pos = 0; pos + bytes_.size() <= haystack.size();
+             pos += alignment) {
             hits.push_back(pos);
         }
         return hits;
     }
 
     const auto* start = haystack.data();
-    const auto* last_found = start + haystack.size() - bytes_.size() + needle_off_;
+    const auto* last_found =
+        start + haystack.size() - bytes_.size() + needle_off_;
     const auto* needle = bytes_.data() + needle_off_;
     const auto* search = start + needle_off_;
 
     while (search <= last_found) {
         const auto* found = static_cast<const std::uint8_t*>(
-            std::memchr(search, needle[0], static_cast<std::size_t>(last_found - search + 1)));
+            std::memchr(search, needle[0],
+                        static_cast<std::size_t>(last_found - search + 1)));
         if (found == nullptr) {
             break;
         }
         const auto pos = static_cast<std::size_t>(found - needle_off_ - start);
-        if (pos % alignment == 0 && std::memcmp(found, needle, needle_len_) == 0 &&
+        if (pos % alignment == 0 &&
+            std::memcmp(found, needle, needle_len_) == 0 &&
             matches_at(haystack, pos)) {
             hits.push_back(pos);
         }
@@ -176,4 +184,4 @@ std::vector<std::size_t> BytePattern::find_all(std::span<const std::uint8_t> hay
     return hits;
 }
 
-} // namespace poe
+}  // namespace poe

@@ -63,15 +63,19 @@ std::uintptr_t tree_successor(const Process& proc, std::uintptr_t node) {
     return 0;
 }
 
-std::vector<InventoryItem> walk_item_tree(const Process& proc, std::uintptr_t header) {
+std::vector<InventoryItem> walk_item_tree(const Process& proc,
+                                          std::uintptr_t header) {
     std::vector<InventoryItem> items;
     if (header == 0 || !is_nil_node(proc, header)) {
         return items;
     }
 
     auto node = tree_left(proc, header);
-    for (int n = 0; n < 16 && node != 0 && node != header && !is_nil_node(proc, node); ++n) {
-        const auto holder = proc.read<std::uintptr_t>(node + off::kTreeHolderPtr);
+    for (int n = 0;
+         n < 16 && node != 0 && node != header && !is_nil_node(proc, node);
+         ++n) {
+        const auto holder =
+            proc.read<std::uintptr_t>(node + off::kTreeHolderPtr);
         const auto key_x = proc.read<std::int32_t>(node + off::kTreeKeyX);
         const auto key_y = proc.read<std::int32_t>(node + off::kTreeKeyY);
         if (!holder || *holder == 0) {
@@ -83,22 +87,27 @@ std::vector<InventoryItem> walk_item_tree(const Process& proc, std::uintptr_t he
         item.grid_x = key_x.value_or(-1);
         item.grid_y = key_y.value_or(-1);
 
-        // FlaskBar_UpdateSlotFromItem: holder = *(node+0x28), item = *holder, slot = *(int*)(holder+8).
-        // If the map value is a GameObjectHandle, holder+8 is object_ref and the slot is the map key.
+        // FlaskBar_UpdateSlotFromItem: holder = *(node+0x28), item = *holder,
+        // slot = *(int*)(holder+8). If the map value is a GameObjectHandle,
+        // holder+8 is object_ref and the slot is the map key.
         const auto as_handle = read_handle(proc, *holder);
         if (as_handle) {
             item.entity = *holder;
-        } else if (const auto inner = proc.read<std::uintptr_t>(*holder + off::kInvHolderItem);
+        } else if (const auto inner =
+                       proc.read<std::uintptr_t>(*holder + off::kInvHolderItem);
                    inner && *inner != 0) {
             item.entity = *inner;
         } else {
             item.entity = *holder;
         }
 
-        auto in_flask_range = [](int v) { return v >= 0 && v < static_cast<int>(off::kFlaskBarSlots); };
+        auto in_flask_range = [](int v) {
+            return v >= 0 && v < static_cast<int>(off::kFlaskBarSlots);
+        };
         int slot = -1;
         if (!as_handle) {
-            if (const auto from_holder = proc.read<std::int32_t>(*holder + off::kInvHolderSlot)) {
+            if (const auto from_holder =
+                    proc.read<std::int32_t>(*holder + off::kInvHolderSlot)) {
                 if (in_flask_range(*from_holder)) {
                     slot = *from_holder;
                 }
@@ -117,11 +126,15 @@ std::vector<InventoryItem> walk_item_tree(const Process& proc, std::uintptr_t he
     return items;
 }
 
-} // namespace
+}  // namespace
 
-std::optional<InventoriesSnapshot> read_inventories(const Process& proc, std::uintptr_t inventories_addr) {
-    const auto begin = proc.read<std::uintptr_t>(inventories_addr + off::kInventoriesSlotBegin);
-    const auto end = proc.read<std::uintptr_t>(inventories_addr + off::kInventoriesSlotEnd);
+std::optional<InventoriesSnapshot> read_inventories(
+    const Process& proc,
+    std::uintptr_t inventories_addr) {
+    const auto begin = proc.read<std::uintptr_t>(inventories_addr +
+                                                 off::kInventoriesSlotBegin);
+    const auto end =
+        proc.read<std::uintptr_t>(inventories_addr + off::kInventoriesSlotEnd);
     if (!begin || !end || *end < *begin) {
         return std::nullopt;
     }
@@ -144,8 +157,10 @@ std::optional<InventoriesSnapshot> read_inventories(const Process& proc, std::ui
     std::uint8_t prev_type = 0;
     for (std::uint64_t i = 0; i < count; ++i) {
         const auto slot_addr = *begin + i * off::kInventorySlotStride;
-        const auto type = proc.read<std::uint8_t>(slot_addr + off::kInventorySlotType);
-        const auto tag = proc.read<std::int32_t>(slot_addr + off::kInventorySlotPayload);
+        const auto type =
+            proc.read<std::uint8_t>(slot_addr + off::kInventorySlotType);
+        const auto tag =
+            proc.read<std::int32_t>(slot_addr + off::kInventorySlotPayload);
         if (!type.has_value() || !tag.has_value()) {
             return std::nullopt;
         }
@@ -159,7 +174,8 @@ std::optional<InventoriesSnapshot> read_inventories(const Process& proc, std::ui
         slot.address = slot_addr;
         slot.inventory = slot_addr + off::kInventorySlotPayload;
         slot.payload_tag = *tag;
-        if (const auto inner = proc.read<std::uintptr_t>(slot.inventory + off::kInventoryInner)) {
+        if (const auto inner = proc.read<std::uintptr_t>(
+                slot.inventory + off::kInventoryInner)) {
             slot.inner = *inner;
         }
         snap.slots.push_back(slot);
@@ -167,15 +183,20 @@ std::optional<InventoriesSnapshot> read_inventories(const Process& proc, std::ui
     return snap;
 }
 
-std::optional<std::uintptr_t> get_inventories_component(const Process& proc, const GameObjectHandle& handle) {
-    const auto addr = get_component(proc, handle, proc.rva_to_va(off::kInventoriesTypeNameRva));
+std::optional<std::uintptr_t> get_inventories_component(
+    const Process& proc,
+    const GameObjectHandle& handle) {
+    const auto addr = get_component(
+        proc, handle, proc.rva_to_va(off::kInventoriesTypeNameRva));
     if (!addr || *addr == 0) {
         return std::nullopt;
     }
     return addr;
 }
 
-std::optional<InventorySlot> find_inventory_slot(const InventoriesSnapshot& snap, std::uint8_t type_id) {
+std::optional<InventorySlot> find_inventory_slot(
+    const InventoriesSnapshot& snap,
+    std::uint8_t type_id) {
     for (const auto& slot : snap.slots) {
         if (slot.type_id == type_id && slot.payload_tag != 0) {
             return slot;
@@ -184,7 +205,8 @@ std::optional<InventorySlot> find_inventory_slot(const InventoriesSnapshot& snap
     return std::nullopt;
 }
 
-std::vector<InventoryItem> read_inventory_items(const Process& proc, std::uintptr_t inventory_obj) {
+std::vector<InventoryItem> read_inventory_items(const Process& proc,
+                                                std::uintptr_t inventory_obj) {
     if (inventory_obj == 0) {
         return {};
     }
@@ -193,14 +215,16 @@ std::vector<InventoryItem> read_inventory_items(const Process& proc, std::uintpt
         if (obj == 0) {
             return {};
         }
-        const auto header = proc.read<std::uintptr_t>(obj + off::kInventoryItemTree);
+        const auto header =
+            proc.read<std::uintptr_t>(obj + off::kInventoryItemTree);
         if (!header || !plausible_heap_ptr(*header)) {
             return {};
         }
         return walk_item_tree(proc, *header);
     };
 
-    auto try_slot_vector = [&](std::uintptr_t obj) -> std::vector<InventoryItem> {
+    auto try_slot_vector =
+        [&](std::uintptr_t obj) -> std::vector<InventoryItem> {
         std::vector<InventoryItem> items;
         if (obj == 0) {
             return items;
@@ -209,17 +233,21 @@ std::vector<InventoryItem> read_inventory_items(const Process& proc, std::uintpt
         for (std::uint32_t off = 0x20; off <= 0xA0; off += 8) {
             const auto begin = proc.read<std::uintptr_t>(obj + off);
             const auto end = proc.read<std::uintptr_t>(obj + off + 8);
-            if (!begin || !end || *end < *begin || !plausible_heap_ptr(*begin)) {
+            if (!begin || !end || *end < *begin ||
+                !plausible_heap_ptr(*begin)) {
                 continue;
             }
             const auto bytes = *end - *begin;
             for (const auto stride : kStrides) {
-                if (bytes != static_cast<std::uint64_t>(off::kFlaskBarSlots) * stride) {
+                if (bytes !=
+                    static_cast<std::uint64_t>(off::kFlaskBarSlots) * stride) {
                     continue;
                 }
                 for (std::uint32_t i = 0; i < off::kFlaskBarSlots; ++i) {
-                    const auto entity = proc.read<std::uintptr_t>(*begin + i * stride);
-                    if (!entity || *entity == 0 || !plausible_heap_ptr(*entity)) {
+                    const auto entity =
+                        proc.read<std::uintptr_t>(*begin + i * stride);
+                    if (!entity || *entity == 0 ||
+                        !plausible_heap_ptr(*entity)) {
                         continue;
                     }
                     InventoryItem item{};
@@ -241,7 +269,8 @@ std::vector<InventoryItem> read_inventory_items(const Process& proc, std::uintpt
     if (auto items = try_slot_vector(inventory_obj); !items.empty()) {
         return items;
     }
-    const auto inner = proc.read<std::uintptr_t>(inventory_obj + off::kInventoryInner);
+    const auto inner =
+        proc.read<std::uintptr_t>(inventory_obj + off::kInventoryInner);
     if (inner && *inner != 0) {
         if (auto items = try_tree(*inner); !items.empty()) {
             return items;
@@ -251,4 +280,4 @@ std::vector<InventoryItem> read_inventory_items(const Process& proc, std::uintpt
     return {};
 }
 
-} // namespace poe
+}  // namespace poe
