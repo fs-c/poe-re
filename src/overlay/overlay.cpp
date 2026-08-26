@@ -28,6 +28,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <vector>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hwnd,
                                                              UINT msg,
@@ -84,7 +85,7 @@ std::atomic<bool> g_scan_run{false};
 std::thread g_scan_thread;
 std::atomic<std::uint32_t> g_pending_flasks{0};
 std::mutex g_pending_skill_mu;
-std::optional<SkillUseRequest> g_pending_skill;
+std::vector<SkillUseRequest> g_pending_skills;
 std::atomic<bool> g_ui_mouse{false};
 std::atomic<bool> g_area_tick_hooked{false};
 std::atomic<bool> g_in_sim_tick{false};
@@ -325,15 +326,20 @@ void drain_actions() {
             g_actions.use_flask(g_game, static_cast<std::uint32_t>(i));
         }
     }
-    std::optional<SkillUseRequest> skill;
+    SkillUseRequest skill{};
+    bool have_skill = false;
     {
         std::lock_guard<std::mutex> lock(g_pending_skill_mu);
-        skill.swap(g_pending_skill);
+        if (!g_pending_skills.empty()) {
+            skill = g_pending_skills.front();
+            g_pending_skills.erase(g_pending_skills.begin());
+            have_skill = true;
+        }
     }
-    if (skill) {
+    if (have_skill) {
         g_actions.use_skill(
-            g_game, Actions::SkillUse{skill->skill, skill->control,
-                                      skill->action_index});
+            g_game, Actions::SkillUse{skill.skill, skill.control,
+                                      skill.action_index});
     }
 }
 
@@ -1285,7 +1291,9 @@ bool install_overlay() {
     });
     g_hud.set_on_use_skill([](SkillUseRequest use) {
         std::lock_guard<std::mutex> lock(g_pending_skill_mu);
-        g_pending_skill = use;
+        if (g_pending_skills.size() < 8) {
+            g_pending_skills.push_back(use);
+        }
     });
     g_hud.set_on_open_pause([] {
         const HWND hwnd = g_hwnd;

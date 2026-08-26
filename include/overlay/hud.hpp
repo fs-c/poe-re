@@ -7,6 +7,7 @@
 #include "poe/game.hpp"
 #include "poe/low_life_pause.hpp"
 #include "poe/player.hpp"
+#include "poe/skill_auto.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -48,6 +49,8 @@ class Hud {
 
     FlaskAutoConfig flask_config();
     void set_flask_config(FlaskAutoConfig cfg);
+    SkillAutoConfig skill_config();
+    void set_skill_config(SkillAutoConfig cfg);
     LowLifePauseConfig pause_config();
     void set_pause_config(LowLifePauseConfig cfg);
     ActivityConfig activity_config();
@@ -58,6 +61,8 @@ class Hud {
     LocalPlayerLocator locator_;
     FlaskAutoConfig flask_auto_{};
     FlaskAutomator flask_automator_;
+    SkillAutoConfig skill_auto_{};
+    SkillAutomator skill_automator_;
     LowLifePauseConfig low_life_pause_{};
     LowLifePauser low_life_pauser_;
     ActivityConfig activity_cfg_{};

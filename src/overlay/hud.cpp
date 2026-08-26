@@ -1,9 +1,23 @@
 #include "overlay/hud.hpp"
 #include "overlay/settings.hpp"
 
+#include "poe/offsets.hpp"
 #include "poe/skills.hpp"
 
 #include "imgui.h"
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <functional>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -197,7 +211,14 @@ void draw_skills(const std::optional<poe::SkillsSnapshot>& skills,
             ImGui::TextUnformatted(label);
         }
         ImGui::SameLine();
-        if (s.aura) {
+        if (s.warcry) {
+            if (s.effect_active && s.effect_charges > 0) {
+                ImGui::TextDisabled("warcry %u", s.effect_charges);
+            } else {
+                ImGui::TextDisabled("warcry");
+            }
+            ImGui::SameLine();
+        } else if (s.aura) {
             ImGui::TextDisabled(s.aura_active ? "aura on" : "aura");
             ImGui::SameLine();
         } else if (s.in_use) {
@@ -207,6 +228,24 @@ void draw_skills(const std::optional<poe::SkillsSnapshot>& skills,
         const char* btn = s.aura ? (s.aura_active ? "off" : "on") : "use";
         if (ImGui::SmallButton(btn) && on_use) {
             on_use(SkillUseRequest{s.address, s.control, s.action_index});
+        }
+        if (s.effect_active && s.effect_remaining > 0.02f && !s.aura) {
+            char overlay[48];
+            if (s.effect_duration > 0.02f) {
+                std::snprintf(overlay, sizeof(overlay), "%.1f / %.1fs",
+                              s.effect_remaining, s.effect_duration);
+            } else {
+                std::snprintf(overlay, sizeof(overlay), "%.1fs",
+                              s.effect_remaining);
+            }
+            const float ratio =
+                s.effect_duration > 0.02f
+                    ? s.effect_remaining / s.effect_duration
+                    : 1.0f;
+            ImGui::PushStyleColor(ImGuiCol_PlotHistogram,
+                                  ImVec4(0.55f, 0.72f, 0.38f, 1.0f));
+            ImGui::ProgressBar(ratio, ImVec2(-1.0f, 0.0f), overlay);
+            ImGui::PopStyleColor();
         }
         if (s.on_cooldown || s.cooldown_remaining > 0.02f) {
             char overlay[48];
@@ -227,6 +266,124 @@ void draw_skills(const std::optional<poe::SkillsSnapshot>& skills,
             ImGui::PopStyleColor();
         }
         ImGui::PopID();
+    }
+}
+
+void draw_skills_auto(const std::optional<poe::SkillsSnapshot>& skills,
+                      const std::function<void(SkillUseRequest)>& on_use,
+                      std::mutex& mu, poe::SkillAutoConfig& cfg_store) {
+    if (!skills) {
+        ImGui::TextDisabled("Skills unreadable");
+        return;
+    }
+    ImGui::TextDisabled("keep the buff up, or recast on an interval");
+    if (skills->skills.empty()) {
+        ImGui::TextDisabled("None");
+        return;
+    }
+
+    int shown = 0;
+    for (std::size_t i = 0; i < skills->skills.size(); ++i) {
+        const auto& s = skills->skills[i];
+        if (s.id == poe::off::kSkillIdMove || s.id_name.empty()) {
+            continue;
+        }
+        ImGui::PushID(static_cast<int>(i));
+        const char* label = s.name.empty() ? s.id_name.c_str() : s.name.c_str();
+        if (s.bound_slot >= 0) {
+            ImGui::Text("[%d] %s", s.bound_slot + 1, label);
+        } else {
+            ImGui::TextUnformatted(label);
+        }
+        ImGui::SameLine();
+        if (s.warcry) {
+            if (s.effect_active && s.effect_charges > 0) {
+                ImGui::TextDisabled("%u left", s.effect_charges);
+            } else if (s.effect_active) {
+                ImGui::TextDisabled("warcry");
+            } else {
+                ImGui::TextDisabled("warcry down");
+            }
+            ImGui::SameLine();
+        } else if (s.aura) {
+            ImGui::TextDisabled(s.aura_active ? "on" : "off");
+            ImGui::SameLine();
+        } else if (s.effect_active) {
+            ImGui::TextDisabled("%.1fs", s.effect_remaining);
+            ImGui::SameLine();
+        }
+        const char* btn = s.aura ? (s.aura_active ? "off" : "on") : "use";
+        if (ImGui::SmallButton(btn) && on_use) {
+            on_use(SkillUseRequest{s.address, s.control, s.action_index});
+        }
+
+        if (s.effect_active && s.effect_remaining > 0.02f) {
+            char overlay[48];
+            if (s.effect_duration > 0.02f) {
+                std::snprintf(overlay, sizeof(overlay), "%.1f / %.1fs",
+                              s.effect_remaining, s.effect_duration);
+            } else {
+                std::snprintf(overlay, sizeof(overlay), "%.1fs",
+                              s.effect_remaining);
+            }
+            const float ratio =
+                s.effect_duration > 0.02f
+                    ? s.effect_remaining / s.effect_duration
+                    : 1.0f;
+            ImGui::PushStyleColor(ImGuiCol_PlotHistogram,
+                                  ImVec4(0.55f, 0.72f, 0.38f, 1.0f));
+            ImGui::ProgressBar(ratio, ImVec2(-1.0f, 0.0f), overlay);
+            ImGui::PopStyleColor();
+        }
+        if (s.on_cooldown || s.cooldown_remaining > 0.02f) {
+            char overlay[48];
+            if (s.cooldown_duration > 0.02f) {
+                std::snprintf(overlay, sizeof(overlay), "%.1f / %.1fs",
+                              s.cooldown_remaining, s.cooldown_duration);
+            } else {
+                std::snprintf(overlay, sizeof(overlay), "%.1fs",
+                              s.cooldown_remaining);
+            }
+            const float ratio =
+                s.cooldown_duration > 0.02f
+                    ? s.cooldown_remaining / s.cooldown_duration
+                    : (s.on_cooldown ? 1.0f : 0.0f);
+            ImGui::PushStyleColor(ImGuiCol_PlotHistogram,
+                                  ImVec4(0.72f, 0.45f, 0.22f, 1.0f));
+            ImGui::ProgressBar(ratio, ImVec2(-1.0f, 0.0f), overlay);
+            ImGui::PopStyleColor();
+        }
+
+        poe::SkillAutoRule rule;
+        {
+            std::lock_guard<std::mutex> lock(mu);
+            rule = cfg_store.rule_for(s.id_name);
+        }
+        int mode = poe::skill_auto_combo_index(rule.mode);
+        ImGui::TextUnformatted("Auto");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-1.0f);
+        if (ImGui::Combo("##auto", &mode, poe::kSkillAutoModeCombo)) {
+            std::lock_guard<std::mutex> lock(mu);
+            cfg_store.set_mode(s.id_name, poe::skill_auto_from_combo(mode));
+            mark_settings_dirty();
+        }
+        if (poe::skill_auto_from_combo(mode) == poe::SkillAutoMode::OnInterval) {
+            float interval = rule.interval_s;
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::SliderFloat("##interval", &interval,
+                                   poe::kSkillAutoIntervalMin,
+                                   poe::kSkillAutoIntervalMax, "every %.1f s")) {
+                std::lock_guard<std::mutex> lock(mu);
+                cfg_store.set_interval(s.id_name, interval);
+                mark_settings_dirty();
+            }
+        }
+        ImGui::PopID();
+        ++shown;
+    }
+    if (shown == 0) {
+        ImGui::TextDisabled("None");
     }
 }
 
@@ -319,6 +476,22 @@ void Hud::set_flask_config(FlaskAutoConfig cfg) {
     flask_auto_ = cfg;
 }
 
+SkillAutoConfig Hud::skill_config() {
+    std::lock_guard<std::mutex> lock(mu_);
+    return skill_auto_;
+}
+
+void Hud::set_skill_config(SkillAutoConfig cfg) {
+    for (auto& [id, rule] : cfg.rules) {
+        (void)id;
+        rule.mode = skill_auto_sanitize(static_cast<int>(rule.mode));
+        rule.interval_s = std::clamp(rule.interval_s, kSkillAutoIntervalMin,
+                                     kSkillAutoIntervalMax);
+    }
+    std::lock_guard<std::mutex> lock(mu_);
+    skill_auto_ = std::move(cfg);
+}
+
 LowLifePauseConfig Hud::pause_config() {
     std::lock_guard<std::mutex> lock(mu_);
     return low_life_pause_;
@@ -355,6 +528,7 @@ void Hud::tick() {
     const auto player = locator_.refresh(game_);
     if (!player) {
         flask_automator_.reset();
+        skill_automator_.reset();
         low_life_pauser_.reset();
         activity_tracker_.reset();
         last_session_ = 0;
@@ -364,6 +538,7 @@ void Hud::tick() {
     }
     if (player->session != last_session_) {
         flask_automator_.reset();
+        skill_automator_.reset();
         low_life_pauser_.reset();
         activity_tracker_.reset();
         last_session_ = player->session;
@@ -382,22 +557,19 @@ void Hud::tick() {
             on_open_pause_();
         }
     }
-    if (!on_use_flask_) {
-        return;
-    }
     auto flasks = poe::read_flask_bar(game_, player->handle, player->session);
     const auto buffs = poe::read_buffs(game_, player->handle);
-    if (!flasks || !buffs) {
-        flask_automator_.reset();
-        return;
+    if (flasks && buffs) {
+        poe::apply_flask_effects(*flasks, *buffs);
     }
-    poe::apply_flask_effects(*flasks, *buffs);
     const auto now = std::chrono::steady_clock::now();
     poe::FlaskAutoConfig cfg;
+    poe::SkillAutoConfig skill_cfg;
     int nearby_range = poe::kNearbyGridRange;
     {
         std::lock_guard<std::mutex> lock(mu_);
         cfg = flask_auto_;
+        skill_cfg = skill_auto_;
         nearby_range = activity_cfg_.nearby_grid_range;
     }
     const auto activity = activity_tracker_.update(
@@ -406,10 +578,29 @@ void Hud::tick() {
         std::lock_guard<std::mutex> lock(mu_);
         activity_ = activity;
     }
-    for (int slot : flask_automator_.evaluate(
-             cfg, *flasks, now, activity.near_hostiles(),
-             player->life ? &*player->life : nullptr)) {
-        on_use_flask_(slot);
+    if (on_use_flask_ && flasks && buffs) {
+        for (int slot : flask_automator_.evaluate(
+                 cfg, *flasks, now, activity.near_hostiles(),
+                 player->life ? &*player->life : nullptr)) {
+            on_use_flask_(slot);
+        }
+    } else if (!flasks || !buffs) {
+        flask_automator_.reset();
+    }
+    if (on_use_skill_) {
+        const auto skills = poe::read_skills(game_, player->handle,
+                                             player->ingame_state,
+                                             buffs ? &*buffs : nullptr);
+        if (skills) {
+            for (const auto& use : skill_automator_.evaluate(
+                     skill_cfg, *skills, now, activity.near_hostiles(),
+                     cfg.require_activity, cfg.jitter_sigma_s)) {
+                on_use_skill_(
+                    SkillUseRequest{use.skill, use.control, use.action_index});
+            }
+        } else {
+            skill_automator_.reset();
+        }
     }
 }
 
@@ -589,6 +780,11 @@ void Hud::draw() {
             ImGui::EndTabItem();
         }
 
+        if (ImGui::BeginTabItem("Skills")) {
+            draw_skills_auto(skills, on_use_skill_, mu_, skill_auto_);
+            ImGui::EndTabItem();
+        }
+
         if (ImGui::BeginTabItem("Settings")) {
             int nearby_range = poe::kNearbyGridRange;
             float jitter_ms = 0.0f;
@@ -616,7 +812,8 @@ void Hud::draw() {
                 flask_auto_.require_activity = require_activity;
                 mark_settings_dirty();
             }
-            ImGui::TextDisabled("keep-up flasks wait until hostiles are in range");
+            ImGui::TextDisabled(
+                "duration keep-up and interval recasts wait for hostiles");
 
             ImGui::Separator();
             ImGui::TextUnformatted("Flask jitter σ");

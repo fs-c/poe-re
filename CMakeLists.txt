@@ -17,6 +17,7 @@ add_library(libpoe STATIC
     src/poe/inventory.cpp
     src/poe/flask.cpp
     src/poe/flask_auto.cpp
+    src/poe/skill_auto.cpp
     src/poe/activity.cpp
     src/poe/buffs.cpp
     src/poe/skills.cpp
@@ -118,8 +119,8 @@ set(poe_lib_inc "${CMAKE_SOURCE_DIR}/include")
 foreach(src IN ITEMS
         src/poe/game.cpp src/poe/pattern.cpp src/poe/handle.cpp src/poe/life.cpp
         src/poe/player.cpp src/poe/inventory.cpp src/poe/flask.cpp
-        src/poe/flask_auto.cpp src/poe/activity.cpp src/poe/buffs.cpp
-        src/poe/skills.cpp)
+        src/poe/flask_auto.cpp src/poe/skill_auto.cpp src/poe/activity.cpp
+        src/poe/buffs.cpp src/poe/skills.cpp)
     poe_cc_entry(entry "${src}" INCLUDES "${poe_lib_inc}")
     string(APPEND poe_cc_entries "${entry},\n")
 endforeach()

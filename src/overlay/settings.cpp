@@ -3,6 +3,8 @@
 #include "overlay/hud.hpp"
 #include "overlay/log.hpp"
 
+#include "poe/skill_auto.hpp"
+
 #include "imgui.h"
 #include "imgui_internal.h"
 
@@ -10,9 +12,12 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace poe::overlay {
 namespace {
@@ -20,6 +25,7 @@ namespace {
 struct OverlaySettings {
     bool visible = true;
     FlaskAutoConfig flask{};
+    SkillAutoConfig skill{};
     LowLifePauseConfig pause{};
     ActivityConfig activity{};
 };
@@ -28,6 +34,16 @@ Hud* g_hud = nullptr;
 bool* g_visible = nullptr;
 OverlaySettings g_loaded{};
 bool g_saw_require_activity = false;
+
+constexpr int kMaxSavedSkills = 48;
+
+struct SavedSkillRule {
+    std::string id;
+    int mode = 0;
+    float interval = kSkillAutoIntervalDefault;
+};
+
+std::array<SavedSkillRule, kMaxSavedSkills> g_saved_skills{};
 
 std::string utf8_from_wide(const wchar_t* wide) {
     if (wide == nullptr || wide[0] == L'\0') {
@@ -73,6 +89,7 @@ std::wstring ini_path_wide() {
 void clear_all(ImGuiContext*, ImGuiSettingsHandler*) {
     g_loaded = OverlaySettings{};
     g_saw_require_activity = false;
+    g_saved_skills = {};
 }
 
 void* read_open(ImGuiContext*, ImGuiSettingsHandler*, const char* name) {
@@ -80,6 +97,7 @@ void* read_open(ImGuiContext*, ImGuiSettingsHandler*, const char* name) {
         return nullptr;
     }
     g_saw_require_activity = false;
+    g_saved_skills = {};
     return &g_loaded;
 }
 
@@ -146,6 +164,28 @@ void read_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
         g_saw_require_activity = true;
         return;
     }
+    if (std::strncmp(line, "Skill", 5) == 0) {
+        char* idx_end = nullptr;
+        const long idx = std::strtol(line + 5, &idx_end, 10);
+        if (idx_end == line + 5 || idx < 0 || idx >= kMaxSavedSkills) {
+            return;
+        }
+        auto& slot = g_saved_skills[static_cast<std::size_t>(idx)];
+        if (std::strncmp(idx_end, "Id=", 3) == 0) {
+            slot.id = idx_end + 3;
+            return;
+        }
+        if (std::strncmp(idx_end, "Mode=", 5) == 0 &&
+            parse_int(idx_end + 5, &v)) {
+            slot.mode = v;
+            return;
+        }
+        if (std::strncmp(idx_end, "Interval=", 9) == 0 &&
+            parse_float(idx_end + 9, &f)) {
+            slot.interval = f;
+        }
+        return;
+    }
     if (std::strncmp(line, "Flask", 5) != 0) {
         return;
     }
@@ -174,11 +214,27 @@ void read_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
 }
 
 void apply_all(ImGuiContext*, ImGuiSettingsHandler*) {
+    g_loaded.skill.rules.clear();
+    for (const auto& slot : g_saved_skills) {
+        if (slot.id.empty()) {
+            continue;
+        }
+        SkillAutoRule rule;
+        rule.mode = skill_auto_sanitize(slot.mode);
+        rule.interval_s = std::clamp(slot.interval, kSkillAutoIntervalMin,
+                                     kSkillAutoIntervalMax);
+        if (rule.mode == SkillAutoMode::Off &&
+            rule.interval_s == kSkillAutoIntervalDefault) {
+            continue;
+        }
+        g_loaded.skill.rules[slot.id] = rule;
+    }
     if (g_visible != nullptr) {
         *g_visible = g_loaded.visible;
     }
     if (g_hud != nullptr) {
         g_hud->set_flask_config(g_loaded.flask);
+        g_hud->set_skill_config(g_loaded.skill);
         g_hud->set_pause_config(g_loaded.pause);
         g_hud->set_activity_config(g_loaded.activity);
     }
@@ -193,6 +249,7 @@ void write_all(ImGuiContext*,
     }
     if (g_hud != nullptr) {
         s.flask = g_hud->flask_config();
+        s.skill = g_hud->skill_config();
         s.pause = g_hud->pause_config();
         s.activity = g_hud->activity_config();
     }
@@ -208,6 +265,29 @@ void write_all(ImGuiContext*,
                      static_cast<int>(s.flask.slot[static_cast<std::size_t>(i)]));
         buf->appendf("Flask%dThreshold=%.4f\n", i,
                      s.flask.threshold[static_cast<std::size_t>(i)]);
+    }
+    std::vector<std::pair<std::string, SkillAutoRule>> skills;
+    skills.reserve(s.skill.rules.size());
+    for (const auto& [id, rule] : s.skill.rules) {
+        if (id.empty()) {
+            continue;
+        }
+        if (skill_auto_sanitize(static_cast<int>(rule.mode)) ==
+            SkillAutoMode::Off) {
+            continue;
+        }
+        skills.emplace_back(id, rule);
+    }
+    std::sort(skills.begin(), skills.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+    const int n = static_cast<int>(skills.size());
+    const int count = n < kMaxSavedSkills ? n : kMaxSavedSkills;
+    for (int i = 0; i < count; ++i) {
+        buf->appendf("Skill%dId=%s\n", i, skills[static_cast<std::size_t>(i)].first.c_str());
+        buf->appendf("Skill%dMode=%d\n", i,
+                     static_cast<int>(skills[static_cast<std::size_t>(i)].second.mode));
+        buf->appendf("Skill%dInterval=%.4f\n", i,
+                     skills[static_cast<std::size_t>(i)].second.interval_s);
     }
     buf->append("\n");
 }

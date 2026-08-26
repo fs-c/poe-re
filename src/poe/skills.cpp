@@ -109,6 +109,45 @@ bool looks_like_aura_id(std::string_view id) {
     return false;
 }
 
+bool looks_like_warcry_id(std::string_view id) {
+    const auto n = alnum_lower(id);
+    if (n.empty()) {
+        return false;
+    }
+    if (n.find("warcry") != std::string::npos) {
+        return true;
+    }
+    static constexpr std::string_view kCries[] = {
+        "enduringcry",    "rallyingcry",   "intimidatingcry",
+        "infernalcry",    "seismiccry",    "ancestralcry",
+        "generalscry",    "battlemagecry", "vengefulcry",
+    };
+    for (const auto cry : kCries) {
+        if (n.find(cry) != std::string::npos) {
+            return true;
+        }
+    }
+    return n.size() >= 6 && n.rfind("cry") == n.size() - 3;
+}
+
+bool names_related(std::string_view skill_id, std::string_view buff_name) {
+    const auto want = alnum_lower(skill_id);
+    const auto have = alnum_lower(buff_name);
+    if (want.size() < 4 || have.size() < 4) {
+        return false;
+    }
+    if (have == want) {
+        return true;
+    }
+    if (have.find(want) != std::string::npos) {
+        return true;
+    }
+    if (want.find(have) != std::string::npos) {
+        return true;
+    }
+    return false;
+}
+
 bool finite_cd(float value) {
     return std::isfinite(value) && value > 0.02f && value < 600.0f;
 }
@@ -231,24 +270,36 @@ CooldownInfo read_cooldown(const Game& game,
     return info;
 }
 
-bool aura_buff_active(const BuffsSnapshot* buffs, std::string_view id_name) {
-    if (buffs == nullptr || id_name.empty()) {
-        return false;
+const BuffSnapshot* match_skill_buff(const BuffsSnapshot* buffs,
+                                     std::string_view id_name,
+                                     std::string_view display_name) {
+    if (buffs == nullptr) {
+        return nullptr;
     }
-    const auto want = alnum_lower(id_name);
-    if (want.size() < 4) {
-        return false;
-    }
+    const BuffSnapshot* best = nullptr;
     for (const auto& b : buffs->buffs) {
         if (b.name.empty()) {
             continue;
         }
-        const auto have = alnum_lower(b.name);
-        if (have == want) {
-            return true;
+        const bool id_hit = names_related(id_name, b.name);
+        const bool name_hit = names_related(display_name, b.name);
+        if (!id_hit && !name_hit) {
+            continue;
+        }
+        if (best == nullptr) {
+            best = &b;
+            continue;
+        }
+        const bool better_timed =
+            b.timed() && (!best->timed() || b.timer > best->timer);
+        const bool better_charges = b.charges > best->charges;
+        if (id_hit && !names_related(id_name, best->name)) {
+            best = &b;
+        } else if (better_timed || better_charges) {
+            best = &b;
         }
     }
-    return false;
+    return best;
 }
 
 std::optional<SkillSnapshot> read_skill(const Game& game,
@@ -298,6 +349,11 @@ std::optional<SkillSnapshot> read_skill(const Game& game,
         snap.name = "Move";
     }
     snap.aura = looks_like_aura_id(snap.id_name) || looks_like_aura_id(snap.name);
+    snap.warcry =
+        looks_like_warcry_id(snap.id_name) || looks_like_warcry_id(snap.name);
+    if (snap.warcry) {
+        snap.aura = false;
+    }
     return snap;
 }
 
@@ -395,11 +451,14 @@ std::optional<SkillsSnapshot> read_skills(const Game& game,
     }
 
     for (auto& s : snap.skills) {
-        s.aura_active = aura_buff_active(buffs, s.id_name) ||
-                        (s.aura && s.in_use);
-        if (s.aura_active) {
-            s.aura = true;
+        if (const auto* b = match_skill_buff(buffs, s.id_name, s.name)) {
+            s.effect_active = true;
+            s.effect_buff = b->address;
+            s.effect_charges = b->charges;
+            s.effect_remaining = b->timer;
+            s.effect_duration = b->max_time;
         }
+        s.aura_active = s.aura && (s.effect_active || s.in_use);
     }
 
     if (snap.skills.empty() && snap.actor == 0 && snap.bound_table == 0) {

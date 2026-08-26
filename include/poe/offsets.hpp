@@ -266,8 +266,9 @@ inline constexpr std::uint32_t kBuffMaxTime =
 inline constexpr std::uint32_t kBuffTimer = 0x1C;  // float seconds remaining
 inline constexpr std::uint32_t kBuffSourceId =
     0x28;  // int32, compared to entity+0x88
-inline constexpr std::uint32_t kBuffCharges =
-    0x40;  // uint16, printed by DumpBuff
+// DumpBuff uint16. Warcry remaining exerted attacks live here when the
+// matching buff is the warcry's own effect (ExertedAttackDisplay).
+inline constexpr std::uint32_t kBuffCharges = 0x40;
 inline constexpr std::uint32_t kBuffFlags = 0xD0;
 inline constexpr std::uint8_t kBuffFlagHidden =
     0x10;  // HUD / dump skip subsequent entries
