@@ -32,10 +32,10 @@ public:
 private:
     std::vector<std::uint8_t> bytes_;
     std::vector<std::uint8_t> mask_; // 0xFF = compare, 0x00 = wildcard
-    std::size_t needle_off_ = 0;
-    std::size_t needle_len_ = 0;
+    std::size_t probe_off_ = 0;
+    bool has_probe_ = false;
 
-    void recompute_needle();
+    void recompute_probe();
 };
 
 } // namespace poe

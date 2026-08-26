@@ -20,31 +20,43 @@ int hex_nibble(char c) {
     return -1;
 }
 
+// Higher = more common in x64 .text. memchr on 0x48 (REX.W) is a worst case.
+int byte_commonness(std::uint8_t b) {
+    if (b == 0x00 || b == 0xFF) {
+        return 8;
+    }
+    if (b == 0x48 || b == 0x49 || b == 0x4C || b == 0x4D) {
+        return 7;
+    }
+    if ((b & 0xF0) == 0x40) {
+        return 6;
+    }
+    if (b == 0x89 || b == 0x8B || b == 0x8D || b == 0x83 || b == 0x81) {
+        return 5;
+    }
+    if (b == 0x90 || b == 0xCC || b == 0xE8 || b == 0xE9 || b == 0x24) {
+        return 4;
+    }
+    return 0;
+}
+
 }  // namespace
 
-void BytePattern::recompute_needle() {
-    needle_off_ = 0;
-    needle_len_ = 0;
-    std::size_t best_off = 0;
-    std::size_t best_len = 0;
-    std::size_t run_off = 0;
-    std::size_t run_len = 0;
+void BytePattern::recompute_probe() {
+    probe_off_ = 0;
+    has_probe_ = false;
+    int best = 9;
     for (std::size_t i = 0; i < mask_.size(); ++i) {
-        if (mask_[i] == 0xFF) {
-            if (run_len == 0) {
-                run_off = i;
-            }
-            ++run_len;
-            if (run_len > best_len) {
-                best_len = run_len;
-                best_off = run_off;
-            }
-        } else {
-            run_len = 0;
+        if (mask_[i] != 0xFF) {
+            continue;
+        }
+        const int score = byte_commonness(bytes_[i]);
+        if (!has_probe_ || score < best) {
+            has_probe_ = true;
+            best = score;
+            probe_off_ = i;
         }
     }
-    needle_off_ = best_off;
-    needle_len_ = best_len;
 }
 
 std::optional<BytePattern> BytePattern::parse(std::string_view text) {
@@ -82,7 +94,7 @@ std::optional<BytePattern> BytePattern::parse(std::string_view text) {
     if (out.bytes_.empty()) {
         return std::nullopt;
     }
-    out.recompute_needle();
+    out.recompute_probe();
     return out;
 }
 
@@ -94,7 +106,7 @@ BytePattern BytePattern::from_bytes(std::vector<std::uint8_t> bytes,
     if (out.mask_.size() != out.bytes_.size()) {
         out.mask_.assign(out.bytes_.size(), 0xFF);
     }
-    out.recompute_needle();
+    out.recompute_probe();
     return out;
 }
 
@@ -125,7 +137,7 @@ void BytePattern::put_u64(std::size_t offset, std::uint64_t value) {
         bytes_[offset + i] = static_cast<std::uint8_t>(value >> (8 * i));
         mask_[offset + i] = 0xFF;
     }
-    recompute_needle();
+    recompute_probe();
 }
 
 bool BytePattern::matches_at(std::span<const std::uint8_t> haystack,
@@ -152,7 +164,7 @@ std::vector<std::size_t> BytePattern::find_all(
         alignment = 1;
     }
 
-    if (needle_len_ == 0) {
+    if (!has_probe_) {
         for (std::size_t pos = 0; pos + bytes_.size() <= haystack.size();
              pos += alignment) {
             hits.push_back(pos);
@@ -162,21 +174,19 @@ std::vector<std::size_t> BytePattern::find_all(
 
     const auto* start = haystack.data();
     const auto* last_found =
-        start + haystack.size() - bytes_.size() + needle_off_;
-    const auto* needle = bytes_.data() + needle_off_;
-    const auto* search = start + needle_off_;
+        start + haystack.size() - bytes_.size() + probe_off_;
+    const auto probe = bytes_[probe_off_];
+    const auto* search = start + probe_off_;
 
     while (search <= last_found) {
         const auto* found = static_cast<const std::uint8_t*>(
-            std::memchr(search, needle[0],
+            std::memchr(search, probe,
                         static_cast<std::size_t>(last_found - search + 1)));
         if (found == nullptr) {
             break;
         }
-        const auto pos = static_cast<std::size_t>(found - needle_off_ - start);
-        if (pos % alignment == 0 &&
-            std::memcmp(found, needle, needle_len_) == 0 &&
-            matches_at(haystack, pos)) {
+        const auto pos = static_cast<std::size_t>(found - probe_off_ - start);
+        if (pos % alignment == 0 && matches_at(haystack, pos)) {
             hits.push_back(pos);
         }
         search = found + 1;

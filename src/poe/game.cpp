@@ -1,8 +1,11 @@
 #include "poe/game.hpp"
+#include "poe/log.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <span>
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -38,11 +41,72 @@ bool region_executable(const MEMORY_BASIC_INFORMATION& mbi) {
                     PAGE_EXECUTE_WRITECOPY)) != 0;
 }
 
+struct InPlaceScan {
+    const BytePattern* pattern;
+    const std::uint8_t* data;
+    std::size_t size;
+    std::size_t alignment;
+    std::vector<std::size_t>* hits;
+};
+
+void in_place_scan_run(InPlaceScan* job) {
+    *job->hits = job->pattern->find_all(
+        std::span<const std::uint8_t>(job->data, job->size), job->alignment);
+}
+
+#if defined(_MSC_VER)
+int in_place_scan_seh(InPlaceScan* job) {
+    __try {
+        in_place_scan_run(job);
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+#else
+int in_place_scan_seh(InPlaceScan* job) {
+    in_place_scan_run(job);
+    return 1;
+}
+#endif
+
 }  // namespace
+
+void Game::collect_exec_regions() {
+    exec_regions_.clear();
+    if (image_base_ == 0 || image_size_ == 0) {
+        return;
+    }
+    const auto image_end = image_base_ + image_size_;
+    MEMORY_BASIC_INFORMATION mbi{};
+    std::uintptr_t addr = image_base_;
+    while (addr < image_end &&
+           VirtualQuery(reinterpret_cast<LPCVOID>(addr), &mbi, sizeof(mbi)) ==
+               sizeof(mbi)) {
+        const auto region_size = static_cast<std::size_t>(mbi.RegionSize);
+        if (region_size == 0) {
+            break;
+        }
+        if (region_executable(mbi) && mbi.Type == MEM_IMAGE) {
+            const auto base = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress);
+            const auto start = (std::max)(base, image_base_);
+            const auto end = (std::min)(base + region_size, image_end);
+            if (end > start) {
+                exec_regions_.push_back({start, end - start});
+            }
+        }
+        const auto next = addr + region_size;
+        if (next <= addr) {
+            break;
+        }
+        addr = next;
+    }
+}
 
 bool Game::init() {
     image_base_ = 0;
     image_size_ = 0;
+    exec_regions_.clear();
     const auto mod = GetModuleHandleW(nullptr);
     if (mod == nullptr) {
         return false;
@@ -59,6 +123,14 @@ bool Game::init() {
     }
     image_base_ = base;
     image_size_ = nt->OptionalHeader.SizeOfImage;
+    collect_exec_regions();
+    std::size_t exec_bytes = 0;
+    for (const auto& r : exec_regions_) {
+        exec_bytes += r.size;
+    }
+    dbg("image base=%p size=%zu exec_regions=%zu exec_bytes=%zu",
+        reinterpret_cast<void*>(image_base_), image_size_, exec_regions_.size(),
+        exec_bytes);
     return image_base_ != 0 && image_size_ != 0;
 }
 
@@ -126,71 +198,48 @@ bool Game::pointer_in_image(std::uintptr_t p) const {
     return p >= image_base_ && p < image_base_ + image_size_;
 }
 
-std::vector<MemoryRegion> Game::executable_image_regions() const {
-    std::vector<MemoryRegion> regions;
-    if (image_base_ == 0) {
-        return regions;
-    }
-    MEMORY_BASIC_INFORMATION mbi{};
-    std::uintptr_t addr = 0;
-    while (VirtualQuery(reinterpret_cast<LPCVOID>(addr), &mbi, sizeof(mbi)) ==
-           sizeof(mbi)) {
-        const auto region_size = static_cast<std::size_t>(mbi.RegionSize);
-        if (region_executable(mbi) && mbi.Type == MEM_IMAGE &&
-            region_size > 0) {
-            const auto base = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress);
-            if (base >= image_base_ && base < image_base_ + image_size_) {
-                regions.push_back({base, region_size});
-            }
-        }
-        const auto next = addr + region_size;
-        if (next <= addr) {
-            break;
-        }
-        addr = next;
-    }
-    return regions;
-}
-
 std::vector<std::uintptr_t> Game::find_pattern(
     const BytePattern& pattern,
     const std::vector<MemoryRegion>& regions,
-    std::size_t alignment) const {
+    std::size_t alignment,
+    const char* tag) const {
+    const auto t0 = std::chrono::steady_clock::now();
     std::vector<std::uintptr_t> hits;
     if (pattern.empty()) {
         return hits;
     }
 
-    constexpr std::size_t kChunk = 2 * 1024 * 1024;
-    std::vector<std::uint8_t> chunk;
-    const auto overlap = pattern.size() > 1 ? pattern.size() - 1 : 0;
-
+    std::size_t scanned = 0;
+    std::size_t seh_fail = 0;
     for (const auto& region : regions) {
         if (region.size < pattern.size()) {
             continue;
         }
-        std::size_t region_off = 0;
-        while (region_off + pattern.size() <= region.size) {
-            const std::size_t remaining = region.size - region_off;
-            const std::size_t take = (std::min)(kChunk, remaining);
-            chunk.resize(take);
-            if (!read(region.start + region_off, chunk.data(), take)) {
-                region_off += take;
-                continue;
-            }
-            for (const auto pos : pattern.find_all(chunk, 1)) {
-                const auto addr = region.start + region_off + pos;
-                if (alignment > 1 && (addr % alignment) != 0) {
-                    continue;
-                }
-                hits.push_back(addr);
-            }
-            if (take >= remaining) {
-                break;
-            }
-            region_off += take - overlap;
+        scanned += region.size;
+        std::vector<std::size_t> local;
+        InPlaceScan job{&pattern,
+                        reinterpret_cast<const std::uint8_t*>(region.start),
+                        region.size, alignment, &local};
+        if (in_place_scan_seh(&job) == 0) {
+            ++seh_fail;
+            dbg("find_pattern seh region=%p size=%zu tag=%s",
+                reinterpret_cast<void*>(region.start), region.size,
+                tag != nullptr ? tag : "?");
+            continue;
+        }
+        hits.reserve(hits.size() + local.size());
+        for (const auto pos : local) {
+            hits.push_back(region.start + pos);
         }
     }
+
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - t0)
+                        .count();
+    dbg("find_pattern %s len=%zu regions=%zu scanned=%zu hits=%zu seh_fail=%zu "
+        "%lldms",
+        tag != nullptr ? tag : "?", pattern.size(), regions.size(), scanned,
+        hits.size(), seh_fail, static_cast<long long>(ms));
     return hits;
 }
 

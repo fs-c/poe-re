@@ -343,6 +343,24 @@ void apply_flask_effects(FlaskBarSnapshot& flasks, const BuffsSnapshot& buffs) {
             from_def[i] = def_match;
         }
     }
+
+    // Tincture duration may not pass timed() (drains on hit, not a flask
+    // timer). Fall back to any buff sourced from the item so Keep Up can see
+    // the active state and avoid toggling the tincture off.
+    for (auto& slot : flasks.slots) {
+        if (!slot.tincture || slot.effect_active || slot.entity_id == 0) {
+            continue;
+        }
+        for (const auto& buff : buffs.buffs) {
+            if (buff.source_id != slot.entity_id) {
+                continue;
+            }
+            slot.effect_active = true;
+            slot.effect_remaining = buff.timer;
+            slot.effect_buff = buff.address;
+            break;
+        }
+    }
 }
 
 }  // namespace poe

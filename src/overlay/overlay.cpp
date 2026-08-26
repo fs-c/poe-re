@@ -22,6 +22,7 @@
 #include "imgui_internal.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -82,7 +83,6 @@ WNDPROC orig_wndproc = nullptr;
 std::atomic<bool> g_scan_run{false};
 std::thread g_scan_thread;
 std::atomic<std::uint32_t> g_pending_flasks{0};
-std::atomic<bool> g_pending_pause{false};
 std::mutex g_pending_skill_mu;
 std::optional<SkillUseRequest> g_pending_skill;
 std::atomic<bool> g_ui_mouse{false};
@@ -91,6 +91,8 @@ std::atomic<bool> g_in_sim_tick{false};
 
 using AreaTickFn = void (*)(void* area, float dt);
 AreaTickFn orig_area_tick = nullptr;
+
+constexpr UINT kOpenPauseMsg = WM_APP + 0x71;
 
 enum class Api { None, Dx11, Dx12 };
 Api g_api = Api::None;
@@ -261,6 +263,12 @@ LRESULT CALLBACK overlay_wndproc(HWND hwnd,
                                  UINT msg,
                                  WPARAM wparam,
                                  LPARAM lparam) {
+    if (msg == kOpenPauseMsg) {
+        if (!g_unloading.load()) {
+            g_actions.open_pause(g_game);
+        }
+        return 0;
+    }
     const bool mouse = is_mouse_msg(msg);
     const bool down = msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK ||
                       msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN ||
@@ -317,10 +325,6 @@ void drain_actions() {
             g_actions.use_flask(g_game, static_cast<std::uint32_t>(i));
         }
     }
-    if (g_pending_pause.exchange(false)) {
-        dbg("drain pause");
-        g_actions.open_pause(g_game);
-    }
     std::optional<SkillUseRequest> skill;
     {
         std::lock_guard<std::mutex> lock(g_pending_skill_mu);
@@ -334,11 +338,6 @@ void drain_actions() {
 }
 
 void on_sim_tick() {
-    if (!g_actions.ready()) {
-        if (g_actions.resolve(g_game)) {
-            dbg("actions resolved");
-        }
-    }
     g_hud.tick();
     drain_actions();
 }
@@ -370,7 +369,8 @@ bool hook_area_tick(const poe::Game& game) {
         return false;
     }
     const auto hits =
-        game.find_pattern(*pattern, game.executable_image_regions());
+        game.find_pattern(*pattern, game.executable_image_regions(), 1,
+                          "Area_Tick");
     if (hits.size() != 1) {
         dbg("Area_Tick AOB hits=%zu", hits.size());
         return false;
@@ -1230,10 +1230,32 @@ bool hook_d3d12_dummy(HWND dummy) {
 void scan_loop() {
     dbg("scanner start");
     while (g_scan_run.load() && !g_unloading.load()) {
-        if (!g_area_tick_hooked.load()) {
-            hook_area_tick(g_game);
+        if (!g_hud.globals_ready()) {
+            const auto t0 = std::chrono::steady_clock::now();
+            g_hud.scan_globals();
+            const auto ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - t0)
+                    .count();
+            dbg("scan player globals %lldms ready=%d",
+                static_cast<long long>(ms), g_hud.globals_ready() ? 1 : 0);
         }
-        Sleep(g_area_tick_hooked.load() ? 500 : 100);
+        if (!g_actions.ready()) {
+            g_actions.resolve(g_game);
+        }
+        if (!g_area_tick_hooked.load()) {
+            const auto t0 = std::chrono::steady_clock::now();
+            hook_area_tick(g_game);
+            const auto ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - t0)
+                    .count();
+            dbg("scan Area_Tick %lldms hooked=%d", static_cast<long long>(ms),
+                g_area_tick_hooked.load() ? 1 : 0);
+        }
+        const bool idle = g_area_tick_hooked.load() && g_actions.ready() &&
+                          g_hud.globals_ready();
+        Sleep(idle ? 1000 : 50);
     }
     dbg("scanner exit");
 }
@@ -1265,7 +1287,14 @@ bool install_overlay() {
         std::lock_guard<std::mutex> lock(g_pending_skill_mu);
         g_pending_skill = use;
     });
-    g_hud.set_on_open_pause([] { g_pending_pause.store(true); });
+    g_hud.set_on_open_pause([] {
+        const HWND hwnd = g_hwnd;
+        if (hwnd == nullptr) {
+            dbg("pause skipped (no hwnd)");
+            return;
+        }
+        PostMessageW(hwnd, kOpenPauseMsg, 0, 0);
+    });
 
     HWND dummy = make_dummy_hwnd();
     if (dummy == nullptr) {
@@ -1296,7 +1325,6 @@ bool install_overlay() {
         return false;
     }
     dbg("hooks enabled");
-    hook_area_tick(g_game);
     g_scan_run.store(true);
     g_scan_thread = std::thread(scan_loop);
     return true;

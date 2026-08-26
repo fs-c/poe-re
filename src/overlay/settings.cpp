@@ -27,6 +27,7 @@ struct OverlaySettings {
 Hud* g_hud = nullptr;
 bool* g_visible = nullptr;
 OverlaySettings g_loaded{};
+bool g_saw_require_activity = false;
 
 std::string utf8_from_wide(const wchar_t* wide) {
     if (wide == nullptr || wide[0] == L'\0') {
@@ -71,12 +72,14 @@ std::wstring ini_path_wide() {
 
 void clear_all(ImGuiContext*, ImGuiSettingsHandler*) {
     g_loaded = OverlaySettings{};
+    g_saw_require_activity = false;
 }
 
 void* read_open(ImGuiContext*, ImGuiSettingsHandler*, const char* name) {
     if (std::strcmp(name, "Config") != 0) {
         return nullptr;
     }
+    g_saw_require_activity = false;
     return &g_loaded;
 }
 
@@ -138,6 +141,11 @@ void read_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
             std::clamp(v, kNearbyGridRangeMin, kNearbyGridRangeMax);
         return;
     }
+    if (parse_int(value_after(line, "RequireActivity"), &v)) {
+        g_loaded.flask.require_activity = v != 0;
+        g_saw_require_activity = true;
+        return;
+    }
     if (std::strncmp(line, "Flask", 5) != 0) {
         return;
     }
@@ -149,11 +157,19 @@ void read_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
     const auto i = static_cast<std::size_t>(slot);
     if (std::strncmp(slot_end, "Activity=", 9) == 0 &&
         parse_int(slot_end + 9, &v)) {
-        g_loaded.flask.require_activity[i] = v != 0;
+        if (!g_saw_require_activity && v == 0) {
+            g_loaded.flask.require_activity = false;
+        }
         return;
     }
-    if (*slot_end == '=' && parse_int(slot_end + 1, &v) && (v == 0 || v == 1)) {
-        g_loaded.flask.slot[i] = static_cast<FlaskAutoMode>(v);
+    if (std::strncmp(slot_end, "Threshold=", 10) == 0 &&
+        parse_float(slot_end + 10, &f)) {
+        g_loaded.flask.threshold[i] =
+            std::clamp(f, kFlaskAutoThresholdMin, kFlaskAutoThresholdMax);
+        return;
+    }
+    if (*slot_end == '=' && parse_int(slot_end + 1, &v)) {
+        g_loaded.flask.slot[i] = flask_auto_sanitize(v);
     }
 }
 
@@ -186,12 +202,12 @@ void write_all(ImGuiContext*,
     buf->appendf("PauseThreshold=%.4f\n", s.pause.threshold);
     buf->appendf("JitterSigma=%.4f\n", s.flask.jitter_sigma_s);
     buf->appendf("NearbyRange=%d\n", s.activity.nearby_grid_range);
+    buf->appendf("RequireActivity=%d\n", s.flask.require_activity ? 1 : 0);
     for (int i = 0; i < 5; ++i) {
         buf->appendf("Flask%d=%d\n", i,
                      static_cast<int>(s.flask.slot[static_cast<std::size_t>(i)]));
-        buf->appendf("Flask%dActivity=%d\n", i,
-                     s.flask.require_activity[static_cast<std::size_t>(i)] ? 1
-                                                                          : 0);
+        buf->appendf("Flask%dThreshold=%.4f\n", i,
+                     s.flask.threshold[static_cast<std::size_t>(i)]);
     }
     buf->append("\n");
 }

@@ -1,26 +1,31 @@
 #include "poe/player.hpp"
 
+#include "poe/log.hpp"
 #include "poe/offsets.hpp"
 #include "poe/pattern.hpp"
 
+#include <chrono>
+#include <mutex>
 #include <string_view>
 
 namespace poe {
 namespace {
 
 std::vector<std::uintptr_t> scan_code_aob(const Game& game,
-                                          std::string_view aob) {
+                                          std::string_view aob,
+                                          const char* tag) {
     const auto pattern = BytePattern::parse(aob);
     if (!pattern) {
         return {};
     }
-    return game.find_pattern(*pattern, game.executable_image_regions(), 1);
+    return game.find_pattern(*pattern, game.executable_image_regions(), 1, tag);
 }
 
 std::vector<std::uintptr_t> globals_from_rip_cmp(const Game& game,
-                                                 std::string_view aob) {
+                                                 std::string_view aob,
+                                                 const char* tag) {
     std::vector<std::uintptr_t> globals;
-    for (const auto hit : scan_code_aob(game, aob)) {
+    for (const auto hit : scan_code_aob(game, aob, tag)) {
         if (auto g = game.resolve_rip_rel32(hit, off::kRipRelCmpDisp,
                                             off::kRipRelCmpLen)) {
             globals.push_back(*g);
@@ -153,6 +158,11 @@ void LocalPlayerLocator::reset() {
 }
 
 bool LocalPlayerLocator::ensure_globals(const Game& game) {
+    if (ready_.load(std::memory_order_acquire) &&
+        game.image_base() == image_base_) {
+        return true;
+    }
+    std::lock_guard<std::mutex> lock(mu_);
     if (game.image_base() != image_base_) {
         reset();
         image_base_ = game.image_base();
@@ -160,11 +170,19 @@ bool LocalPlayerLocator::ensure_globals(const Game& game) {
     if (ready_.load(std::memory_order_acquire)) {
         return true;
     }
+    const auto t0 = std::chrono::steady_clock::now();
     session_holder_globals_ =
-        globals_from_rip_cmp(game, off::kSessionHolderAob);
-    the_game_globals_ = globals_from_rip_cmp(game, off::kTheGameAob);
+        globals_from_rip_cmp(game, off::kSessionHolderAob, "SessionHolder");
+    the_game_globals_ =
+        globals_from_rip_cmp(game, off::kTheGameAob, "TheGame");
     const bool ok = !session_holder_globals_.empty();
     ready_.store(ok, std::memory_order_release);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - t0)
+                        .count();
+    dbg("ensure_globals session=%zu the_game=%zu ok=%d %lldms",
+        session_holder_globals_.size(), the_game_globals_.size(), ok ? 1 : 0,
+        static_cast<long long>(ms));
     return ok;
 }
 

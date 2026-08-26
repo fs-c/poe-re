@@ -70,6 +70,14 @@ struct VitalPool {
         }
         return static_cast<float>(reserved()) / static_cast<float>(max);
     }
+
+    [[nodiscard]] float unreserved_ratio() const {
+        const std::int32_t cap = unreserved_max();
+        if (cap <= 0) {
+            return 0.0f;
+        }
+        return static_cast<float>(current) / static_cast<float>(cap);
+    }
 };
 
 struct LifeSnapshot {

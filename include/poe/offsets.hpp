@@ -122,9 +122,23 @@ inline constexpr std::uint32_t kGameStateSlotCount = 12;
 inline constexpr std::uint32_t kGameStateSlotStride = 0x10;
 inline constexpr std::uint32_t kTheGameStateController = 0x88;
 inline constexpr std::uint32_t kGameStateControllerInGameState = 0x978;
-// TheGame UI state stack: vector<shared_ptr> at +0x08/+0x10. Top is end-0x10.
+// TheGame UI state stacks. Primary vector<shared_ptr> at +0x08/+0x10/+0x18
+// (top = end-0x10). OnFrame ticks the copy at +0x20/+0x28/+0x30. +0x38 is
+// OnFrame reentrancy; +0x40 dirty means resync tick-stack from primary.
+// PushGameState *replaces* a non-empty top: vcall +0x50 (Close) then +0x48
+// (Open). While in-game the top is GameStateController — its Close tears
+// down InGameState. Pause must append EscapeMenuController then vcall Open,
+// not call PushGameState.
 inline constexpr std::uint32_t kTheGameStateStackBegin = 0x08;
 inline constexpr std::uint32_t kTheGameStateStackEnd = 0x10;
+inline constexpr std::uint32_t kTheGameStateStackCap = 0x18;
+inline constexpr std::uint32_t kTheGameTickStackBegin = 0x20;
+inline constexpr std::uint32_t kTheGameTickStackEnd = 0x28;
+inline constexpr std::uint32_t kTheGameTickStackCap = 0x30;
+inline constexpr std::uint32_t kTheGameStateReentrancy = 0x38;
+inline constexpr std::uint32_t kTheGameStateDirty = 0x40;
+inline constexpr std::uint32_t kGameStateVfuncOpen = 0x48;
+inline constexpr std::uint32_t kEscapeMenuWidget = 0x7B0;
 // ClientInstanceSession pause refcount. Open/Close inc/dec; 0→1 sends opcode
 // 0x1d4.
 inline constexpr std::uint32_t kSessionPauseCount = 0xCF24;
@@ -135,8 +149,11 @@ inline constexpr std::uint32_t kSessionLocalPlayer = 0xC810;
 // instance swap: can-act vfunc +0x158 would AV. Vtable must be in the image
 // before calling.
 // Area_Tick (0x142181A00): void(Area* this, float dt). XMM1 = dt; paused
-// zeros it. EntityManager is embedded at Area+0xA18. Awake std::map at
-// manager+0x10 (Area+0xA28). Unique via MOVSS [RSP+10],XMM1 + 0x98 frame.
+// zeros it. Called from DrainAreaTickQueue (0x141653900), a worker popping
+// {area*, dt} — not the UI thread. Do not mutate TheGame's state stack
+// from this hook.
+// EntityManager is embedded at Area+0xA18. Awake std::map at manager+0x10
+// (Area+0xA28). Unique via MOVSS [RSP+10],XMM1 + 0x98 frame.
 inline constexpr std::uint64_t kAreaTickRva = 0x2181A00ull;
 inline constexpr std::string_view kAreaTickAob =
     "F3 0F 11 4C 24 10 55 53 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 E1 48 "
@@ -316,23 +333,19 @@ inline constexpr std::uint64_t kUseFlaskSlotRva = 0x2160170ull;
 inline constexpr std::string_view kUseFlaskSlotAob =
     "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 40 48 8B B9 78 C2 00 00";
 
-// EscapeMenuController_Open (0x140CEEEA0) is vfunc +0x48, Close +0x50. Do not
-// call Open directly: that pauses the session without pushing the controller
-// onto TheGame's state stack, so the menu never becomes active and Escape
-// cannot pop it. Push/Pop (below) are the real enter/leave path.
+// EscapeMenuController_Open (0x140CEEEA0) is vfunc +0x48, Close +0x50.
+// Open constructs EscapeMenu.ui and session-pauses. It does not place
+// `this` on TheGame's stack — append a shared_ptr copy onto +0x08/+0x20
+// first, matching PushGameState's empty-stack path. Do not call
+// PushGameState while GameStateController is top: that Closes GSC and
+// destroys InGameState.
 inline constexpr std::uint64_t kEscapeMenuControllerVtableRva = 0x31E5C98ull;
 
-// PushGameState (0x141524580). Unique via home-space RDX save + TEST R8B
-// deferred flag. Subtract kPushGameStateAobToEntry to get the entry.
-// MSVC by-value shared_ptr: {obj*, control*}, use_count at control+8. The
-// callee destroys the parameter. Pass a local copy after LOCK INC use_count
-// — never the live TheGame slot (that steals the slot's ref).
-// (TheGame*, shared_ptr<State> /*by value*/, bool deferred)
+// PushGameState (0x141524580) replaces a non-empty top (Close then Open).
+// Not used for pause. MSVC by-value shared_ptr: {obj*, control*}, use_count
+// at control+8.
 inline constexpr std::uint32_t kSharedPtrUseCount = 0x08;
 inline constexpr std::uint64_t kPushGameStateRva = 0x1524580ull;
-inline constexpr std::string_view kPushGameStateAob =
-    "48 89 54 24 10 57 41 54 41 55 41 56 41 57 48 83 EC 70 48 8B FA 48 8B F1";
-inline constexpr std::uint32_t kPushGameStateAobToEntry = 0x0F;
 
 // PopGameState (0x141524190). Unique via MOV R12D,EDX + stack begin/end cmp.
 // (TheGame*, uint32 count, bool deferred)

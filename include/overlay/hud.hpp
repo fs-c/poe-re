@@ -8,7 +8,6 @@
 #include "poe/low_life_pause.hpp"
 #include "poe/player.hpp"
 
-#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -29,6 +28,9 @@ class Hud {
 
     void tick();
     void draw();
+    // AOB scan; call from the scanner thread, not Present / Area_Tick.
+    void scan_globals();
+    [[nodiscard]] bool globals_ready() const { return locator_.ready(); }
 
     void set_on_use_flask(std::function<void(int)> fn) {
         on_use_flask_ = std::move(fn);
@@ -66,7 +68,6 @@ class Hud {
     std::function<void(int)> on_use_flask_;
     std::function<void(SkillUseRequest)> on_use_skill_;
     std::function<void()> on_open_pause_;
-    std::chrono::steady_clock::time_point next_aob_{};
     std::uintptr_t last_session_ = 0;
     std::mutex mu_;
 };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "poe/flask.hpp"
+#include "poe/life.hpp"
 
 #include <array>
 #include <chrono>
@@ -10,21 +11,72 @@
 
 namespace poe {
 
-// Per-slot flask policy. Add new modes at the end — the combo string must match.
+// Per-slot flask policy. Add new modes at the end — saved ints must stay stable.
+// KeepUp is 2: 1 was "recast when expired" and is still accepted as KeepUp.
 enum class FlaskAutoMode : int {
     Off = 0,
-    RecastExpired = 1, // after a timed buff from this item drops
-    // RecastOnFullCharges,
-    // RecastOnLowLife,
+    KeepUp = 2,
+    OnLowLife = 3,
+    OnLowMana = 4,
 };
 
-inline constexpr const char* kFlaskAutoModeCombo = "Off\0Recast when expired\0";
+inline constexpr const char* kFlaskAutoModeCombo =
+    "Off\0Keep up\0On low life\0On low mana\0";
+
+inline constexpr float kFlaskAutoThresholdMin = 0.05f;
+inline constexpr float kFlaskAutoThresholdMax = 0.95f;
+inline constexpr float kFlaskAutoThresholdDefault = 0.50f;
+
+[[nodiscard]] inline FlaskAutoMode flask_auto_sanitize(int v) {
+    if (v == 1 || v == static_cast<int>(FlaskAutoMode::KeepUp)) {
+        return FlaskAutoMode::KeepUp;
+    }
+    if (v == static_cast<int>(FlaskAutoMode::OnLowLife)) {
+        return FlaskAutoMode::OnLowLife;
+    }
+    if (v == static_cast<int>(FlaskAutoMode::OnLowMana)) {
+        return FlaskAutoMode::OnLowMana;
+    }
+    return FlaskAutoMode::Off;
+}
+
+[[nodiscard]] inline int flask_auto_combo_index(FlaskAutoMode m) {
+    switch (m) {
+        case FlaskAutoMode::KeepUp:
+            return 1;
+        case FlaskAutoMode::OnLowLife:
+            return 2;
+        case FlaskAutoMode::OnLowMana:
+            return 3;
+        default:
+            return 0;
+    }
+}
+
+[[nodiscard]] inline FlaskAutoMode flask_auto_from_combo(int index) {
+    switch (index) {
+        case 1:
+            return FlaskAutoMode::KeepUp;
+        case 2:
+            return FlaskAutoMode::OnLowLife;
+        case 3:
+            return FlaskAutoMode::OnLowMana;
+        default:
+            return FlaskAutoMode::Off;
+    }
+}
+
+[[nodiscard]] inline bool flask_auto_uses_threshold(FlaskAutoMode m) {
+    return m == FlaskAutoMode::OnLowLife || m == FlaskAutoMode::OnLowMana;
+}
 
 struct FlaskAutoConfig {
     std::array<FlaskAutoMode, 5> slot{};
-    // Recast only while moving with enemies nearby. Default on; uncheck life
-    // flasks (and anything else that should fire while standing).
-    std::array<bool, 5> require_activity{true, true, true, true, true};
+    // Keep-up waits until hostiles are nearby. Low life/mana ignore this.
+    bool require_activity = true;
+    std::array<float, 5> threshold{kFlaskAutoThresholdDefault, kFlaskAutoThresholdDefault,
+                                   kFlaskAutoThresholdDefault, kFlaskAutoThresholdDefault,
+                                   kFlaskAutoThresholdDefault};
     // Stddev of N(0, σ) seconds around the expire instant. Negative draws
     // recast early (while remaining ≤ |δ|); positive draws wait after the drop.
     float jitter_sigma_s = 0.08f;
@@ -34,12 +86,15 @@ class FlaskAutomator {
 public:
     void reset();
 
-    // Slots that should be used now. RecastExpired fires after a timed flask
-    // buff from that item has been seen and then dropped, offset by jitter.
-    // `in_combat` is moving AND nearby hostiles; slots with require_activity
-    // hold the pending recast until both are true.
+    // Slots that should be used now.
+    // KeepUp (flask): recast around expiry with jitter; also pops if the effect
+    // has never been seen. Tinctures only fire while the effect is down.
+    // OnLowLife / OnLowMana: while the unreserved pool is at or below the slot
+    // threshold.
+    // `near_hostiles` gates KeepUp when require_activity is set.
     [[nodiscard]] std::vector<int> evaluate(const FlaskAutoConfig& cfg, const FlaskBarSnapshot& flasks,
-                                            std::chrono::steady_clock::time_point now, bool in_combat);
+                                            std::chrono::steady_clock::time_point now, bool near_hostiles,
+                                            const LifeSnapshot* life);
 
 private:
     struct Watch {

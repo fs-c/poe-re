@@ -230,6 +230,77 @@ void draw_skills(const std::optional<poe::SkillsSnapshot>& skills,
     }
 }
 
+void draw_action_buttons(const std::function<void()>& on_pause,
+                         const std::function<void(int)>& on_flask) {
+    if (ImGui::Button("Pause") && on_pause) {
+        on_pause();
+    }
+    for (int i = 0; i < 5; ++i) {
+        ImGui::SameLine();
+        char label[16];
+        std::snprintf(label, sizeof(label), "Flask %d", i + 1);
+        if (ImGui::Button(label) && on_flask) {
+            on_flask(i);
+        }
+    }
+}
+
+void draw_player_vitals(const poe::PlayerSnapshot& player) {
+    const auto name = utf8_from_wide(player.name);
+    ImGui::Text("Player  %s", name.empty() ? "<none>" : name.c_str());
+    if (player.life) {
+        draw_vital("Life", player.life->life, ImVec4(0.78f, 0.18f, 0.16f, 1.0f));
+        draw_vital("Mana", player.life->mana, ImVec4(0.22f, 0.42f, 0.88f, 1.0f));
+        draw_vital("ES", player.life->es, ImVec4(0.35f, 0.72f, 0.86f, 1.0f));
+    } else {
+        ImGui::TextDisabled("Life unreadable");
+    }
+}
+
+void draw_status_bar(std::string_view status,
+                     std::string_view note,
+                     const std::optional<poe::PlayerSnapshot>& player,
+                     const poe::ActivitySnapshot& activity) {
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    ImGui::GetWindowDrawList()->AddRectFilled(
+        p, ImVec2(p.x + avail.x, p.y + avail.y),
+        ImGui::GetColorU32(ImGuiCol_MenuBarBg));
+
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() +
+                         ImGui::GetStyle().ItemInnerSpacing.x);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(status.data(), status.data() + status.size());
+    if (activity.has_pos) {
+        ImGui::SameLine(0.0f, 10.0f);
+        ImGui::Text("%.0f, %.0f", activity.x, activity.y);
+    } else if (activity.valid) {
+        ImGui::SameLine(0.0f, 10.0f);
+        ImGui::Text("%d, %d", activity.grid_x, activity.grid_y);
+    }
+    if (player && player->life) {
+        const auto& life = player->life->life;
+        const auto& mana = player->life->mana;
+        const auto& es = player->life->es;
+        ImGui::SameLine(0.0f, 12.0f);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.90f, 0.42f, 0.38f, 1.0f));
+        ImGui::Text("%d/%d", life.current, life.max);
+        ImGui::PopStyleColor();
+        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.45f, 0.62f, 0.95f, 1.0f));
+        ImGui::Text("%d/%d", mana.current, mana.max);
+        ImGui::PopStyleColor();
+        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.50f, 0.82f, 0.92f, 1.0f));
+        ImGui::Text("%d/%d", es.current, es.max);
+        ImGui::PopStyleColor();
+    }
+    if (!note.empty()) {
+        ImGui::SameLine(0.0f, 10.0f);
+        ImGui::TextDisabled("%.*s", static_cast<int>(note.size()), note.data());
+    }
+}
+
 }  // namespace
 
 FlaskAutoConfig Hud::flask_config() {
@@ -238,6 +309,12 @@ FlaskAutoConfig Hud::flask_config() {
 }
 
 void Hud::set_flask_config(FlaskAutoConfig cfg) {
+    for (auto& t : cfg.threshold) {
+        t = std::clamp(t, kFlaskAutoThresholdMin, kFlaskAutoThresholdMax);
+    }
+    for (auto& m : cfg.slot) {
+        m = flask_auto_sanitize(static_cast<int>(m));
+    }
     std::lock_guard<std::mutex> lock(mu_);
     flask_auto_ = cfg;
 }
@@ -264,17 +341,15 @@ void Hud::set_activity_config(ActivityConfig cfg) {
     activity_cfg_ = cfg;
 }
 
-void Hud::tick() {
+void Hud::scan_globals() {
     if (!game_.ready()) {
         return;
     }
-    if (!locator_.ready()) {
-        const auto now = std::chrono::steady_clock::now();
-        if (now < next_aob_) {
-            return;
-        }
-        next_aob_ = now + std::chrono::seconds(2);
-        locator_.ensure_globals(game_);
+    locator_.ensure_globals(game_);
+}
+
+void Hud::tick() {
+    if (!game_.ready() || !locator_.ready()) {
         return;
     }
     const auto player = locator_.refresh(game_);
@@ -331,8 +406,9 @@ void Hud::tick() {
         std::lock_guard<std::mutex> lock(mu_);
         activity_ = activity;
     }
-    for (int slot :
-         flask_automator_.evaluate(cfg, *flasks, now, activity.in_combat())) {
+    for (int slot : flask_automator_.evaluate(
+             cfg, *flasks, now, activity.near_hostiles(),
+             player->life ? &*player->life : nullptr)) {
         on_use_flask_(slot);
     }
 }
@@ -372,149 +448,104 @@ void Hud::draw() {
 
     ImGui::SetNextWindowSize(ImVec2(420.0f, 720.0f), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("poe-re")) {
+    if (!ImGui::Begin("poe-re", nullptr, ImGuiWindowFlags_NoScrollbar)) {
         ImGui::End();
         return;
     }
-    ImGui::TextDisabled("Insert hides overlay");
 
-    ImGui::Separator();
-    ImGui::TextWrapped("%s", status.c_str());
-    if (!note.empty()) {
-        ImGui::TextWrapped("%s", note.c_str());
-    }
-    if (ImGui::Button("Pause")) {
-        if (on_open_pause_) {
-            on_open_pause_();
+    const float status_h = ImGui::GetFrameHeight() +
+                           ImGui::GetStyle().ItemSpacing.y;
+    if (ImGui::BeginChild("##hud_body", ImVec2(0.0f, -status_h))) {
+        ImGui::TextDisabled("Insert hides overlay");
+        if (!ImGui::BeginTabBar("##hud_tabs")) {
+            ImGui::EndChild();
+            ImGui::End();
+            return;
         }
-    }
-    for (int i = 0; i < 5; ++i) {
-        ImGui::SameLine();
-        char label[16];
-        std::snprintf(label, sizeof(label), "Flask %d", i + 1);
-        if (ImGui::Button(label) && on_use_flask_) {
-            on_use_flask_(i);
-        }
-    }
-
-    ImGui::Separator();
-    if (!ImGui::BeginTabBar("##hud_tabs")) {
-        ImGui::End();
-        return;
-    }
-    if (ImGui::BeginTabItem("Main")) {
-        if (!player) {
-            ImGui::TextDisabled("No local player");
-        } else {
-            const auto name = utf8_from_wide(player->name);
-            ImGui::Text("Player  %s", name.empty() ? "<none>" : name.c_str());
-
-        if (player->life) {
-            draw_vital("Life", player->life->life,
-                       ImVec4(0.78f, 0.18f, 0.16f, 1.0f));
-            draw_vital("Mana", player->life->mana,
-                       ImVec4(0.22f, 0.42f, 0.88f, 1.0f));
-            draw_vital("ES", player->life->es,
-                       ImVec4(0.35f, 0.72f, 0.86f, 1.0f));
-        } else {
-            ImGui::TextDisabled("Life unreadable");
-        }
-
-        bool enabled = false;
-        float pct = 35.0f;
-        {
-            std::lock_guard<std::mutex> lock(mu_);
-            enabled = low_life_pause_.enabled;
-            pct = low_life_pause_.threshold * 100.0f;
-        }
-        if (ImGui::Checkbox("Auto-pause at low Life+ES", &enabled)) {
-            std::lock_guard<std::mutex> lock(mu_);
-            low_life_pause_.enabled = enabled;
-            mark_settings_dirty();
-        }
-        if (enabled) {
-            ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::SliderFloat("##low_ehp", &pct, 5.0f, 80.0f,
-                                   "%.0f%% of unreserved")) {
+        if (ImGui::BeginTabItem("Main")) {
+            bool enabled = false;
+            float pct = 35.0f;
+            {
                 std::lock_guard<std::mutex> lock(mu_);
-                low_life_pause_.threshold = pct / 100.0f;
+                enabled = low_life_pause_.enabled;
+                pct = low_life_pause_.threshold * 100.0f;
+            }
+            if (ImGui::Checkbox("Auto-pause at low Life+ES", &enabled)) {
+                std::lock_guard<std::mutex> lock(mu_);
+                low_life_pause_.enabled = enabled;
                 mark_settings_dirty();
             }
-            if (player->life) {
-                ImGui::TextDisabled(
-                    "now %d / %d (%.0f%%)", player->life->ehp_current(),
-                    player->life->ehp_unreserved_max(),
-                    player->life->ehp_unreserved_ratio() * 100.0f);
+            if (enabled) {
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::SliderFloat("##low_ehp", &pct, 5.0f, 80.0f,
+                                       "%.0f%% of unreserved")) {
+                    std::lock_guard<std::mutex> lock(mu_);
+                    low_life_pause_.threshold = pct / 100.0f;
+                    mark_settings_dirty();
+                }
+                if (player && player->life) {
+                    ImGui::TextDisabled(
+                        "now %d / %d (%.0f%%)", player->life->ehp_current(),
+                        player->life->ehp_unreserved_max(),
+                        player->life->ehp_unreserved_ratio() * 100.0f);
+                }
             }
-        }
 
-        ImGui::Separator();
-        ImGui::TextUnformatted("Flasks");
-        ImGui::SameLine();
-        ImGui::TextDisabled("recast starts after the flask buff is seen");
-        if (activity.valid) {
-            ImGui::Text("%s · %d nearby hostiles",
-                        activity.moving ? "moving" : "standing",
-                        activity.enemy_count);
-            if (activity.enemies_nearby && !activity.moving) {
-                ImGui::TextDisabled("gated flasks wait until you move");
-            } else if (activity.moving && !activity.enemies_nearby) {
-                ImGui::TextDisabled(
-                    "gated flasks wait until hostiles are nearby");
-            }
-        } else {
-            ImGui::TextDisabled("activity unreadable — gated recasts held");
-        }
-        if (!flasks) {
-            ImGui::TextDisabled("Flask bar unreadable");
-        } else {
-            for (const auto& slot : flasks->slots) {
-                ImGui::PushID(slot.index);
-                if (!slot.occupied) {
-                    ImGui::TextDisabled("[%d] empty", slot.index + 1);
-                    ImGui::PopID();
-                    continue;
-                }
-                const char* kind = slot.tincture ? "tincture" : "flask";
-                if (!slot.name.empty()) {
-                    ImGui::Text("[%d] %s", slot.index + 1, slot.name.c_str());
-                } else {
-                    ImGui::Text("[%d] %s", slot.index + 1, kind);
-                }
-                ImGui::SameLine();
-                if (ImGui::SmallButton("use") && on_use_flask_) {
-                    on_use_flask_(slot.index);
-                }
-                char overlay[80];
-                if (slot.effect_active) {
-                    std::snprintf(overlay, sizeof(overlay), "%d / %d  %.1fs",
-                                  slot.current, slot.max,
-                                  slot.effect_remaining);
-                } else if (slot.max > 0) {
-                    std::snprintf(overlay, sizeof(overlay),
-                                  "%d / %d  (%d uses, %d/use)", slot.current,
-                                  slot.max, slot.uses, slot.per_use);
-                } else {
-                    std::snprintf(overlay, sizeof(overlay), "%d charges",
-                                  slot.current);
-                }
-                const float bar = slot.max > 0
-                                      ? static_cast<float>(slot.current) /
-                                            static_cast<float>(slot.max)
-                                      : 0.0f;
-                ImGui::PushStyleColor(ImGuiCol_PlotHistogram,
-                                      slot.effect_active
-                                          ? ImVec4(0.55f, 0.72f, 0.38f, 1.0f)
-                                          : ImVec4(0.82f, 0.62f, 0.18f, 1.0f));
-                ImGui::ProgressBar(bar, ImVec2(-1.0f, 0.0f), overlay);
-                ImGui::PopStyleColor();
-                if (!slot.tincture) {
+            ImGui::Separator();
+            ImGui::TextUnformatted("Flasks");
+            ImGui::SameLine();
+            ImGui::TextDisabled("keep up, or threshold");
+            if (!flasks) {
+                ImGui::TextDisabled("Flask bar unreadable");
+            } else {
+                for (const auto& slot : flasks->slots) {
+                    ImGui::PushID(slot.index);
+                    if (!slot.occupied) {
+                        ImGui::TextDisabled("[%d] empty", slot.index + 1);
+                        ImGui::PopID();
+                        continue;
+                    }
+                    const char* kind = slot.tincture ? "tincture" : "flask";
+                    if (!slot.name.empty()) {
+                        ImGui::Text("[%d] %s", slot.index + 1,
+                                    slot.name.c_str());
+                    } else {
+                        ImGui::Text("[%d] %s", slot.index + 1, kind);
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("use") && on_use_flask_) {
+                        on_use_flask_(slot.index);
+                    }
+                    char overlay[80];
+                    if (slot.effect_active) {
+                        std::snprintf(overlay, sizeof(overlay),
+                                      "%d / %d  %.1fs", slot.current, slot.max,
+                                      slot.effect_remaining);
+                    } else if (slot.max > 0) {
+                        std::snprintf(overlay, sizeof(overlay),
+                                      "%d / %d  (%d uses, %d/use)",
+                                      slot.current, slot.max, slot.uses,
+                                      slot.per_use);
+                    } else {
+                        std::snprintf(overlay, sizeof(overlay), "%d charges",
+                                      slot.current);
+                    }
+                    const float bar = slot.max > 0
+                                          ? static_cast<float>(slot.current) /
+                                                static_cast<float>(slot.max)
+                                          : 0.0f;
+                    ImGui::PushStyleColor(ImGuiCol_PlotHistogram,
+                                          slot.effect_active
+                                              ? ImVec4(0.55f, 0.72f, 0.38f, 1.0f)
+                                              : ImVec4(0.82f, 0.62f, 0.18f, 1.0f));
+                    ImGui::ProgressBar(bar, ImVec2(-1.0f, 0.0f), overlay);
+                    ImGui::PopStyleColor();
                     int mode = 0;
                     {
                         std::lock_guard<std::mutex> lock(mu_);
-                        mode = static_cast<int>(
-                            flask_auto_
-                                .slot[static_cast<std::size_t>(slot.index)]);
+                        mode = poe::flask_auto_combo_index(
+                            flask_auto_.slot[static_cast<std::size_t>(
+                                slot.index)]);
                     }
                     ImGui::TextUnformatted("Auto");
                     ImGui::SameLine();
@@ -523,97 +554,128 @@ void Hud::draw() {
                                      poe::kFlaskAutoModeCombo)) {
                         std::lock_guard<std::mutex> lock(mu_);
                         flask_auto_.slot[static_cast<std::size_t>(slot.index)] =
-                            static_cast<poe::FlaskAutoMode>(mode);
+                            poe::flask_auto_from_combo(mode);
                         mark_settings_dirty();
                     }
-                    if (mode ==
-                        static_cast<int>(poe::FlaskAutoMode::RecastExpired)) {
-                        bool combat = true;
+                    const auto auto_mode = poe::flask_auto_from_combo(mode);
+                    if (poe::flask_auto_uses_threshold(auto_mode)) {
+                        float thresh_pct =
+                            poe::kFlaskAutoThresholdDefault * 100.0f;
                         {
                             std::lock_guard<std::mutex> lock(mu_);
-                            combat =
-                                flask_auto_
-                                    .require_activity[static_cast<std::size_t>(
-                                        slot.index)];
+                            thresh_pct = flask_auto_.threshold
+                                             [static_cast<std::size_t>(
+                                                 slot.index)] *
+                                         100.0f;
                         }
-                        if (ImGui::Checkbox("only while moving near enemies",
-                                            &combat)) {
+                        const char* fmt =
+                            auto_mode == poe::FlaskAutoMode::OnLowLife
+                                ? "below %.0f%% unreserved life"
+                                : "below %.0f%% unreserved mana";
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::SliderFloat(
+                                "##threshold", &thresh_pct,
+                                poe::kFlaskAutoThresholdMin * 100.0f,
+                                poe::kFlaskAutoThresholdMax * 100.0f, fmt)) {
                             std::lock_guard<std::mutex> lock(mu_);
-                            flask_auto_
-                                .require_activity[static_cast<std::size_t>(
-                                    slot.index)] = combat;
+                            flask_auto_.threshold[static_cast<std::size_t>(
+                                slot.index)] = thresh_pct / 100.0f;
                             mark_settings_dirty();
                         }
                     }
+                    ImGui::PopID();
                 }
-                ImGui::PopID();
             }
+            ImGui::EndTabItem();
         }
-        }
-        ImGui::EndTabItem();
-    }
 
-    if (ImGui::BeginTabItem("Settings")) {
-        int nearby_range = poe::kNearbyGridRange;
-        float jitter_ms = 0.0f;
-        {
-            std::lock_guard<std::mutex> lock(mu_);
-            nearby_range = activity_cfg_.nearby_grid_range;
-            jitter_ms = flask_auto_.jitter_sigma_s * 1000.0f;
-        }
-        ImGui::TextUnformatted("Hostile range");
-        ImGui::SetNextItemWidth(-1.0f);
-        if (ImGui::SliderInt("##hostile_range", &nearby_range,
-                             poe::kNearbyGridRangeMin, poe::kNearbyGridRangeMax,
-                             "%d tiles")) {
-            std::lock_guard<std::mutex> lock(mu_);
-            activity_cfg_.nearby_grid_range = nearby_range;
-            mark_settings_dirty();
-        }
-        ImGui::TextDisabled("grid radius for nearby hostiles and the radar");
-
-        ImGui::Separator();
-        ImGui::TextUnformatted("Flask jitter σ");
-        ImGui::SetNextItemWidth(-1.0f);
-        if (ImGui::SliderFloat("##flask_jitter", &jitter_ms, 0.0f, 400.0f,
-                               "%.0f ms")) {
-            std::lock_guard<std::mutex> lock(mu_);
-            flask_auto_.jitter_sigma_s = jitter_ms / 1000.0f;
-            mark_settings_dirty();
-        }
-        ImGui::TextDisabled("N(0, σ) around expire; truncated at ±3σ");
-        ImGui::EndTabItem();
-    }
-
-    if (ImGui::BeginTabItem("Debug")) {
-        ImGui::TextDisabled("image 0x%llX", static_cast<unsigned long long>(
-                                                game_.image_base()));
-        if (ImGui::CollapsingHeader("Radar")) {
-            draw_radar(activity);
-        }
-        if (ImGui::CollapsingHeader("Activity")) {
-            if (activity.valid) {
-                ImGui::TextDisabled(
-                    "grid %d,%d  alliance 0x%X  awake %d  walked %d  nearby %d  "
-                    "range %d",
-                    activity.grid_x, activity.grid_y, activity.alliance,
-                    activity.awake_count, activity.walked_count,
-                    activity.nearby_count, activity.nearby_range);
-            } else {
-                ImGui::TextDisabled("unreadable");
+        if (ImGui::BeginTabItem("Settings")) {
+            int nearby_range = poe::kNearbyGridRange;
+            float jitter_ms = 0.0f;
+            bool require_activity = true;
+            {
+                std::lock_guard<std::mutex> lock(mu_);
+                nearby_range = activity_cfg_.nearby_grid_range;
+                jitter_ms = flask_auto_.jitter_sigma_s * 1000.0f;
+                require_activity = flask_auto_.require_activity;
             }
-        }
-        if (ImGui::CollapsingHeader("Status effects")) {
-            draw_status_effects(buffs);
-        }
-        if (ImGui::CollapsingHeader("Skills",
-                                    ImGuiTreeNodeFlags_DefaultOpen)) {
-            draw_skills(skills, on_use_skill_);
-        }
-        ImGui::EndTabItem();
-    }
-    ImGui::EndTabBar();
+            ImGui::TextUnformatted("Hostile range");
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::SliderInt("##hostile_range", &nearby_range,
+                                 poe::kNearbyGridRangeMin,
+                                 poe::kNearbyGridRangeMax, "%d tiles")) {
+                std::lock_guard<std::mutex> lock(mu_);
+                activity_cfg_.nearby_grid_range = nearby_range;
+                mark_settings_dirty();
+            }
+            ImGui::TextDisabled("grid radius for nearby hostiles and the radar");
 
+            if (ImGui::Checkbox("only while near enemies",
+                                &require_activity)) {
+                std::lock_guard<std::mutex> lock(mu_);
+                flask_auto_.require_activity = require_activity;
+                mark_settings_dirty();
+            }
+            ImGui::TextDisabled("keep-up flasks wait until hostiles are in range");
+
+            ImGui::Separator();
+            ImGui::TextUnformatted("Flask jitter σ");
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::SliderFloat("##flask_jitter", &jitter_ms, 0.0f, 400.0f,
+                                   "%.0f ms")) {
+                std::lock_guard<std::mutex> lock(mu_);
+                flask_auto_.jitter_sigma_s = jitter_ms / 1000.0f;
+                mark_settings_dirty();
+            }
+            ImGui::TextDisabled("N(0, σ) around expire; truncated at ±3σ");
+            ImGui::EndTabItem();
+        }
+
+        if (ImGui::BeginTabItem("Debug")) {
+            ImGui::TextDisabled("image 0x%llX",
+                                static_cast<unsigned long long>(
+                                    game_.image_base()));
+            draw_action_buttons(on_open_pause_, on_use_flask_);
+            if (ImGui::CollapsingHeader("Player",
+                                        ImGuiTreeNodeFlags_DefaultOpen)) {
+                if (player) {
+                    draw_player_vitals(*player);
+                } else {
+                    ImGui::TextDisabled("No local player");
+                }
+            }
+            if (ImGui::CollapsingHeader("Radar")) {
+                draw_radar(activity);
+            }
+            if (ImGui::CollapsingHeader("Activity")) {
+                if (activity.valid) {
+                    ImGui::TextDisabled(
+                        "grid %d,%d  alliance 0x%X  awake %d  walked %d  "
+                        "nearby %d  range %d",
+                        activity.grid_x, activity.grid_y, activity.alliance,
+                        activity.awake_count, activity.walked_count,
+                        activity.nearby_count, activity.nearby_range);
+                    ImGui::TextDisabled("%s · %d hostiles",
+                                        activity.moving ? "moving" : "standing",
+                                        activity.enemy_count);
+                } else {
+                    ImGui::TextDisabled("unreadable");
+                }
+            }
+            if (ImGui::CollapsingHeader("Status effects")) {
+                draw_status_effects(buffs);
+            }
+            if (ImGui::CollapsingHeader("Skills",
+                                        ImGuiTreeNodeFlags_DefaultOpen)) {
+                draw_skills(skills, on_use_skill_);
+            }
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+    ImGui::EndChild();
+
+    draw_status_bar(status, note, player, activity);
     ImGui::End();
 }
 

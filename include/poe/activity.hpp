@@ -50,8 +50,8 @@ struct ActivitySnapshot {
     float y = 0.0f;
     std::vector<NearbyHostile> hostiles;
 
-    [[nodiscard]] bool in_combat() const {
-        return valid && moving && enemies_nearby;
+    [[nodiscard]] bool near_hostiles() const {
+        return valid && enemies_nearby;
     }
 };
 

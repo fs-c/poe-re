@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -47,6 +48,7 @@ class LocalPlayerLocator {
     std::vector<std::uintptr_t> session_holder_globals_;
     std::vector<std::uintptr_t> the_game_globals_;
     std::atomic<bool> ready_{false};
+    std::mutex mu_;
 };
 
 }  // namespace poe

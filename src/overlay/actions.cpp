@@ -7,6 +7,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <mutex>
@@ -19,7 +20,8 @@ namespace {
 
 std::optional<std::uintptr_t> find_unique(const Game& game,
                                           std::string_view aob,
-                                          std::size_t* hit_count) {
+                                          std::size_t* hit_count,
+                                          const char* tag) {
     const auto pattern = BytePattern::parse(aob);
     if (!pattern) {
         if (hit_count != nullptr) {
@@ -28,7 +30,7 @@ std::optional<std::uintptr_t> find_unique(const Game& game,
         return std::nullopt;
     }
     const auto hits =
-        game.find_pattern(*pattern, game.executable_image_regions());
+        game.find_pattern(*pattern, game.executable_image_regions(), 1, tag);
     if (hit_count != nullptr) {
         *hit_count = hits.size();
     }
@@ -57,26 +59,6 @@ std::uint8_t invoke_flask(Actions::UseFlaskSlotFn fn,
 #endif
 }
 
-bool invoke_push(Actions::PushGameStateFn fn,
-                 void* game,
-                 void* slot,
-                 bool deferred) {
-#if defined(_MSC_VER)
-    DWORD seh = 0;
-    __try {
-        fn(game, slot, deferred);
-        return true;
-    } __except (seh = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
-        dbg("PushGameState seh=%08X game=%p slot=%p deferred=%d", seh, game,
-            slot, deferred ? 1 : 0);
-        return false;
-    }
-#else
-    fn(game, slot, deferred);
-    return true;
-#endif
-}
-
 bool invoke_pop(Actions::PopGameStateFn fn,
                 void* game,
                 std::uint32_t count,
@@ -93,22 +75,6 @@ bool invoke_pop(Actions::PopGameStateFn fn,
     }
 #else
     fn(game, count, deferred);
-    return true;
-#endif
-}
-
-bool invoke_unpause(Actions::SessionUnpauseFn fn, void* session) {
-#if defined(_MSC_VER)
-    DWORD seh = 0;
-    __try {
-        fn(session);
-        return true;
-    } __except (seh = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
-        dbg("SessionUnpause seh=%08X session=%p", seh, session);
-        return false;
-    }
-#else
-    fn(session);
     return true;
 #endif
 }
@@ -138,22 +104,96 @@ bool invoke_queue_skill(Actions::QueueSkillFn fn,
 #endif
 }
 
-// PushGameState takes MSVC shared_ptr by value and destroys it. The extra
-// use_count is consumed by the callee; do not decref this copy afterwards.
+// TheGame vector<shared_ptr> at `vec`: begin+0, end+8, cap+16.
+bool vector_has_room(std::uint8_t* vec) {
+    auto* const begin = *reinterpret_cast<std::uint8_t**>(vec);
+    auto* const end = *reinterpret_cast<std::uint8_t**>(vec + 8);
+    auto* const cap = *reinterpret_cast<std::uint8_t**>(vec + 16);
+    return begin != nullptr && end != nullptr && cap != nullptr &&
+           end + off::kGameStateSlotStride <= cap;
+}
+
+void append_shared(std::uint8_t* vec, void* obj, void* control) {
+    auto* const end = *reinterpret_cast<std::uint8_t**>(vec + 8);
+    auto* const slot = reinterpret_cast<void**>(end);
+    slot[0] = nullptr;
+    slot[1] = nullptr;
+    if (control != nullptr) {
+        InterlockedIncrement(reinterpret_cast<volatile LONG*>(
+            static_cast<std::uint8_t*>(control) + off::kSharedPtrUseCount));
+    }
+    slot[0] = obj;
+    slot[1] = control;
+    *reinterpret_cast<std::uint8_t**>(vec + 8) = end + off::kGameStateSlotStride;
+}
+
+using GameStateOpenFn = void (*)(void* self);
+
+// Append EscapeMenuController onto TheGame's stacks (empty-stack PushGameState
+// path) then vcall Open. PushGameState itself Closes the current top
+// (GameStateController_LeaveInGame) and cannot be used for pause.
+enum class OverlayPauseStatus : int { Ok = 0, NoRoom = 1, Seh = 2 };
+
+OverlayPauseStatus overlay_open_escape(void* the_game,
+                                       void* obj,
+                                       void* control) {
+    OverlayPauseStatus status = OverlayPauseStatus::Seh;
+#if defined(_MSC_VER)
+    DWORD seh = 0;
+    __try {
+        auto* const g = static_cast<std::uint8_t*>(the_game);
+        auto* const primary = g + off::kTheGameStateStackBegin;
+        auto* const tick = g + off::kTheGameTickStackBegin;
+        const auto reent = *reinterpret_cast<std::intptr_t*>(
+            g + off::kTheGameStateReentrancy);
+        if (!vector_has_room(primary) ||
+            (reent == 0 && !vector_has_room(tick))) {
+            status = OverlayPauseStatus::NoRoom;
+        } else {
+            append_shared(primary, obj, control);
+            if (reent == 0) {
+                append_shared(tick, obj, control);
+            } else {
+                *(g + off::kTheGameStateDirty) = 1;
+            }
+            void** const vt = *reinterpret_cast<void***>(obj);
+            const auto open = reinterpret_cast<GameStateOpenFn>(
+                vt[off::kGameStateVfuncOpen / sizeof(void*)]);
+            open(obj);
+            status = OverlayPauseStatus::Ok;
+        }
+    } __except (seh = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+        dbg("overlay_open_escape seh=%08X game=%p obj=%p", seh, the_game, obj);
+        status = OverlayPauseStatus::Seh;
+    }
+#else
+    auto* const g = static_cast<std::uint8_t*>(the_game);
+    auto* const primary = g + off::kTheGameStateStackBegin;
+    auto* const tick = g + off::kTheGameTickStackBegin;
+    const auto reent =
+        *reinterpret_cast<std::intptr_t*>(g + off::kTheGameStateReentrancy);
+    if (!vector_has_room(primary) || (reent == 0 && !vector_has_room(tick))) {
+        return OverlayPauseStatus::NoRoom;
+    }
+    append_shared(primary, obj, control);
+    if (reent == 0) {
+        append_shared(tick, obj, control);
+    } else {
+        *(g + off::kTheGameStateDirty) = 1;
+    }
+    void** const vt = *reinterpret_cast<void***>(obj);
+    const auto open = reinterpret_cast<GameStateOpenFn>(
+        vt[off::kGameStateVfuncOpen / sizeof(void*)]);
+    open(obj);
+    status = OverlayPauseStatus::Ok;
+#endif
+    return status;
+}
+
 struct SharedPtrAbi {
     void* obj = nullptr;
     void* control = nullptr;
 };
-
-SharedPtrAbi addref_shared(void* obj, void* control) {
-    SharedPtrAbi copy{obj, control};
-    if (copy.control != nullptr) {
-        InterlockedIncrement(reinterpret_cast<volatile LONG*>(
-            static_cast<std::uint8_t*>(copy.control) +
-            off::kSharedPtrUseCount));
-    }
-    return copy;
-}
 
 }  // namespace
 
@@ -164,8 +204,7 @@ void Actions::set_note(std::string text) {
 
 bool Actions::ready() const {
     std::lock_guard<std::mutex> lock(mu_);
-    return use_flask_ != nullptr && push_state_ != nullptr &&
-           pop_state_ != nullptr && session_unpause_ != nullptr &&
+    return use_flask_ != nullptr && pop_state_ != nullptr &&
            queue_skill_ != nullptr;
 }
 
@@ -175,20 +214,16 @@ std::string Actions::note() const {
 }
 
 bool Actions::resolve(const Game& game) {
+    const auto t0 = std::chrono::steady_clock::now();
     UseFlaskSlotFn flask_fn = nullptr;
-    PushGameStateFn push_fn = nullptr;
     PopGameStateFn pop_fn = nullptr;
-    SessionUnpauseFn unpause_fn = nullptr;
     QueueSkillFn skill_fn = nullptr;
     {
         std::lock_guard<std::mutex> lock(mu_);
         flask_fn = use_flask_;
-        push_fn = push_state_;
         pop_fn = pop_state_;
-        unpause_fn = session_unpause_;
         skill_fn = queue_skill_;
-        if (flask_fn != nullptr && push_fn != nullptr && pop_fn != nullptr &&
-            unpause_fn != nullptr && skill_fn != nullptr) {
+        if (flask_fn != nullptr && pop_fn != nullptr && skill_fn != nullptr) {
             return true;
         }
     }
@@ -196,43 +231,29 @@ bool Actions::resolve(const Game& game) {
     locator_.ensure_globals(game);
 
     std::size_t flask_hits = 0;
-    std::size_t push_hits = 0;
     std::size_t pop_hits = 0;
-    std::size_t unpause_hits = 0;
     std::size_t skill_hits = 0;
     if (flask_fn == nullptr) {
         if (const auto flask =
-                find_unique(game, off::kUseFlaskSlotAob, &flask_hits)) {
+                find_unique(game, off::kUseFlaskSlotAob, &flask_hits,
+                            "UseFlaskSlot")) {
             flask_fn = reinterpret_cast<UseFlaskSlotFn>(*flask);
-        }
-    }
-    if (push_fn == nullptr) {
-        if (const auto hit =
-                find_unique(game, off::kPushGameStateAob, &push_hits)) {
-            const auto addr = *hit - off::kPushGameStateAobToEntry;
-            if (game.pointer_in_image(addr)) {
-                push_fn = reinterpret_cast<PushGameStateFn>(addr);
-            }
         }
     }
     if (pop_fn == nullptr) {
         if (const auto hit =
-                find_unique(game, off::kPopGameStateAob, &pop_hits)) {
+                find_unique(game, off::kPopGameStateAob, &pop_hits,
+                            "PopGameState")) {
             const auto addr = *hit - off::kPopGameStateAobToEntry;
             if (game.pointer_in_image(addr)) {
                 pop_fn = reinterpret_cast<PopGameStateFn>(addr);
             }
         }
     }
-    if (unpause_fn == nullptr) {
-        if (const auto hit =
-                find_unique(game, off::kSessionUnpauseAob, &unpause_hits)) {
-            unpause_fn = reinterpret_cast<SessionUnpauseFn>(*hit);
-        }
-    }
     if (skill_fn == nullptr) {
         if (const auto hit = find_unique(
-                game, off::kQueueSkillFromStateControllerAob, &skill_hits)) {
+                game, off::kQueueSkillFromStateControllerAob, &skill_hits,
+                "QueueSkill")) {
             const auto addr =
                 *hit - off::kQueueSkillFromStateControllerAobToEntry;
             if (game.pointer_in_image(addr)) {
@@ -242,39 +263,34 @@ bool Actions::resolve(const Game& game) {
     }
 
     char buf[192];
-    if (flask_fn == nullptr || push_fn == nullptr || pop_fn == nullptr ||
-        unpause_fn == nullptr || skill_fn == nullptr) {
-        std::snprintf(
-            buf, sizeof(buf),
-            "AOB: flask %zu  push %zu  pop %zu  unpause %zu  skill %zu",
-            flask_hits, push_hits, pop_hits, unpause_hits, skill_hits);
-        dbg("action AOB flask=%zu/%p push=%zu/%p pop=%zu/%p unpause=%zu/%p "
-            "skill=%zu/%p",
-            flask_hits, reinterpret_cast<void*>(flask_fn), push_hits,
-            reinterpret_cast<void*>(push_fn), pop_hits,
-            reinterpret_cast<void*>(pop_fn), unpause_hits,
-            reinterpret_cast<void*>(unpause_fn), skill_hits,
+    if (flask_fn == nullptr || pop_fn == nullptr || skill_fn == nullptr) {
+        std::snprintf(buf, sizeof(buf), "AOB: flask %zu  pop %zu  skill %zu",
+                      flask_hits, pop_hits, skill_hits);
+        dbg("action AOB flask=%zu/%p pop=%zu/%p skill=%zu/%p", flask_hits,
+            reinterpret_cast<void*>(flask_fn), pop_hits,
+            reinterpret_cast<void*>(pop_fn), skill_hits,
             reinterpret_cast<void*>(skill_fn));
     } else {
         std::snprintf(buf, sizeof(buf), "resolved");
-        dbg("actions resolved flask=%p push=%p pop=%p unpause=%p skill=%p",
-            reinterpret_cast<void*>(flask_fn), reinterpret_cast<void*>(push_fn),
-            reinterpret_cast<void*>(pop_fn),
-            reinterpret_cast<void*>(unpause_fn),
+        dbg("actions resolved flask=%p pop=%p skill=%p",
+            reinterpret_cast<void*>(flask_fn), reinterpret_cast<void*>(pop_fn),
             reinterpret_cast<void*>(skill_fn));
     }
 
     {
         std::lock_guard<std::mutex> lock(mu_);
         use_flask_ = flask_fn;
-        push_state_ = push_fn;
         pop_state_ = pop_fn;
-        session_unpause_ = unpause_fn;
         queue_skill_ = skill_fn;
         note_ = buf;
     }
-    return flask_fn != nullptr && push_fn != nullptr && pop_fn != nullptr &&
-           unpause_fn != nullptr && skill_fn != nullptr;
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - t0)
+                        .count();
+    dbg("actions resolve %lldms ready=%d", static_cast<long long>(ms),
+        (flask_fn != nullptr && pop_fn != nullptr && skill_fn != nullptr) ? 1
+                                                                         : 0);
+    return flask_fn != nullptr && pop_fn != nullptr && skill_fn != nullptr;
 }
 
 void Actions::use_flask(const Game& game, std::uint32_t slot) {
@@ -287,7 +303,7 @@ void Actions::use_flask(const Game& game, std::uint32_t slot) {
             return;
         }
     }
-    if (!locator_.ensure_globals(game)) {
+    if (!locator_.ready()) {
         set_note("UseFlaskSlot skipped (locator AOB)");
         return;
     }
@@ -335,7 +351,7 @@ void Actions::use_skill(const Game& game, SkillUse use) {
         set_note("QueueSkill skipped (null skill)");
         return;
     }
-    if (!locator_.ensure_globals(game)) {
+    if (!locator_.ready()) {
         set_note("QueueSkill skipped (locator AOB)");
         return;
     }
@@ -379,20 +395,16 @@ void Actions::use_skill(const Game& game, SkillUse use) {
 }
 
 void Actions::open_pause(const Game& game) {
-    PushGameStateFn push_fn = nullptr;
     PopGameStateFn pop_fn = nullptr;
-    SessionUnpauseFn unpause_fn = nullptr;
     {
         std::lock_guard<std::mutex> lock(mu_);
-        push_fn = push_state_;
         pop_fn = pop_state_;
-        unpause_fn = session_unpause_;
-        if (push_fn == nullptr || pop_fn == nullptr) {
-            note_ = "Push/PopGameState not resolved";
+        if (pop_fn == nullptr) {
+            note_ = "PopGameState not resolved";
             return;
         }
     }
-    if (!locator_.ensure_globals(game)) {
+    if (!locator_.ready()) {
         set_note("pause skipped (locator AOB)");
         return;
     }
@@ -411,24 +423,8 @@ void Actions::open_pause(const Game& game) {
         set_note("PopGameState queued");
         return;
     }
-    if (unpause_fn != nullptr && player->session != 0) {
-        auto* const session = reinterpret_cast<void*>(player->session);
-        for (int i = 0; i < 8; ++i) {
-            const auto paused = game.read<std::uint32_t>(
-                player->session + off::kSessionPauseCount);
-            if (!paused || *paused == 0) {
-                break;
-            }
-            dbg("pause drain leftover count=%u session=%p", *paused, session);
-            if (!invoke_unpause(unpause_fn, session)) {
-                set_note("SessionUnpause raised");
-                return;
-            }
-        }
-    }
     const auto obj = game.read<void*>(player->escape_slot);
-    const auto ctrl =
-        game.read<void*>(player->escape_slot + sizeof(void*));
+    const auto ctrl = game.read<void*>(player->escape_slot + sizeof(void*));
     if (!obj || *obj == 0 || !ctrl) {
         set_note("pause skipped (empty EscapeMenu slot)");
         return;
@@ -444,22 +440,31 @@ void Actions::open_pause(const Game& game) {
         set_note("pause skipped (EscapeMenu vtable)");
         return;
     }
-    std::uint32_t uses = 0;
-    if (*ctrl != nullptr) {
-        if (const auto n = game.read<std::uint32_t>(
-                reinterpret_cast<std::uintptr_t>(*ctrl) +
-                off::kSharedPtrUseCount)) {
-            uses = *n;
-        }
-    }
-    auto state = addref_shared(*obj, *ctrl);
-    dbg("pause push game=%p obj=%p ctrl=%p uses=%u", the_game, state.obj,
-        state.control, uses);
-    if (!invoke_push(push_fn, the_game, &state, true)) {
-        set_note("PushGameState raised");
+    const auto widget = game.read<std::uintptr_t>(
+        reinterpret_cast<std::uintptr_t>(*obj) + off::kEscapeMenuWidget);
+    if (widget && *widget != 0) {
+        dbg("pause skipped (widget already live) obj=%p widget=%p", *obj,
+            reinterpret_cast<void*>(*widget));
+        set_note("pause skipped (EscapeMenu already constructed)");
         return;
     }
-    set_note("PushGameState queued");
+    const auto open_vt = game.read<std::uintptr_t>(*vt + off::kGameStateVfuncOpen);
+    if (!open_vt || !game.pointer_in_image(*open_vt)) {
+        set_note("pause skipped (Open vfunc)");
+        return;
+    }
+    dbg("pause overlay-open game=%p obj=%p ctrl=%p", the_game, *obj, *ctrl);
+    switch (overlay_open_escape(the_game, *obj, *ctrl)) {
+        case OverlayPauseStatus::Ok:
+            set_note("EscapeMenuController_Open");
+            break;
+        case OverlayPauseStatus::NoRoom:
+            set_note("pause skipped (state stack full)");
+            break;
+        case OverlayPauseStatus::Seh:
+            set_note("EscapeMenuController_Open raised");
+            break;
+    }
 }
 
 }  // namespace poe::overlay

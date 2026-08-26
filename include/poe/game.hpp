@@ -51,11 +51,15 @@ class Game {
                                            std::size_t max_chars) const;
 
     [[nodiscard]] bool pointer_in_image(std::uintptr_t p) const;
-    [[nodiscard]] std::vector<MemoryRegion> executable_image_regions() const;
+    [[nodiscard]] const std::vector<MemoryRegion>& executable_image_regions()
+        const {
+        return exec_regions_;
+    }
     [[nodiscard]] std::vector<std::uintptr_t> find_pattern(
         const BytePattern& pattern,
         const std::vector<MemoryRegion>& regions,
-        std::size_t alignment = 1) const;
+        std::size_t alignment = 1,
+        const char* tag = nullptr) const;
 
     // `insn` is the start of an instruction whose signed 32-bit displacement
     // is at `disp_off`. Target = insn + insn_len + disp.
@@ -65,8 +69,11 @@ class Game {
         std::size_t insn_len) const;
 
    private:
+    void collect_exec_regions();
+
     std::uintptr_t image_base_ = 0;
     std::size_t image_size_ = 0;
+    std::vector<MemoryRegion> exec_regions_;
 };
 
 }  // namespace poe
