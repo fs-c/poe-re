@@ -1,0 +1,63 @@
+#pragma once
+
+#include "game/activity.hpp"
+#include "game/game.hpp"
+#include "game/player.hpp"
+#include "sim/flask_auto.hpp"
+#include "sim/low_life_pause.hpp"
+#include "sim/skill_auto.hpp"
+#include "sim/snapshot.hpp"
+
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <optional>
+
+namespace poe {
+class Actions;
+}
+
+namespace poe::sim {
+
+class Sim {
+   public:
+    explicit Sim(Game& game) : game_(game) {}
+
+    // AOB scan; call from the scanner thread, not Present / Area_Tick.
+    void scan_globals();
+    [[nodiscard]] bool globals_ready() const { return locator_.ready(); }
+
+    void tick(Actions& actions, const std::function<void()>& request_pause);
+
+    [[nodiscard]] FrameSnapshot snapshot() const;
+    [[nodiscard]] std::optional<PlayerSnapshot> pause_player() const;
+
+    FlaskAutoConfig flask_config() const;
+    void set_flask_config(FlaskAutoConfig cfg);
+    SkillAutoConfig skill_config() const;
+    void set_skill_config(SkillAutoConfig cfg);
+    LowLifePauseConfig pause_config() const;
+    void set_pause_config(LowLifePauseConfig cfg);
+    ActivityConfig activity_config() const;
+    void set_activity_config(ActivityConfig cfg);
+
+   private:
+    void reset_automators();
+    void publish(FrameSnapshot snap);
+
+    Game& game_;
+    LocalPlayerLocator locator_;
+    FlaskAutoConfig flask_auto_{};
+    FlaskAutomator flask_automator_;
+    SkillAutoConfig skill_auto_{};
+    SkillAutomator skill_automator_;
+    LowLifePauseConfig low_life_pause_{};
+    LowLifePauser low_life_pauser_;
+    ActivityConfig activity_cfg_{};
+    ActivityTracker activity_tracker_;
+    FrameSnapshot snap_;
+    std::uintptr_t last_session_ = 0;
+    mutable std::mutex mu_;
+};
+
+}  // namespace poe::sim

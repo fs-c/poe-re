@@ -4,7 +4,7 @@
 #include <tlhelp32.h>
 // clang-format on
 
-#include "overlay/overlay.hpp"
+#include "host/overlay.hpp"
 
 #include <cstdint>
 #include <cstdio>

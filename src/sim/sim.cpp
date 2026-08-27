@@ -1,0 +1,192 @@
+#include "sim/sim.hpp"
+
+#include "game/actions.hpp"
+#include "game/buffs.hpp"
+#include "game/flask.hpp"
+#include "game/log.hpp"
+#include "game/skills.hpp"
+
+#include <algorithm>
+#include <chrono>
+
+namespace poe::sim {
+
+void Sim::reset_automators() {
+    flask_automator_.reset();
+    skill_automator_.reset();
+    low_life_pauser_.reset();
+    activity_tracker_.reset();
+}
+
+void Sim::publish(FrameSnapshot snap) {
+    std::lock_guard<std::mutex> lock(mu_);
+    snap_ = std::move(snap);
+}
+
+FrameSnapshot Sim::snapshot() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return snap_;
+}
+
+std::optional<PlayerSnapshot> Sim::pause_player() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return snap_.player;
+}
+
+FlaskAutoConfig Sim::flask_config() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return flask_auto_;
+}
+
+void Sim::set_flask_config(FlaskAutoConfig cfg) {
+    for (auto& t : cfg.threshold) {
+        t = std::clamp(t, kFlaskAutoThresholdMin, kFlaskAutoThresholdMax);
+    }
+    for (auto& m : cfg.slot) {
+        if (static_cast<int>(m) == 1) {
+            static unsigned n = 0;
+            poe::dbg_legacy("flask_mode_1", n);
+        }
+        m = flask_auto_sanitize(static_cast<int>(m));
+    }
+    std::lock_guard<std::mutex> lock(mu_);
+    flask_auto_ = cfg;
+}
+
+SkillAutoConfig Sim::skill_config() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return skill_auto_;
+}
+
+void Sim::set_skill_config(SkillAutoConfig cfg) {
+    for (auto& [id, rule] : cfg.rules) {
+        (void)id;
+        rule.mode = skill_auto_sanitize(static_cast<int>(rule.mode));
+        rule.interval_s = std::clamp(rule.interval_s, kSkillAutoIntervalMin,
+                                     kSkillAutoIntervalMax);
+    }
+    std::lock_guard<std::mutex> lock(mu_);
+    skill_auto_ = std::move(cfg);
+}
+
+LowLifePauseConfig Sim::pause_config() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return low_life_pause_;
+}
+
+void Sim::set_pause_config(LowLifePauseConfig cfg) {
+    std::lock_guard<std::mutex> lock(mu_);
+    low_life_pause_ = cfg;
+}
+
+ActivityConfig Sim::activity_config() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return activity_cfg_;
+}
+
+void Sim::set_activity_config(ActivityConfig cfg) {
+    cfg.nearby_grid_range = std::clamp(
+        cfg.nearby_grid_range, kNearbyGridRangeMin, kNearbyGridRangeMax);
+    std::lock_guard<std::mutex> lock(mu_);
+    activity_cfg_ = cfg;
+}
+
+void Sim::scan_globals() {
+    if (!game_.ready()) {
+        return;
+    }
+    locator_.ensure_globals(game_);
+}
+
+void Sim::tick(Actions& actions, const std::function<void()>& request_pause) {
+    FrameSnapshot snap;
+    snap.image_base = game_.image_base();
+    snap.action_note = actions.note();
+
+    if (!game_.ready() || !locator_.ready()) {
+        snap.status = "waiting for instance";
+        reset_automators();
+        last_session_ = 0;
+        publish(std::move(snap));
+        return;
+    }
+
+    const auto player = locator_.refresh(game_);
+    if (!player) {
+        reset_automators();
+        last_session_ = 0;
+        snap.status = "not in an instance";
+        publish(std::move(snap));
+        return;
+    }
+
+    snap.player = player;
+    snap.status = "in instance";
+
+    if (player->session != last_session_) {
+        reset_automators();
+        last_session_ = player->session;
+        publish(std::move(snap));
+        return;
+    }
+
+    if (request_pause && player->life) {
+        LowLifePauseConfig pause_cfg;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            pause_cfg = low_life_pause_;
+        }
+        const bool paused = escape_menu_on_stack(game_, *player);
+        if (low_life_pauser_.evaluate(pause_cfg, *player->life, paused)) {
+            request_pause();
+        }
+    }
+
+    snap.flasks = read_flask_bar(game_, player->handle, player->session);
+    snap.buffs = read_buffs(game_, player->handle);
+    if (snap.flasks && snap.buffs) {
+        apply_flask_effects(*snap.flasks, *snap.buffs);
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    FlaskAutoConfig cfg;
+    SkillAutoConfig skill_cfg;
+    int nearby_range = kNearbyGridRange;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        cfg = flask_auto_;
+        skill_cfg = skill_auto_;
+        nearby_range = activity_cfg_.nearby_grid_range;
+    }
+    snap.activity = activity_tracker_.update(
+        game_, player->handle, player->session, now, nearby_range);
+
+    if (snap.flasks && snap.buffs) {
+        for (int slot : flask_automator_.evaluate(
+                 cfg, *snap.flasks, now, snap.activity.near_hostiles(),
+                 player->life ? &*player->life : nullptr)) {
+            actions.use_flask(game_, *player, static_cast<std::uint32_t>(slot));
+        }
+    } else {
+        flask_automator_.reset();
+    }
+
+    snap.skills = read_skills(game_, player->handle, player->ingame_state,
+                              snap.buffs ? &*snap.buffs : nullptr);
+    if (snap.skills) {
+        for (const auto& use : skill_automator_.evaluate(
+                 skill_cfg, *snap.skills, now, snap.activity.near_hostiles(),
+                 cfg.require_activity, cfg.jitter_sigma_s)) {
+            actions.use_skill(game_, *player,
+                              Actions::SkillUse{use.skill, use.control,
+                                                use.action_index});
+        }
+    } else {
+        skill_automator_.reset();
+    }
+
+    snap.action_note = actions.note();
+    publish(std::move(snap));
+}
+
+}  // namespace poe::sim
