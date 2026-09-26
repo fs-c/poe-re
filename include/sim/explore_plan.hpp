@@ -6,9 +6,14 @@
 
 namespace poe::sim {
 
-// Location cells. Coverage is intentionally inside the server stream radius.
+// Location cells. The server stream distance varies by POI; 175 is the
+// working radius for what counts as covered.
 inline constexpr int kExploreCoarse = 8;
-inline constexpr int kExploreCoverage = 96;
+inline constexpr int kPoiDistance = 175;
+inline constexpr int kPoiDistanceMin = 32;
+inline constexpr int kPoiDistanceMax = 480;
+// Coarse block used when picking where to stand. Stops themselves are spaced
+// by the coverage disk, not by this block.
 inline constexpr int kExploreStamp = 64;
 inline constexpr int kExploreClickCap = 96;
 inline constexpr int kExploreArrive = 14;
@@ -47,6 +52,7 @@ bool choose_click(const std::vector<GridPoint>& path, int cursor, GridPoint from
 class TourSearch {
    public:
     void clear();
+    void set_coverage(int cells);
     void set_map(int width, int height, CellOpenFn open, const void* ctx);
     // `covered` and `blocked` are coarse masks, size cell_count(), or null.
     void begin(const std::uint8_t* covered, const std::uint8_t* blocked,
@@ -112,6 +118,7 @@ class TourSearch {
     void build_tour();
 
     Phase phase_ = Phase::Idle;
+    int coverage_ = kPoiDistance;
     int width_c_ = 0;
     int height_c_ = 0;
     std::vector<std::uint8_t> walkable_;

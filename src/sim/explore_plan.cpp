@@ -36,14 +36,14 @@ int cell_center(int c) {
 }
 
 template <typename Fn>
-void for_disk(int width_c, int height_c, int px, int py, Fn&& fn) {
+void for_disk(int width_c, int height_c, int px, int py, int coverage, Fn&& fn) {
     if (width_c <= 0 || height_c <= 0) {
         return;
     }
-    const int rad = kExploreCoverage / kExploreCoarse + 2;
+    const int rad = coverage / kExploreCoarse + 2;
     const int pcx = coarse_floor(px);
     const int pcy = coarse_floor(py);
-    const int limit = kExploreCoverage * kExploreCoverage;
+    const int limit = coverage * coverage;
     for (int dy = -rad; dy <= rad; ++dy) {
         const int cy = pcy + dy;
         if (cy < 0 || cy >= height_c) {
@@ -259,6 +259,10 @@ bool choose_click(const std::vector<GridPoint>& path, int cursor, GridPoint from
     return true;
 }
 
+void TourSearch::set_coverage(int cells) {
+    coverage_ = std::clamp(cells, kPoiDistanceMin, kPoiDistanceMax);
+}
+
 void TourSearch::clear() {
     phase_ = Phase::Idle;
     width_c_ = 0;
@@ -425,6 +429,11 @@ void TourSearch::build_viewpoints(const std::uint8_t* covered) {
         viewpoints_.push_back(vp);
     };
 
+    std::vector<std::uint8_t> sat(static_cast<std::size_t>(n), 0);
+    const auto cover_disk = [&](const PlanViewpoint& vp) {
+        for_disk(width_c_, height_c_, vp.at.x, vp.at.y, coverage_,
+                 [&](int i) { sat[static_cast<std::size_t>(i)] = 1; });
+    };
     for (int cy0 = 0; cy0 < height_c_; cy0 += stamp) {
         for (int cx0 = 0; cx0 < width_c_; cx0 += stamp) {
             const int cy1 = (std::min)(cy0 + stamp, height_c_);
@@ -436,7 +445,8 @@ void TourSearch::build_viewpoints(const std::uint8_t* covered) {
                 for (int cx = cx0; cx < cx1; ++cx) {
                     const int i = cy * width_c_ + cx;
                     if (walkable_[static_cast<std::size_t>(i)] == 0 ||
-                        covered_cell(i) || blocked_cell(i)) {
+                        covered_cell(i) || blocked_cell(i) ||
+                        sat[static_cast<std::size_t>(i)] != 0) {
                         continue;
                     }
                     sum_x += cx;
@@ -456,7 +466,8 @@ void TourSearch::build_viewpoints(const std::uint8_t* covered) {
                 for (int cx = cx0; cx < cx1; ++cx) {
                     const int i = cy * width_c_ + cx;
                     if (walkable_[static_cast<std::size_t>(i)] == 0 ||
-                        covered_cell(i) || blocked_cell(i)) {
+                        covered_cell(i) || blocked_cell(i) ||
+                        sat[static_cast<std::size_t>(i)] != 0) {
                         continue;
                     }
                     const int clr = clearance_[static_cast<std::size_t>(i)];
@@ -468,25 +479,27 @@ void TourSearch::build_viewpoints(const std::uint8_t* covered) {
                     }
                 }
             }
-            if (best >= 0) {
-                add_vp(best);
+            if (best < 0) {
+                continue;
+            }
+            const auto before = viewpoints_.size();
+            add_vp(best);
+            if (viewpoints_.size() != before) {
+                cover_disk(viewpoints_.back());
             }
         }
     }
 
-    std::vector<std::uint8_t> sat(static_cast<std::size_t>(n), 0);
-    for (const auto& vp : viewpoints_) {
-        for_disk(width_c_, height_c_, vp.at.x, vp.at.y, [&](int i) { sat[static_cast<std::size_t>(i)] = 1; });
-    }
     for (int i = 0; i < n; ++i) {
         if (walkable_[static_cast<std::size_t>(i)] == 0 || covered_cell(i) ||
             blocked_cell(i) || sat[static_cast<std::size_t>(i)] != 0) {
             continue;
         }
+        const auto before = viewpoints_.size();
         add_vp(i);
-        const auto& vp = viewpoints_.back();
-        for_disk(width_c_, height_c_, vp.at.x, vp.at.y,
-                 [&](int cell) { sat[static_cast<std::size_t>(cell)] = 1; });
+        if (viewpoints_.size() != before) {
+            cover_disk(viewpoints_.back());
+        }
     }
 }
 
@@ -773,7 +786,7 @@ void TourSearch::mark_covered(int px, int py, std::uint8_t* covered) const {
     if (covered == nullptr || width_c_ <= 0) {
         return;
     }
-    for_disk(width_c_, height_c_, px, py, [&](int i) {
+    for_disk(width_c_, height_c_, px, py, coverage_, [&](int i) {
         if (walkable_[static_cast<std::size_t>(i)] != 0) {
             covered[i] = 1;
         }
@@ -786,7 +799,7 @@ bool TourSearch::disk_covered(const PlanViewpoint& vp, const std::uint8_t* cover
         return false;
     }
     bool ok = true;
-    for_disk(width_c_, height_c_, vp.at.x, vp.at.y, [&](int i) {
+    for_disk(width_c_, height_c_, vp.at.x, vp.at.y, coverage_, [&](int i) {
         if (!ok || walkable_[static_cast<std::size_t>(i)] == 0) {
             return;
         }
@@ -807,8 +820,7 @@ bool TourSearch::missed_behind(int cursor, int px, int py,
         if (vp.path_index < 0 || vp.path_index + 8 > cursor) {
             continue;
         }
-        if (dist_sq(px, py, vp.at.x, vp.at.y) <=
-            kExploreCoverage * kExploreCoverage) {
+        if (dist_sq(px, py, vp.at.x, vp.at.y) <= coverage_ * coverage_) {
             continue;
         }
         if (!disk_covered(vp, covered, blocked)) {

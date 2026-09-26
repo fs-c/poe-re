@@ -345,6 +345,32 @@ bool life_alive(const Game& game, std::uintptr_t life) {
     return current && *current > 0;
 }
 
+// Same VitalPool max fields as the player life reader. Energy shield is part
+// of the pool so an energy-shield boss still counts as heavy.
+std::int32_t life_pool_max(const Game& game, std::uintptr_t life) {
+    if (life == 0) {
+        return 0;
+    }
+    const auto life_max =
+        game.read<std::int32_t>(life + off::kLifePoolLife + off::kPoolMax);
+    const auto es_max =
+        game.read<std::int32_t>(life + off::kLifePoolEs + off::kPoolMax);
+    std::int64_t sum = 0;
+    if (life_max && *life_max > 0) {
+        sum += *life_max;
+    }
+    if (es_max && *es_max > 0) {
+        sum += *es_max;
+    }
+    if (sum <= 0) {
+        return 0;
+    }
+    if (sum > 0x7fffffffLL) {
+        return 0x7fffffff;
+    }
+    return static_cast<std::int32_t>(sum);
+}
+
 bool hostile_to(std::uint16_t a, std::uint16_t b) {
     return ((a ^ b) & 0x7FFF) != 0;
 }
@@ -566,9 +592,11 @@ ActivitySnapshot read_activity(
             comps.get(Component::Player) != 0) {
             continue;
         }
-        if (!life_alive(game, comps.get(Component::Life))) {
+        const auto life = comps.get(Component::Life);
+        if (!life_alive(game, life)) {
             continue;
         }
+        const auto pool = life_pool_max(game, life);
         const auto alliance = read_alliance(game, handle->address);
         if (!alliance || !hostile_to(*alliance, *player_alliance)) {
             continue;
@@ -582,6 +610,7 @@ ActivitySnapshot read_activity(
             mark.grid_x = grid->x;
             mark.grid_y = grid->y;
             mark.rarity = rarity;
+            mark.life_max = pool;
             snap.map_hostiles.push_back(mark);
         }
         if (!in_range) {
@@ -619,6 +648,7 @@ ActivitySnapshot read_activity(
             h.grid_x = grid->x;
             h.grid_y = grid->y;
             h.rarity = rarity;
+            h.life_max = pool;
             if (const auto world = render_xy_at(game, render)) {
                 h.x = world->x;
                 h.y = world->y;
@@ -796,6 +826,11 @@ int grid_dist(std::int32_t ax, std::int32_t ay, std::int32_t bx,
         std::sqrt(static_cast<double>(dx * dx + dy * dy))));
 }
 
+int grid_cheb(std::int32_t ax, std::int32_t ay, std::int32_t bx,
+              std::int32_t by) {
+    return (std::max)(std::abs(ax - bx), std::abs(ay - by));
+}
+
 }  // namespace
 
 void ActivityTracker::remember_pois(
@@ -838,24 +873,49 @@ void ActivityTracker::remember_pois(
                     });
             }
             if (it != poi_cache_.end()) {
+                const int shift =
+                    grid_cheb(it->grid_x, it->grid_y, poi.grid_x, poi.grid_y);
+                const auto was_x = it->grid_x;
+                const auto was_y = it->grid_y;
                 *it = poi;
+                if (shift > 2 && snap.valid) {
+                    dbg("poi stream %s move dist=%d cheb=%d poi=%d,%d "
+                        "was=%d,%d you=%d,%d id=%d",
+                        poi_kind_name(poi.kind),
+                        grid_dist(poi.grid_x, poi.grid_y, snap.grid_x,
+                                  snap.grid_y),
+                        grid_cheb(poi.grid_x, poi.grid_y, snap.grid_x,
+                                  snap.grid_y),
+                        poi.grid_x, poi.grid_y, was_x, was_y, snap.grid_x,
+                        snap.grid_y, poi.entity_id);
+                }
                 continue;
             }
             if (poi_cache_.size() >= static_cast<std::size_t>(kMaxCachedPois)) {
                 continue;
             }
             poi_cache_.push_back(poi);
-            if (!sample) {
+            if (!snap.valid) {
                 continue;
             }
             const int dist = grid_dist(poi.grid_x, poi.grid_y, snap.grid_x,
                                        snap.grid_y);
+            const int cheb = grid_cheb(poi.grid_x, poi.grid_y, snap.grid_x,
+                                       snap.grid_y);
+            if (!sample) {
+                dbg("poi stream %s present dist=%d cheb=%d poi=%d,%d "
+                    "you=%d,%d id=%d",
+                    poi_kind_name(poi.kind), dist, cheb, poi.grid_x, poi.grid_y,
+                    snap.grid_x, snap.grid_y, poi.entity_id);
+                continue;
+            }
             if (dist > poi_stream_max_) {
                 poi_stream_max_ = dist;
             }
-            dbg("poi stream %s dist=%d max=%d poi=%d,%d you=%d,%d id=%d",
-                poi_kind_name(poi.kind), dist, poi_stream_max_, poi.grid_x,
-                poi.grid_y, snap.grid_x, snap.grid_y, poi.entity_id);
+            dbg("poi stream %s dist=%d cheb=%d max=%d poi=%d,%d you=%d,%d id=%d",
+                poi_kind_name(poi.kind), dist, cheb, poi_stream_max_,
+                poi.grid_x, poi.grid_y, snap.grid_x, snap.grid_y,
+                poi.entity_id);
         }
         if (!poi_measuring_ && now >= poi_settle_until_ && scan->sleep_seen) {
             poi_measuring_ = true;

@@ -99,6 +99,9 @@ struct NearbyHostile {
     std::int32_t grid_y = 0;
     bool has_world = false;
     std::uint8_t rarity = 0;  // 0 Normal, 1 Magic, 2 Rare, 3 Unique
+    // Life pool max plus energy shield pool max. 0 when a pool could not be
+    // read. This is the full pool, not the remaining life.
+    std::int32_t life_max = 0;
 };
 
 struct NearbyDebuff {

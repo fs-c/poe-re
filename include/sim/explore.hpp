@@ -41,6 +41,10 @@ struct ExploreSnapshot {
 
 enum class ExploreCommand { None, Start, Stop };
 
+struct ExploreConfig {
+    int poi_distance = kPoiDistance;
+};
+
 // Covers the walkable grid so the server streams every exit, then stops.
 // Started and stopped from the map window. Not saved.
 // Coverage is stamped from the player position even while explore is off.
@@ -49,6 +53,7 @@ enum class ExploreCommand { None, Start, Stop };
 class Explorer {
    public:
     void reset();
+    void set_poi_distance(int cells);
     [[nodiscard]] bool running() const { return running_; }
     ExploreSnapshot update(ExploreCommand command,
                            const poe::ActivitySnapshot& activity,
@@ -70,6 +75,7 @@ class Explorer {
     [[nodiscard]] std::uint16_t move_key(const poe::SkillsSnapshot* skills) const;
     void fill(ExploreSnapshot* snap, int exits) const;
 
+    int poi_distance_ = kPoiDistance;
     bool running_ = false;
     bool done_ = false;
     bool no_route_ = false;

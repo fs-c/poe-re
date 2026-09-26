@@ -98,13 +98,26 @@ void Sim::explore(bool start) {
     explore_cmd_ = start ? ExploreCommand::Start : ExploreCommand::Stop;
 }
 
+ExploreConfig Sim::explore_config() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return explore_cfg_;
+}
+
+void Sim::set_explore_config(ExploreConfig cfg) {
+    cfg.poi_distance =
+        std::clamp(cfg.poi_distance, kPoiDistanceMin, kPoiDistanceMax);
+    std::lock_guard<std::mutex> lock(mu_);
+    explore_cfg_ = cfg;
+}
+
 CombatConfig Sim::combat_config() const {
     std::lock_guard<std::mutex> lock(mu_);
     return combat_cfg_;
 }
 
 void Sim::set_combat_config(CombatConfig cfg) {
-    cfg.tactic = tactic_from_int(static_cast<int>(cfg.tactic));
+    cfg.style = play_style_from_int(static_cast<int>(cfg.style));
+    cfg.aura_cells = clamp_rf_aura(cfg.aura_cells);
     std::lock_guard<std::mutex> lock(mu_);
     combat_cfg_ = std::move(cfg);
 }
@@ -207,13 +220,16 @@ void Sim::tick(Actions& actions, const std::function<void()>& request_pause) {
     }
 
     ExploreCommand explore_cmd = ExploreCommand::None;
+    ExploreConfig explore_cfg;
     CombatConfig combat_cfg;
     {
         std::lock_guard<std::mutex> lock(mu_);
         explore_cmd = explore_cmd_;
         explore_cmd_ = ExploreCommand::None;
+        explore_cfg = explore_cfg_;
         combat_cfg = combat_cfg_;
     }
+    explorer_.set_poi_distance(explore_cfg.poi_distance);
     const bool exploring =
         (explorer_.running() && explore_cmd != ExploreCommand::Stop) ||
         explore_cmd == ExploreCommand::Start;
@@ -230,7 +246,7 @@ void Sim::tick(Actions& actions, const std::function<void()>& request_pause) {
                              combat.aim_y, "attack");
     } else if (combat.move) {
         actions.move_to_grid(game_, *player, combat.move_key, combat.move_x,
-                             combat.move_y, "kite");
+                             combat.move_y, combat.move_label);
     }
 
     snap.action_note = actions.note();

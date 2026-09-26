@@ -12,14 +12,15 @@
 namespace poe::sim {
 
 // How exploration fights. Add new values at the end — the saved int must stay
-// stable. A tactic looks at the world and returns at most one action for this
+// stable. A style looks at the world and returns at most one action for this
 // tick: a move and an attack both go through UseSkillAtTarget, and the second
 // call cancels the first.
-enum class Tactic : int {
+enum class PlayStyle : int {
     KeepRange = 0,
+    RighteousFire = 1,
 };
 
-inline constexpr const char* kTacticCombo = "Keep range\0";
+inline constexpr const char* kPlayStyleCombo = "Keep range\0Righteous fire\0";
 
 // World units, the same scale as a skill's range. 36 is about 3 tiles;
 // the old fixed stand-off was ~57 and attacks started before they connected.
@@ -57,22 +58,85 @@ inline int keep_range_cells(float world) {
     return clamp_keep_range(static_cast<int>(std::lround(cells)));
 }
 
-inline Tactic tactic_from_int(int v) {
-    if (v == static_cast<int>(Tactic::KeepRange)) {
-        return Tactic::KeepRange;
+// Life max + energy shield max. Once righteous fire is standing on the pack,
+// a monster at or above this inside the burn is the heavy target and the
+// bound skill is cast. The combat note prints the pool being stood on.
+inline constexpr std::int32_t kHeavyLife = 2000000;
+
+// Righteous Fire radius, in the same world units as a skill's range.
+// Base gem radius is 18. The computed radius is not on the buff or the skill
+// fields we read, so the play style uses this value.
+inline constexpr float kRfAuraWorldMin = 10.0f;
+inline constexpr float kRfAuraWorldMax = 80.0f;
+inline constexpr float kRfAuraWorld = 18.0f;
+
+inline constexpr int kRfAuraCellsMin = static_cast<int>(
+    kRfAuraWorldMin * static_cast<float>(poe::off::kLocationCellsPerTile) /
+        poe::kTileWorld +
+    0.5f);
+inline constexpr int kRfAuraCellsMax = static_cast<int>(
+    kRfAuraWorldMax * static_cast<float>(poe::off::kLocationCellsPerTile) /
+        poe::kTileWorld +
+    0.5f);
+inline constexpr int kRfAuraCells = static_cast<int>(
+    kRfAuraWorld * static_cast<float>(poe::off::kLocationCellsPerTile) /
+        poe::kTileWorld +
+    0.5f);
+
+inline int clamp_rf_aura(int cells) {
+    if (cells < kRfAuraCellsMin) {
+        return kRfAuraCellsMin;
     }
-    return Tactic::KeepRange;
+    if (cells > kRfAuraCellsMax) {
+        return kRfAuraCellsMax;
+    }
+    return cells;
+}
+
+inline float rf_aura_world(int cells) {
+    return static_cast<float>(clamp_rf_aura(cells)) * poe::kTileWorld /
+           static_cast<float>(poe::off::kLocationCellsPerTile);
+}
+
+inline int rf_aura_cells(float world) {
+    if (world < kRfAuraWorldMin) {
+        world = kRfAuraWorldMin;
+    } else if (world > kRfAuraWorldMax) {
+        world = kRfAuraWorldMax;
+    }
+    const float cells =
+        world * static_cast<float>(poe::off::kLocationCellsPerTile) /
+        poe::kTileWorld;
+    return clamp_rf_aura(static_cast<int>(std::lround(cells)));
+}
+
+// How far a pack pulls the walk off the coverage path.
+inline constexpr int kRfEngageCells = 10 * poe::off::kLocationCellsPerTile;
+
+inline PlayStyle play_style_from_int(int v) {
+    if (v == static_cast<int>(PlayStyle::RighteousFire)) {
+        return PlayStyle::RighteousFire;
+    }
+    return PlayStyle::KeepRange;
 }
 
 struct CombatConfig {
+    PlayStyle style = PlayStyle::KeepRange;
+    // Keep range.
     std::string attack_id;
-    Tactic tactic = Tactic::KeepRange;
     // Location cells. How far to stand, and about how close a monster has to
     // be before an attack is fired.
     int range_cells = kKeepRangeCells;
     // After each attack, take one step toward the stand point before the
     // next attack. A move and an attack cannot share a tick.
     bool weave = false;
+    // Righteous fire. Fired at a monster whose life pool is at least
+    // kHeavyLife, once the character is standing on the pack. Empty means
+    // packs are still walked, and heavy targets are not attacked.
+    std::string heavy_skill_id;
+    // Location cells. Disk used to stand on the highest life and cover as
+    // many other monsters as possible.
+    int aura_cells = kRfAuraCells;
 };
 
 struct CombatSnapshot {
@@ -94,6 +158,8 @@ struct CombatAction {
     std::uint16_t skill_key = 0;
     std::int32_t aim_x = 0;
     std::int32_t aim_y = 0;
+    // Log label for a move. Attack uses its own label.
+    const char* move_label = "kite";
     std::string note;
 
     [[nodiscard]] CombatSnapshot snapshot() const {
@@ -121,6 +187,10 @@ class Combat {
                             const poe::ActivitySnapshot& activity,
                             const poe::SkillsSnapshot* skills,
                             std::chrono::steady_clock::time_point now);
+    CombatAction righteous_fire(const CombatConfig& cfg,
+                                const poe::ActivitySnapshot& activity,
+                                const poe::SkillsSnapshot* skills,
+                                std::chrono::steady_clock::time_point now);
     // True from the tick we fire until the actor's current action has been
     // seen and then destroyed. Covers the gap before UsingAbility is set.
     bool attack_busy(const poe::SkillsSnapshot* skills,
@@ -142,6 +212,14 @@ class Combat {
     bool ignore_live_ = false;
     bool step_due_ = false;
     int log_key_ = -1;
+    // Righteous fire: last cell we tried to reach, and how far we were.
+    // A goal we cannot close on yields the coverage walk so a wall does not
+    // hold it. 0x7fffffff means there is no goal yet.
+    std::int32_t rf_goal_x_ = 0;
+    std::int32_t rf_goal_y_ = 0;
+    int rf_goal_dist_ = 0x7fffffff;
+    std::chrono::steady_clock::time_point rf_goal_at_{};
+    std::chrono::steady_clock::time_point rf_yield_until_{};
 };
 
 }  // namespace poe::sim

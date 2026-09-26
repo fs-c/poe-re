@@ -56,6 +56,16 @@ void pack_mask(const std::uint8_t* src, int n, std::vector<std::uint8_t>* dst) {
 
 }  // namespace
 
+void Explorer::set_poi_distance(int cells) {
+    cells = std::clamp(cells, kPoiDistanceMin, kPoiDistanceMax);
+    if (cells == poi_distance_) {
+        return;
+    }
+    poi_distance_ = cells;
+    tour_.set_coverage(cells);
+    replan_ = true;
+}
+
 void Explorer::reset() {
     running_ = false;
     done_ = false;

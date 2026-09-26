@@ -43,6 +43,8 @@ class Sim {
     ActivityConfig activity_config() const;
     void set_activity_config(ActivityConfig cfg);
     void explore(bool start);
+    ExploreConfig explore_config() const;
+    void set_explore_config(ExploreConfig cfg);
     CombatConfig combat_config() const;
     void set_combat_config(CombatConfig cfg);
 
@@ -63,6 +65,7 @@ class Sim {
     Explorer explorer_;
     Combat combat_;
     CombatConfig combat_cfg_{};
+    ExploreConfig explore_cfg_{};
     ExploreCommand explore_cmd_ = ExploreCommand::None;
     FrameSnapshot snap_;
     std::uintptr_t last_session_ = 0;

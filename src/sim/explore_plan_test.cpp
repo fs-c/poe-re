@@ -205,6 +205,7 @@ void test_disk() {
     PlanMap map = make_map(128, 128);
     fill_rect(&map, 0, 0, 128, 128);
     poe::sim::TourSearch search;
+    search.set_coverage(96);
     search.set_map(map.width, map.height, plan_open, &map);
     search.begin(nullptr, nullptr, 64, 64);
     if (search.viewpoints().empty()) {
@@ -224,6 +225,7 @@ void test_fork() {
     fill_rect(&map, 48, 8, 64, 432);
     fill_rect(&map, 64, 160, 220, 176);
     poe::sim::TourSearch search;
+    search.set_coverage(96);
     search.set_map(map.width, map.height, plan_open, &map);
     search.begin(nullptr, nullptr, 56, 24);
     if (!finish(&search)) {
@@ -251,10 +253,10 @@ void test_fork() {
                 return;
             }
         }
-        if (p.x >= 190 && branch_i < 0) {
+        if (p.x >= 120 && branch_i < 0) {
             branch_i = i;
         }
-        if (p.y >= 400 && far_i < 0) {
+        if (p.y >= 320 && far_i < 0) {
             far_i = i;
         }
         if (p.x > max_x) {
@@ -353,6 +355,7 @@ void test_pocket() {
     fill_rect(&map, 56, 96, 180, 112);
     fill_rect(&map, 180, 40, 300, 180);
     poe::sim::TourSearch search;
+    search.set_coverage(96);
     search.set_map(map.width, map.height, plan_open, &map);
     std::vector<std::uint8_t> covered(static_cast<std::size_t>(search.cell_count()), 0);
     const int width_c = search.width_c();

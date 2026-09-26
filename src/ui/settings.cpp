@@ -30,6 +30,7 @@ struct OverlaySettings {
     LowLifePauseConfig pause{};
     ActivityConfig activity{};
     sim::CombatConfig combat{};
+    sim::ExploreConfig explore{};
 };
 
 sim::Sim* g_sim = nullptr;
@@ -162,16 +163,33 @@ void read_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
         g_loaded.combat.attack_id = std::move(id);
         return;
     }
-    if (parse_int(value_after(line, "Tactic"), &v)) {
-        g_loaded.combat.tactic = sim::tactic_from_int(v);
+    if (parse_int(value_after(line, "PlayStyle"), &v)) {
+        g_loaded.combat.style = sim::play_style_from_int(v);
+        return;
+    }
+    if (const char* heavy = value_after(line, "HeavySkill")) {
+        std::string id = heavy;
+        while (!id.empty() && (id.back() == '\r' || id.back() == ' ')) {
+            id.pop_back();
+        }
+        g_loaded.combat.heavy_skill_id = std::move(id);
         return;
     }
     if (parse_int(value_after(line, "KeepRange"), &v)) {
         g_loaded.combat.range_cells = sim::clamp_keep_range(v);
         return;
     }
+    if (parse_int(value_after(line, "RfAura"), &v)) {
+        g_loaded.combat.aura_cells = sim::clamp_rf_aura(v);
+        return;
+    }
     if (parse_int(value_after(line, "Weave"), &v)) {
         g_loaded.combat.weave = v != 0;
+        return;
+    }
+    if (parse_int(value_after(line, "PoiDistance"), &v)) {
+        g_loaded.explore.poi_distance =
+            std::clamp(v, sim::kPoiDistanceMin, sim::kPoiDistanceMax);
         return;
     }
     if (parse_int(value_after(line, "NearbyRange"), &v)) {
@@ -275,6 +293,7 @@ void apply_all(ImGuiContext*, ImGuiSettingsHandler*) {
         g_sim->set_pause_config(g_loaded.pause);
         g_sim->set_activity_config(g_loaded.activity);
         g_sim->set_combat_config(g_loaded.combat);
+        g_sim->set_explore_config(g_loaded.explore);
     }
 }
 
@@ -291,6 +310,7 @@ void write_all(ImGuiContext*,
         s.pause = g_sim->pause_config();
         s.activity = g_sim->activity_config();
         s.combat = g_sim->combat_config();
+        s.explore = g_sim->explore_config();
     }
     buf->appendf("[%s][Config]\n", handler->TypeName);
     buf->appendf("Visible=%d\n", s.visible ? 1 : 0);
@@ -298,9 +318,12 @@ void write_all(ImGuiContext*,
     buf->appendf("PauseThreshold=%.4f\n", s.pause.threshold);
     buf->appendf("JitterSigma=%.4f\n", s.flask.jitter_sigma_s);
     buf->appendf("NearbyRange=%d\n", s.activity.nearby_grid_range);
+    buf->appendf("PoiDistance=%d\n", s.explore.poi_distance);
     buf->appendf("AttackSkill=%s\n", s.combat.attack_id.c_str());
-    buf->appendf("Tactic=%d\n", static_cast<int>(s.combat.tactic));
+    buf->appendf("PlayStyle=%d\n", static_cast<int>(s.combat.style));
+    buf->appendf("HeavySkill=%s\n", s.combat.heavy_skill_id.c_str());
     buf->appendf("KeepRange=%d\n", s.combat.range_cells);
+    buf->appendf("RfAura=%d\n", s.combat.aura_cells);
     buf->appendf("Weave=%d\n", s.combat.weave ? 1 : 0);
     buf->appendf("RequireActivity=%d\n", s.flask.require_activity ? 1 : 0);
     buf->appendf("WaitForAnimation=%d\n", s.skill.wait_for_animation ? 1 : 0);
