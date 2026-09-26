@@ -1,3 +1,4 @@
+#include "host/crash.hpp"
 #include "host/log.hpp"
 #include "host/overlay.hpp"
 
@@ -31,6 +32,7 @@ extern "C" __declspec(dllexport) DWORD WINAPI poe_inproc_unload(LPVOID) {
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(instance);
+        poe::crash_install(instance);
         g_ipc = CreateFileMappingW(
             INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
             sizeof(poe::overlay::IpcSlot), poe::overlay::kIpcName);
@@ -56,6 +58,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
             CloseHandle(g_ipc);
             g_ipc = nullptr;
         }
+        poe::crash_uninstall();
     }
     return TRUE;
 }

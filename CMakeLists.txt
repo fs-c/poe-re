@@ -60,12 +60,13 @@ add_library(poe-inproc SHARED
     src/ui/settings.cpp
     src/host/dllmain.cpp
     src/host/overlay.cpp
+    src/host/crash.cpp
 )
 set_target_properties(poe-inproc PROPERTIES
     PREFIX ""
     OUTPUT_NAME "poe-inproc"
 )
-target_link_libraries(poe-inproc PRIVATE imgui minhook d3d11 d3d12 dxgi d3dcompiler dwmapi)
+target_link_libraries(poe-inproc PRIVATE imgui minhook d3d11 d3d12 dxgi d3dcompiler dwmapi dbghelp)
 target_include_directories(poe-inproc PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${minhook_SOURCE_DIR}/include"
@@ -73,7 +74,8 @@ target_include_directories(poe-inproc PRIVATE
 target_compile_features(poe-inproc PRIVATE cxx_std_20)
 target_compile_definitions(poe-inproc PRIVATE UNICODE _UNICODE)
 if (MSVC)
-    target_compile_options(poe-inproc PRIVATE /W4 /permissive- /utf-8)
+    target_compile_options(poe-inproc PRIVATE /W4 /permissive- /utf-8 /Zi)
+    target_link_options(poe-inproc PRIVATE /DEBUG)
 else()
     target_compile_options(poe-inproc PRIVATE -Wall -Wextra -Wpedantic)
 endif()
@@ -117,7 +119,7 @@ foreach(src IN ITEMS
         src/game/skills.cpp src/game/actions.cpp
         src/sim/flask_auto.cpp src/sim/skill_auto.cpp src/sim/sim.cpp
         src/ui/hud.cpp src/ui/settings.cpp
-        src/host/dllmain.cpp src/host/overlay.cpp)
+        src/host/dllmain.cpp src/host/overlay.cpp src/host/crash.cpp)
     poe_cc_entry(entry "${src}" INCLUDES
         "${poe_inc}"
         "${imgui_SOURCE_DIR}"

@@ -1,5 +1,6 @@
 #include "game/game.hpp"
 #include "game/log.hpp"
+#include "host/crash.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -14,13 +15,20 @@ namespace poe {
 namespace {
 
 #if defined(_MSC_VER)
-bool safe_copy(const void* src, void* dst, std::size_t bytes) {
+bool safe_copy_seh(const void* src, void* dst, std::size_t bytes) {
     __try {
         std::memcpy(dst, src, bytes);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+
+bool safe_copy(const void* src, void* dst, std::size_t bytes) {
+    crash_probe_enter();
+    const bool ok = safe_copy_seh(src, dst, bytes);
+    crash_probe_leave();
+    return ok;
 }
 #else
 bool safe_copy(const void* src, void* dst, std::size_t bytes) {
@@ -220,7 +228,10 @@ std::vector<std::uintptr_t> Game::find_pattern(
         InPlaceScan job{&pattern,
                         reinterpret_cast<const std::uint8_t*>(region.start),
                         region.size, alignment, &local};
-        if (in_place_scan_seh(&job) == 0) {
+        crash_probe_enter();
+        const int scan_ok = in_place_scan_seh(&job);
+        crash_probe_leave();
+        if (scan_ok == 0) {
             ++seh_fail;
             dbg("find_pattern seh region=%p size=%zu tag=%s",
                 reinterpret_cast<void*>(region.start), region.size,
