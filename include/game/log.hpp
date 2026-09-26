@@ -29,12 +29,4 @@ inline void dbg(const char* fmt, ...) {
     OutputDebugStringA("\n");
 }
 
-// First hit, then every `every` after. `count` is a static at the call site.
-inline void dbg_legacy(const char* tag, unsigned& count, unsigned every = 32) {
-    const unsigned n = ++count;
-    if (n == 1 || (every != 0 && n % every == 0)) {
-        dbg("legacy %s n=%u", tag, n);
-    }
-}
-
 }  // namespace poe

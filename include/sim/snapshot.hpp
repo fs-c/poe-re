@@ -21,6 +21,7 @@ struct FrameSnapshot {
     std::uintptr_t image_base = 0;
     std::string status = "waiting for instance";
     std::string action_note;
+    std::string skill_auto_note;
 };
 
 }  // namespace poe::sim

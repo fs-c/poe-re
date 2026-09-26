@@ -1,10 +1,13 @@
 #pragma once
 
+#include "game/activity.hpp"
+#include "game/life.hpp"
 #include "game/skills.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <random>
 #include <string>
 #include <string_view>
@@ -19,14 +22,20 @@ enum class SkillAutoMode : int {
     Off = 0,
     KeepUp = 1,
     OnInterval = 2,
+    KeepUpOnRares = 3,
+    OnDamageTaken = 4,
 };
 
 inline constexpr const char* kSkillAutoModeCombo =
-    "Off\0Keep up\0Every N seconds\0";
+    "Off\0Keep up\0Every N seconds\0On rare/unique\0On damage taken\0";
 
 inline constexpr float kSkillAutoIntervalMin = 0.50f;
 inline constexpr float kSkillAutoIntervalMax = 60.0f;
 inline constexpr float kSkillAutoIntervalDefault = 4.0f;
+
+inline constexpr float kSkillAutoMinManaMin = 0.05f;
+inline constexpr float kSkillAutoMinManaMax = 0.90f;
+inline constexpr float kSkillAutoMinManaDefault = 0.25f;
 
 [[nodiscard]] inline SkillAutoMode skill_auto_sanitize(int v) {
     if (v == static_cast<int>(SkillAutoMode::KeepUp)) {
@@ -34,6 +43,12 @@ inline constexpr float kSkillAutoIntervalDefault = 4.0f;
     }
     if (v == static_cast<int>(SkillAutoMode::OnInterval)) {
         return SkillAutoMode::OnInterval;
+    }
+    if (v == static_cast<int>(SkillAutoMode::KeepUpOnRares)) {
+        return SkillAutoMode::KeepUpOnRares;
+    }
+    if (v == static_cast<int>(SkillAutoMode::OnDamageTaken)) {
+        return SkillAutoMode::OnDamageTaken;
     }
     return SkillAutoMode::Off;
 }
@@ -44,6 +59,10 @@ inline constexpr float kSkillAutoIntervalDefault = 4.0f;
             return 1;
         case SkillAutoMode::OnInterval:
             return 2;
+        case SkillAutoMode::KeepUpOnRares:
+            return 3;
+        case SkillAutoMode::OnDamageTaken:
+            return 4;
         default:
             return 0;
     }
@@ -55,25 +74,52 @@ inline constexpr float kSkillAutoIntervalDefault = 4.0f;
             return SkillAutoMode::KeepUp;
         case 2:
             return SkillAutoMode::OnInterval;
+        case 3:
+            return SkillAutoMode::KeepUpOnRares;
+        case 4:
+            return SkillAutoMode::OnDamageTaken;
         default:
             return SkillAutoMode::Off;
     }
 }
 
+[[nodiscard]] inline bool skill_auto_uses_interval(SkillAutoMode m) {
+    return m == SkillAutoMode::OnInterval || m == SkillAutoMode::KeepUpOnRares;
+}
+
 struct SkillAutoRule {
     SkillAutoMode mode = SkillAutoMode::Off;
     float interval_s = kSkillAutoIntervalDefault;
+    // Cooldown keep-up only. Buffs, warcries, and other modes use
+    // SkillAutoConfig::wait_for_animation.
+    bool wait_for_animation = true;
+};
+
+struct SkillIdHash {
+    using is_transparent = void;
+
+    std::size_t operator()(std::string_view text) const noexcept {
+        return std::hash<std::string_view>{}(text);
+    }
 };
 
 struct SkillAutoConfig {
     // Keyed by ActiveSkills Id (id_name). Missing keys are Off.
-    std::unordered_map<std::string, SkillAutoRule> rules;
+    std::unordered_map<std::string, SkillAutoRule, SkillIdHash, std::equal_to<>>
+        rules;
+    // Buff keep-up, warcries, OnInterval, and KeepUpOnRares wait until Actor
+    // is not mid-skill (Move excluded). Cooldown keep-up uses the rule flag.
+    bool wait_for_animation = true;
+    // Hold auto recasts while unreserved mana is below this fraction so a
+    // cheaper support skill cannot keep the pool below the main attack cost.
+    bool require_min_mana = false;
+    float min_mana = kSkillAutoMinManaDefault;
 
     [[nodiscard]] SkillAutoRule rule_for(std::string_view id) const {
         if (id.empty()) {
             return {};
         }
-        const auto it = rules.find(std::string(id));
+        const auto it = rules.find(id);
         if (it == rules.end()) {
             return {};
         }
@@ -114,12 +160,28 @@ struct SkillAutoConfig {
         r.interval_s = interval_s;
         r.mode = skill_auto_sanitize(static_cast<int>(r.mode));
     }
+
+    void set_wait_for_animation(std::string id, bool wait) {
+        if (id.empty()) {
+            return;
+        }
+        auto& r = rules[std::move(id)];
+        r.wait_for_animation = wait;
+        r.mode = skill_auto_sanitize(static_cast<int>(r.mode));
+    }
 };
 
 struct SkillUseIntent {
     std::uintptr_t skill = 0;
     std::uintptr_t control = 0;
     std::uint32_t action_index = 0;
+    std::uint16_t skill_id = 0;
+    std::int32_t target_id = 0;
+    std::int32_t grid_x = 0;
+    std::int32_t grid_y = 0;
+    float world_x = 0.0f;
+    float world_y = 0.0f;
+    bool targeted = false;
 };
 
 class SkillAutomator {
@@ -129,14 +191,35 @@ class SkillAutomator {
     // KeepUp: recast when the associated buff/aura is down. Toggle auras
     // (reservation) only fire while off — using them while on would cancel.
     // Duration buffs (Blood Rage) recast around expiry with jitter. Warcries
-    // also recast when remaining exerts (buff charges) hit 0.
+    // recast when remaining exerts (exerted_attack_display charges) hit 0,
+    // not when the duration timer or the warcry cooldown expires.
+    // A skill that never shows an effect recasts when its cooldown ends.
+    // If a cast produces neither a buff nor a cooldown, it is not repeated.
     // OnInterval: fire every N seconds while near hostiles.
-    // `require_activity` gates KeepUp (duration/warcry) and OnInterval.
+    // KeepUpOnRares: targeted area debuffs (Vulnerability). Recast when the
+    // curse on nearby rares is about to expire — not when a new rare appears.
+    // Aims by writing the rare's world position into skill hover, then
+    // QueueSkill. If the enemy buff cannot be matched, `interval_s` is the
+    // fallback recast period.
+    // OnDamageTaken: cast when life or energy shield current falls while max
+    // and reservation stay the same. The hit stays armed briefly so a cast
+    // that is on cooldown or mid-animation still goes out once it is usable.
+    // Drops in the short window after our own cast are ignored so a life cost
+    // does not retrigger. Skips while this skill's buff is already up.
+    // `require_activity` gates KeepUp (duration/warcry/cooldown) and OnInterval.
+    // KeepUpOnRares always requires nearby rares. OnDamageTaken ignores it.
     // Toggle auras ignore the activity gate so they stay up in hideout.
+    // `cfg.wait_for_animation` gates every fire except cooldown keep-up, which
+    // uses `rule.wait_for_animation`.
+    // `cfg.require_min_mana` also gates every fire while unreserved mana is
+    // below `min_mana`. Blood Magic (no unreserved mana pool) is not gated.
     [[nodiscard]] std::vector<SkillUseIntent> evaluate(
         const SkillAutoConfig& cfg, const SkillsSnapshot& skills,
-        std::chrono::steady_clock::time_point now, bool near_hostiles,
-        bool require_activity, float jitter_sigma_s);
+        std::chrono::steady_clock::time_point now,
+        const ActivitySnapshot& activity, bool require_activity,
+        float jitter_sigma_s, const LifeSnapshot* life);
+
+    [[nodiscard]] const std::string& debug_note() const { return debug_note_; }
 
    private:
     struct Watch {
@@ -149,14 +232,33 @@ class SkillAutomator {
         bool dropped = false;
         float delay_s = 0.0f;
         float last_remaining = 0.0f;
+        float last_duration = 0.0f;
+        std::uint16_t last_charges = 0;
         std::chrono::steady_clock::time_point dropped_at{};
         std::chrono::steady_clock::time_point last_fire{};
+        // Last life/ES drop this skill should answer. Cleared once cast.
+        std::chrono::steady_clock::time_point hit_at{};
+    };
+
+    struct Vitals {
+        std::uintptr_t address = 0;
+        std::int32_t life = 0;
+        std::int32_t es = 0;
+        std::int32_t life_max = 0;
+        std::int32_t es_max = 0;
+        std::int32_t life_reserved = 0;
+        std::int32_t es_reserved = 0;
+        bool valid = false;
     };
 
     float sample_delay(float sigma_s);
 
     std::unordered_map<std::string, Watch> watch_{};
+    Vitals vitals_{};
+    // Drops before this instant are not new hits (our own life cost).
+    std::chrono::steady_clock::time_point damage_ignore_until_{};
     std::mt19937 rng_{std::random_device{}()};
+    std::string debug_note_;
 };
 
 }  // namespace poe

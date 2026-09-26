@@ -3,7 +3,6 @@
 #include "game/actions.hpp"
 #include "game/buffs.hpp"
 #include "game/flask.hpp"
-#include "game/log.hpp"
 #include "game/skills.hpp"
 
 #include <algorithm>
@@ -42,11 +41,10 @@ void Sim::set_flask_config(FlaskAutoConfig cfg) {
     for (auto& t : cfg.threshold) {
         t = std::clamp(t, kFlaskAutoThresholdMin, kFlaskAutoThresholdMax);
     }
+    for (auto& r : cfg.retrigger_s) {
+        r = std::clamp(r, kFlaskAutoRetriggerMin, kFlaskAutoRetriggerMax);
+    }
     for (auto& m : cfg.slot) {
-        if (static_cast<int>(m) == 1) {
-            static unsigned n = 0;
-            poe::dbg_legacy("flask_mode_1", n);
-        }
         m = flask_auto_sanitize(static_cast<int>(m));
     }
     std::lock_guard<std::mutex> lock(mu_);
@@ -65,6 +63,8 @@ void Sim::set_skill_config(SkillAutoConfig cfg) {
         rule.interval_s = std::clamp(rule.interval_s, kSkillAutoIntervalMin,
                                      kSkillAutoIntervalMax);
     }
+    cfg.min_mana = std::clamp(cfg.min_mana, kSkillAutoMinManaMin,
+                              kSkillAutoMinManaMax);
     std::lock_guard<std::mutex> lock(mu_);
     skill_auto_ = std::move(cfg);
 }
@@ -167,20 +167,23 @@ void Sim::tick(Actions& actions, const std::function<void()>& request_pause) {
                  player->life ? &*player->life : nullptr)) {
             actions.use_flask(game_, *player, static_cast<std::uint32_t>(slot));
         }
-    } else {
-        flask_automator_.reset();
     }
 
     snap.skills = read_skills(game_, player->handle, player->ingame_state,
                               snap.buffs ? &*snap.buffs : nullptr);
     if (snap.skills) {
         for (const auto& use : skill_automator_.evaluate(
-                 skill_cfg, *snap.skills, now, snap.activity.near_hostiles(),
-                 cfg.require_activity, cfg.jitter_sigma_s)) {
-            actions.use_skill(game_, *player,
-                              Actions::SkillUse{use.skill, use.control,
-                                                use.action_index});
+                 skill_cfg, *snap.skills, now, snap.activity,
+                 cfg.require_activity, cfg.jitter_sigma_s,
+                 player->life ? &*player->life : nullptr)) {
+            actions.use_skill(
+                game_, *player,
+                Actions::SkillUse{use.skill, use.control, use.action_index,
+                                  use.skill_id, use.target_id, use.grid_x,
+                                  use.grid_y, use.world_x, use.world_y,
+                                  use.targeted});
         }
+        snap.skill_auto_note = skill_automator_.debug_note();
     } else {
         skill_automator_.reset();
     }

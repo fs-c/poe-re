@@ -26,9 +26,12 @@ inline constexpr const char* kFlaskAutoModeCombo =
 inline constexpr float kFlaskAutoThresholdMin = 0.05f;
 inline constexpr float kFlaskAutoThresholdMax = 0.95f;
 inline constexpr float kFlaskAutoThresholdDefault = 0.50f;
+inline constexpr float kFlaskAutoRetriggerMin = 0.25f;
+inline constexpr float kFlaskAutoRetriggerMax = 8.00f;
+inline constexpr float kFlaskAutoRetriggerDefault = 1.00f;
 
 [[nodiscard]] inline FlaskAutoMode flask_auto_sanitize(int v) {
-    // legacy: saved mode 1 was "recast when expired"; treat as KeepUp.
+    // Saved int 1 was a removed mode; treat as KeepUp so old inis stay on.
     if (v == 1 || v == static_cast<int>(FlaskAutoMode::KeepUp)) {
         return FlaskAutoMode::KeepUp;
     }
@@ -78,6 +81,11 @@ struct FlaskAutoConfig {
     std::array<float, 5> threshold{kFlaskAutoThresholdDefault, kFlaskAutoThresholdDefault,
                                    kFlaskAutoThresholdDefault, kFlaskAutoThresholdDefault,
                                    kFlaskAutoThresholdDefault};
+    // Min seconds between OnLowLife / OnLowMana uses. Duration flasks also wait
+    // until their effect is down.
+    std::array<float, 5> retrigger_s{kFlaskAutoRetriggerDefault, kFlaskAutoRetriggerDefault,
+                                     kFlaskAutoRetriggerDefault, kFlaskAutoRetriggerDefault,
+                                     kFlaskAutoRetriggerDefault};
     // Stddev of N(0, σ) seconds around the expire instant. Negative draws
     // recast early (while remaining ≤ |δ|); positive draws wait after the drop.
     float jitter_sigma_s = 0.08f;
@@ -89,9 +97,13 @@ public:
 
     // Slots that should be used now.
     // KeepUp (flask): recast around expiry with jitter; also pops if the effect
-    // has never been seen. Tinctures only fire while the effect is down.
+    // has never been seen. Equivalent bases (two Quicksilvers, affixes ignored)
+    // share that up-state and recast from one slot, falling back when that slot
+    // can't pay per-use.
+    // Tinctures only fire while the effect is down.
     // OnLowLife / OnLowMana: while the unreserved pool is at or below the slot
-    // threshold.
+    // threshold. Does not recast while that flask's effect is still up.
+    // `retrigger_s` is the minimum gap between uses.
     // `near_hostiles` gates KeepUp when require_activity is set.
     [[nodiscard]] std::vector<int> evaluate(const FlaskAutoConfig& cfg, const FlaskBarSnapshot& flasks,
                                             std::chrono::steady_clock::time_point now, bool near_hostiles,
@@ -101,7 +113,7 @@ private:
     struct Watch {
         std::uintptr_t item = 0;
         std::int32_t entity_id = 0;
-        std::uintptr_t buff = 0;     // Buff instance this slot owns
+        std::uintptr_t buff = 0;     // Buff instance this watch tracks
         bool seen_effect = false;
         bool armed = false;          // delay sampled for this buff instance
         bool fired = false;          // already recast this instance
@@ -113,8 +125,14 @@ private:
     };
 
     float sample_delay(float sigma_s);
+    bool keep_up_tick(Watch& w, bool effect_active, float remaining, std::uintptr_t buff, bool usable,
+                      bool gated, float jitter_sigma_s, std::chrono::steady_clock::time_point now);
 
     std::array<Watch, 5> watch_{};
+    // OnLowLife / OnLowMana gap, per slot. Not on Watch: that struct is cleared
+    // when the item pointer or entity id changes, which drops the interval and
+    // lets the next tick fire again.
+    std::array<std::chrono::steady_clock::time_point, 5> low_pool_at_{};
     std::mt19937 rng_{std::random_device{}()};
 };
 
