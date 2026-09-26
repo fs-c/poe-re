@@ -1,6 +1,5 @@
 #include "game/inventory.hpp"
 
-#include "game/log.hpp"
 #include "game/offsets.hpp"
 
 #include <vector>
@@ -114,167 +113,17 @@ std::vector<InventoryItem> walk_item_tree(const Game& game,
 
 }  // namespace
 
-std::optional<InventoriesSnapshot> read_inventories(
-    const Game& game,
-    std::uintptr_t inventories_addr) {
-    const auto begin = game.read<std::uintptr_t>(inventories_addr +
-                                                 off::kInventoriesSlotBegin);
-    const auto end =
-        game.read<std::uintptr_t>(inventories_addr + off::kInventoriesSlotEnd);
-    if (!begin || !end || *end < *begin) {
-        return std::nullopt;
-    }
-
-    const auto bytes = *end - *begin;
-    if (bytes % off::kInventorySlotStride != 0) {
-        return std::nullopt;
-    }
-    const auto count = bytes / off::kInventorySlotStride;
-    if (count == 0 || count > 64) {
-        return std::nullopt;
-    }
-
-    InventoriesSnapshot snap{};
-    snap.address = inventories_addr;
-    snap.slot_begin = *begin;
-    snap.slot_end = *end;
-    snap.slots.reserve(static_cast<std::size_t>(count));
-
-    std::uint8_t prev_type = 0;
-    for (std::uint64_t i = 0; i < count; ++i) {
-        const auto slot_addr = *begin + i * off::kInventorySlotStride;
-        const auto type =
-            game.read<std::uint8_t>(slot_addr + off::kInventorySlotType);
-        const auto tag =
-            game.read<std::int32_t>(slot_addr + off::kInventorySlotPayload);
-        if (!type.has_value() || !tag.has_value()) {
-            return std::nullopt;
-        }
-        if (*type < prev_type) {
-            return std::nullopt;
-        }
-        prev_type = *type;
-
-        InventorySlot slot{};
-        slot.type_id = *type;
-        slot.address = slot_addr;
-        slot.inventory = slot_addr + off::kInventorySlotPayload;
-        slot.payload_tag = *tag;
-        if (const auto inner = game.read<std::uintptr_t>(
-                slot.inventory + off::kInventoryInner)) {
-            slot.inner = *inner;
-        }
-        snap.slots.push_back(slot);
-    }
-    return snap;
-}
-
-std::optional<std::uintptr_t> get_inventories_component(
-    const Game& game,
-    const GameObjectHandle& handle) {
-    const auto addr = get_component(
-        game, handle, game.rva_to_va(off::kInventoriesTypeNameRva));
-    if (!addr || *addr == 0) {
-        return std::nullopt;
-    }
-    return addr;
-}
-
-std::optional<InventorySlot> find_inventory_slot(
-    const InventoriesSnapshot& snap,
-    std::uint8_t type_id) {
-    for (const auto& slot : snap.slots) {
-        if (slot.type_id == type_id && slot.payload_tag != 0) {
-            return slot;
-        }
-    }
-    return std::nullopt;
-}
-
 std::vector<InventoryItem> read_inventory_items(const Game& game,
                                                 std::uintptr_t inventory_obj) {
     if (inventory_obj == 0) {
         return {};
     }
-
-    auto try_tree = [&](std::uintptr_t obj) -> std::vector<InventoryItem> {
-        if (obj == 0) {
-            return {};
-        }
-        const auto header =
-            game.read<std::uintptr_t>(obj + off::kInventoryItemTree);
-        if (!header || !plausible_heap_ptr(*header)) {
-            return {};
-        }
-        return walk_item_tree(game, *header);
-    };
-
-    auto try_slot_vector =
-        // legacy: scan object bytes for a 5-slot vector if the item tree is empty.
-        [&](std::uintptr_t obj) -> std::vector<InventoryItem> {
-        std::vector<InventoryItem> items;
-        if (obj == 0) {
-            return items;
-        }
-        constexpr std::uint32_t kStrides[] = {8, 16, 24, 32, 40, 48};
-        for (std::uint32_t off = 0x20; off <= 0xA0; off += 8) {
-            const auto begin = game.read<std::uintptr_t>(obj + off);
-            const auto end = game.read<std::uintptr_t>(obj + off + 8);
-            if (!begin || !end || *end < *begin ||
-                !plausible_heap_ptr(*begin)) {
-                continue;
-            }
-            const auto bytes = *end - *begin;
-            for (const auto stride : kStrides) {
-                if (bytes !=
-                    static_cast<std::uint64_t>(off::kFlaskBarSlots) * stride) {
-                    continue;
-                }
-                for (std::uint32_t i = 0; i < off::kFlaskBarSlots; ++i) {
-                    const auto entity =
-                        game.read<std::uintptr_t>(*begin + i * stride);
-                    if (!entity || *entity == 0 ||
-                        !plausible_heap_ptr(*entity)) {
-                        continue;
-                    }
-                    InventoryItem item{};
-                    item.entity = *entity;
-                    item.slot_index = static_cast<int>(i);
-                    items.push_back(item);
-                }
-                if (!items.empty()) {
-                    return items;
-                }
-            }
-        }
-        return items;
-    };
-
-    if (auto items = try_tree(inventory_obj); !items.empty()) {
-        return items;
+    const auto header =
+        game.read<std::uintptr_t>(inventory_obj + off::kInventoryItemTree);
+    if (!header || !plausible_heap_ptr(*header)) {
+        return {};
     }
-    if (auto items = try_slot_vector(inventory_obj); !items.empty()) {
-        static unsigned n = 0;
-        dbg_legacy("inventory slot_vector", n);
-        return items;
-    }
-    // legacy: some inventory objects wrap the real container at +0x18.
-    const auto inner =
-        game.read<std::uintptr_t>(inventory_obj + off::kInventoryInner);
-    if (inner && *inner != 0) {
-        if (auto items = try_tree(*inner); !items.empty()) {
-            static unsigned n = 0;
-            dbg_legacy("inventory inner tree", n);
-            return items;
-        }
-        auto items = try_slot_vector(*inner);
-        if (!items.empty()) {
-            static unsigned n = 0;
-            dbg_legacy("inventory inner vector", n);
-        }
-        return items;
-    }
-    return {};
+    return walk_item_tree(game, *header);
 }
 
 }  // namespace poe

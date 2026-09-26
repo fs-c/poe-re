@@ -18,11 +18,26 @@ class Actions {
     using QueueSkillFn = void (*)(void* state_controller,
                                   std::uint32_t action_index,
                                   void* skill_shared_ptr);
+    // Hover_SetEntity(hover, &saved_entity). See kHoverSetEntityAob.
+    using ClearHoverEntityFn = void (*)(void* hover, void* entity);
+    using UseSkillAtTargetFn = void (*)(void* session,
+                                        std::uint16_t skill_key,
+                                        std::int32_t entity_id,
+                                        const std::int32_t* grid,
+                                        std::uint16_t flags,
+                                        std::uint8_t extra);
 
     struct SkillUse {
         std::uintptr_t skill = 0;
         std::uintptr_t control = 0;
         std::uint32_t action_index = 0;
+        std::uint16_t skill_id = 0;
+        std::int32_t target_id = 0;
+        std::int32_t grid_x = 0;
+        std::int32_t grid_y = 0;
+        float world_x = 0.0f;
+        float world_y = 0.0f;
+        bool targeted = false;  // write hover world XY, then QueueSkill
     };
 
     bool resolve(const Game& game);
@@ -32,6 +47,14 @@ class Actions {
     void use_skill(const Game& game,
                    const PlayerSnapshot& player,
                    SkillUse use);
+    // Ground-target Session_UseSkillAtTarget. skill_key is Skill+0x40.
+    // entity id 0 uses grid as absolute Location cells.
+    void move_to_grid(const Game& game,
+                      const PlayerSnapshot& player,
+                      std::uint16_t skill_key,
+                      std::int32_t grid_x,
+                      std::int32_t grid_y,
+                      const char* label = "move");
     void open_pause(const Game& game, const PlayerSnapshot& player);
 
     [[nodiscard]] bool ready() const;
@@ -43,6 +66,8 @@ class Actions {
     UseFlaskSlotFn use_flask_ = nullptr;
     PopGameStateFn pop_state_ = nullptr;
     QueueSkillFn queue_skill_ = nullptr;
+    ClearHoverEntityFn clear_hover_ = nullptr;
+    UseSkillAtTargetFn use_at_target_ = nullptr;
     std::string note_ = "resolving...";
     mutable std::mutex mu_;
 };

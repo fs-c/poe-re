@@ -2,121 +2,99 @@
 
 #include "game/log.hpp"
 #include "game/offsets.hpp"
+#include "game/pattern.hpp"
 
-#ifdef _MSC_VER
-#include <intrin.h>
-#endif
-
-#include <cstdint>
+#include <array>
+#include <cstddef>
+#include <cstring>
+#include <mutex>
+#include <span>
 
 namespace poe {
 namespace {
 
-constexpr int kMaxSlot = 512;
-constexpr std::size_t kMaxBuckets = 4096;
-constexpr std::size_t kMaxMapBytes = 0x4000;
+constexpr std::size_t kMaxComponentMapEntries = 256;
 
-std::uint64_t fnv1a_pointer(std::uintptr_t value) {
-    auto bytes = value;
-    std::uint64_t hash = 0xcbf29ce484222325ull;
-    for (int i = 0; i < 8; ++i) {
-        hash ^= bytes & 0xff;
-        hash *= 0x100000001b3ull;
-        bytes >>= 8;
-    }
-    return hash;
-}
+std::mutex g_mu;
+std::uintptr_t g_image_base = 0;
+std::array<std::uintptr_t, static_cast<std::size_t>(Component::Count)>
+    g_type_keys{};
+std::uint32_t g_session_area = 0;
+std::uint32_t g_session_local_player = 0;
 
-std::uint64_t golden_mix(std::uint64_t hash) {
-    std::uint64_t hi = 0;
-#ifdef _MSC_VER
-    const auto lo = _umul128(hash, 0x9e3779b97f4a7c15ull, &hi);
-#else
-    const unsigned __int128 prod =
-        static_cast<unsigned __int128>(hash) * 0x9e3779b97f4a7c15ull;
-    const auto lo = static_cast<std::uint64_t>(prod);
-    hi = static_cast<std::uint64_t>(prod >> 64);
-#endif
-    return lo ^ hi;
-}
-
-std::optional<std::uintptr_t> lookup_hash(const Game& game,
-                                          std::uintptr_t map,
-                                          std::uintptr_t slots,
-                                          std::uintptr_t type_name_va) {
-    const auto entries = game.read<std::uintptr_t>(map + 0x00);
-    const auto sentinel = game.read<std::uintptr_t>(map + 0x08);
-    const auto buckets = game.read<std::uintptr_t>(map + 0x18);
-    const auto buckets_end = game.read<std::uintptr_t>(map + 0x20);
-    const auto shift = game.read<std::uint8_t>(map + 0x3E);
-    if (!entries || !sentinel || !buckets || !buckets_end || !shift) {
-        return std::nullopt;
-    }
-    if (*entries == 0 || *entries == *sentinel || *buckets == 0 ||
-        *buckets_end <= *buckets) {
-        return std::nullopt;
-    }
-
-    const auto bucket_bytes = *buckets_end - *buckets;
-    if ((bucket_bytes & 7) != 0 || bucket_bytes / 8 > kMaxBuckets ||
-        bucket_bytes < 8) {
-        return std::nullopt;
-    }
-    const auto bucket_count = bucket_bytes / 8;
-
-    const auto mixed = golden_mix(fnv1a_pointer(type_name_va));
-    auto tag = static_cast<std::uint32_t>(mixed & 0xff) | 0x100u;
-    auto index = (mixed >> (*shift & 0x3f)) % bucket_count;
-
-    for (std::size_t probe = 0; probe < bucket_count; ++probe) {
-        const auto bucket = *buckets + index * 8;
-        const auto stored_tag = game.read<std::uint32_t>(bucket);
-        const auto entry_index = game.read<std::uint32_t>(bucket + 4);
-        if (!stored_tag || !entry_index) {
-            return std::nullopt;
-        }
-        if (*stored_tag == tag) {
-            const auto entry =
-                *entries + static_cast<std::uintptr_t>(*entry_index) * 0x10;
-            const auto key =
-                game.read<std::uintptr_t>(entry + off::kComponentMapKey);
-            const auto slot =
-                game.read<std::int32_t>(entry + off::kComponentMapSlot);
-            if (key && slot && *key == type_name_va && *slot >= 0 &&
-                *slot <= kMaxSlot) {
-                return game.read<std::uintptr_t>(
-                    slots + static_cast<std::uintptr_t>(*slot) * 8);
-            }
-        } else if (*stored_tag < tag) {
-            return std::nullopt;
-        }
-        tag += 0x100;
-        index = (index + 1) % bucket_count;
-    }
-    return std::nullopt;
-}
-
-std::optional<std::uintptr_t> lookup_linear(const Game& game,
-                                            std::uintptr_t map,
-                                            std::uintptr_t slots,
-                                            std::uintptr_t type_name_va) {
-    const auto begin = game.read<std::uintptr_t>(map + 0x00);
-    const auto end = game.read<std::uintptr_t>(map + 0x08);
-    if (!begin || !end || *begin == 0 || *end <= *begin ||
-        (*end - *begin) > kMaxMapBytes) {
-        return std::nullopt;
-    }
-    for (auto p = *begin; p + off::kComponentMapEntrySize <= *end;
-         p += off::kComponentMapEntrySize) {
-        const auto key = game.read<std::uintptr_t>(p + off::kComponentMapKey);
-        const auto slot = game.read<std::int32_t>(p + off::kComponentMapSlot);
-        if (key && slot && *key == type_name_va && *slot >= 0 &&
-            *slot <= kMaxSlot) {
-            return game.read<std::uintptr_t>(
-                slots + static_cast<std::uintptr_t>(*slot) * 8);
+std::optional<Component> component_from_name(std::string_view name) {
+    for (std::size_t i = 0; i < kComponentNames.size(); ++i) {
+        if (kComponentNames[i] == name) {
+            return static_cast<Component>(i);
         }
     }
     return std::nullopt;
+}
+
+bool plausible_session_disp(std::int32_t disp) {
+    return disp >= 0x100 && disp < 0x20000 && (disp & 7) == 0;
+}
+
+bool plausible_ptr(std::uintptr_t p) {
+    return p >= 0x10000 && (p >> 47) == 0 && (p & 7) == 0;
+}
+
+bool learn_session_offsets(const Game& game) {
+    const auto pattern = BytePattern::parse(off::kUseFlaskSlotAob);
+    if (!pattern) {
+        return false;
+    }
+    const auto hits = game.find_pattern(
+        *pattern, game.executable_image_regions(), 1, "UseFlaskSlot");
+    if (hits.size() != 1) {
+        dbg("UseFlaskSlot AOB hits=%zu", hits.size());
+        return false;
+    }
+
+    const auto area =
+        game.read<std::int32_t>(hits[0] + off::kUseFlaskSlotAreaDisp);
+    if (!area || !plausible_session_disp(*area)) {
+        dbg("UseFlaskSlot area disp=%d rejected", area ? *area : -1);
+        return false;
+    }
+
+    const auto local_pat = BytePattern::parse(off::kUseFlaskSlotLocalPlayerAob);
+    if (!local_pat) {
+        return false;
+    }
+    std::uint8_t buf[off::kUseFlaskSlotScanBytes];
+    if (!game.read(hits[0], buf, sizeof(buf))) {
+        dbg("UseFlaskSlot body read failed");
+        return false;
+    }
+    const auto pos = local_pat->find_all(std::span<const std::uint8_t>(buf));
+    if (pos.size() != 1) {
+        dbg("UseFlaskSlot local-player AOB hits=%zu", pos.size());
+        return false;
+    }
+    std::int32_t player = 0;
+    std::memcpy(&player, buf + pos[0] + off::kUseFlaskSlotLocalPlayerDisp,
+                sizeof(player));
+    if (!plausible_session_disp(player) || player == *area) {
+        dbg("UseFlaskSlot local-player disp=%d rejected", player);
+        return false;
+    }
+
+    g_session_area = static_cast<std::uint32_t>(*area);
+    g_session_local_player = static_cast<std::uint32_t>(player);
+    dbg("session area=0x%X local_player=0x%X", g_session_area,
+        g_session_local_player);
+    return true;
+}
+
+std::size_t keyed_count() {
+    std::size_t n = 0;
+    for (const auto key : g_type_keys) {
+        if (key != 0) {
+            ++n;
+        }
+    }
+    return n;
 }
 
 }  // namespace
@@ -146,36 +124,175 @@ std::optional<GameObjectHandle> read_handle(const Game& game,
     return h;
 }
 
+bool ensure_component_getters(const Game& game) {
+    std::lock_guard<std::mutex> lock(g_mu);
+    if (g_image_base == game.image_base() &&
+        g_type_keys[static_cast<std::size_t>(Component::Life)] != 0 &&
+        g_type_keys[static_cast<std::size_t>(Component::Monster)] != 0 &&
+        g_session_area != 0 && g_session_local_player != 0) {
+        return true;
+    }
+    g_type_keys.fill(0);
+    g_session_area = 0;
+    g_session_local_player = 0;
+    g_image_base = game.image_base();
+
+    const auto pattern = BytePattern::parse(off::kGetComponentThunkAob);
+    if (!pattern) {
+        dbg("GetComponent thunk AOB parse failed");
+        return false;
+    }
+    const auto hits = game.find_pattern(
+        *pattern, game.executable_image_regions(), 1, "GetComponent");
+
+    for (const auto hit : hits) {
+        const auto name_va =
+            game.resolve_rip_rel32(hit + off::kGetComponentThunkLea, 3, 7);
+        if (!name_va) {
+            continue;
+        }
+        const auto name = game.read_ascii(*name_va, 32);
+        if (!name) {
+            continue;
+        }
+        const auto kind = component_from_name(*name);
+        if (!kind) {
+            continue;
+        }
+        const auto idx = static_cast<std::size_t>(*kind);
+        if (g_type_keys[idx] != 0) {
+            dbg("GetComponent duplicate %.*s", static_cast<int>(name->size()),
+                name->data());
+            continue;
+        }
+        g_type_keys[idx] = *name_va;
+    }
+    const bool session = learn_session_offsets(game);
+    const bool life =
+        g_type_keys[static_cast<std::size_t>(Component::Life)] != 0;
+    const bool monster =
+        g_type_keys[static_cast<std::size_t>(Component::Monster)] != 0;
+    if (!life || !monster) {
+        for (std::size_t i = 0; i < kComponentNames.size(); ++i) {
+            if (g_type_keys[i] == 0) {
+                dbg("component key missing %.*s",
+                    static_cast<int>(kComponentNames[i].size()),
+                    kComponentNames[i].data());
+            }
+        }
+    }
+    dbg("component keys %zu/%zu thunks=%zu area=0x%X player=0x%X",
+        keyed_count(), kComponentNames.size(), hits.size(), g_session_area,
+        g_session_local_player);
+    return life && monster && session;
+}
+
+std::uint32_t session_area_offset() {
+    std::lock_guard<std::mutex> lock(g_mu);
+    return g_session_area;
+}
+
+std::uint32_t session_local_player_offset() {
+    std::lock_guard<std::mutex> lock(g_mu);
+    return g_session_local_player;
+}
+
+struct ComponentMapEntry {
+    std::uintptr_t key = 0;
+    std::int32_t slot = 0;
+    std::int32_t pad = 0;
+};
+
+static_assert(sizeof(ComponentMapEntry) == off::kComponentMapEntrySize);
+static_assert(offsetof(ComponentMapEntry, slot) == off::kComponentMapSlot);
+
+ComponentSet read_components(const Game& game, const GameObjectHandle& handle) {
+    ComponentSet out{};
+    if (handle.address == 0 || handle.game_object == 0 || handle.slots == 0) {
+        return out;
+    }
+    std::array<std::uintptr_t, static_cast<std::size_t>(Component::Count)> keys{};
+    {
+        std::lock_guard<std::mutex> lock(g_mu);
+        keys = g_type_keys;
+    }
+
+    const auto begin = game.read<std::uintptr_t>(
+        handle.game_object + off::kGameObjectComponentMap);
+    const auto end = game.read<std::uintptr_t>(
+        handle.game_object + off::kGameObjectComponentMapEnd);
+    if (!begin || !end || !plausible_ptr(*begin) || !plausible_ptr(*end) ||
+        *end < *begin) {
+        return out;
+    }
+    const auto bytes = *end - *begin;
+    if (bytes % off::kComponentMapEntrySize != 0) {
+        return out;
+    }
+    const auto n = bytes / off::kComponentMapEntrySize;
+    if (n == 0 || n > kMaxComponentMapEntries) {
+        return out;
+    }
+
+    ComponentMapEntry entries[kMaxComponentMapEntries];
+    if (!game.read(*begin, entries, static_cast<std::size_t>(n) * sizeof(entries[0]))) {
+        return out;
+    }
+
+    std::int32_t slot_of[static_cast<std::size_t>(Component::Count)];
+    for (auto& slot : slot_of) {
+        slot = -1;
+    }
+    for (std::uint64_t i = 0; i < n; ++i) {
+        if (entries[i].slot < 0) {
+            continue;
+        }
+        for (std::size_t t = 0; t < keys.size(); ++t) {
+            if (slot_of[t] == -1 && keys[t] != 0 &&
+                entries[i].key == keys[t]) {
+                slot_of[t] = entries[i].slot < 0 ? -2 : entries[i].slot;
+            }
+        }
+    }
+    for (std::size_t t = 0; t < keys.size(); ++t) {
+        if (slot_of[t] < 0) {
+            continue;
+        }
+        const auto ptr = game.read<std::uintptr_t>(
+            handle.slots + static_cast<std::uint32_t>(slot_of[t]) * 8);
+        if (ptr && *ptr != 0) {
+            out.ptr[t] = *ptr;
+        }
+    }
+    return out;
+}
+
 std::optional<std::uintptr_t> get_component(const Game& game,
                                             const GameObjectHandle& handle,
-                                            std::uintptr_t type_name_va) {
-    if (handle.game_object == 0 || handle.slots == 0 || type_name_va == 0) {
+                                            Component type) {
+    if (type >= Component::Count) {
         return std::nullopt;
     }
-    const auto map = handle.game_object + off::kGameObjectComponentMap;
-    if (auto hit = lookup_hash(game, map, handle.slots, type_name_va)) {
-        return hit;
+    const auto ptr = read_components(game, handle).get(type);
+    if (ptr == 0) {
+        return std::nullopt;
     }
-    // legacy: second interpretation of the same map bytes if the hash probe misses.
-    auto hit = lookup_linear(game, map, handle.slots, type_name_va);
-    static unsigned hits = 0;
-    static unsigned misses = 0;
-    if (hit) {
-        dbg_legacy("lookup_linear hit", hits);
-    } else {
-        dbg_legacy("lookup_linear miss", misses, 128);
-    }
-    return hit;
+    return ptr;
 }
 
 std::optional<std::wstring> read_std_wstring(const Game& game,
                                              std::uintptr_t obj,
                                              std::uint32_t name_off,
                                              std::uint32_t size_off,
-                                             std::uint32_t cap_off) {
+                                             std::uint32_t cap_off,
+                                             std::size_t max_chars) {
+    if (max_chars == 0 || max_chars > 512) {
+        max_chars = 64;
+    }
     const auto size = game.read<std::uint64_t>(obj + size_off);
     const auto cap = game.read<std::uint64_t>(obj + cap_off);
-    if (!size || !cap) {
+    if (!size || !cap || *size == 0 || *size > 512 || *cap > 512 ||
+        *cap < *size) {
         return std::nullopt;
     }
     std::uintptr_t data = obj + name_off;
@@ -186,8 +303,13 @@ std::optional<std::wstring> read_std_wstring(const Game& game,
         }
         data = *heap;
     }
-    const auto n = *size > 64 ? 64 : static_cast<std::size_t>(*size);
-    return game.read_utf16(data, n + 1);
+    const auto n =
+        *size > max_chars ? max_chars : static_cast<std::size_t>(*size);
+    std::wstring out(n, L'\0');
+    if (!game.read(data, out.data(), n * sizeof(wchar_t))) {
+        return std::nullopt;
+    }
+    return out;
 }
 
 }  // namespace poe

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace poe {
@@ -26,6 +27,7 @@ struct SkillSnapshot {
     bool aura_active = false;
     bool warcry = false;
     bool effect_active = false;
+    bool effect_exerts = false;
     float effect_remaining = 0.0f;
     float effect_duration = 0.0f;
     std::uint16_t effect_charges = 0;
@@ -39,6 +41,15 @@ struct SkillsSnapshot {
     std::uintptr_t actor = 0;
     std::uintptr_t bound_table = 0;
     const char* source = nullptr;
+    // Actor CurrentAction: UsingAbility and not Move. Stays set until the
+    // action is destroyed, which is the full attack, not one tick.
+    bool using_skill = false;
+    std::int16_t current_skill_id = 0;
+    std::uintptr_t current_action = 0;
+    std::uintptr_t current_skill = 0;
+    // Animated clip while using_skill. Zero when the component has no clip.
+    float anim_elapsed = 0.0f;
+    float anim_duration = 0.0f;
     std::vector<SkillSnapshot> skills;
 };
 
@@ -46,5 +57,8 @@ std::optional<SkillsSnapshot> read_skills(const Game& game,
                                           const GameObjectHandle& player_handle,
                                           std::uintptr_t ingame_state,
                                           const BuffsSnapshot* buffs);
+
+[[nodiscard]] bool skill_buff_names_related(std::string_view skill_id,
+                                            std::string_view buff_name);
 
 }  // namespace poe

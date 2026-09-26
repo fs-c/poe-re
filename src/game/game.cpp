@@ -149,6 +149,14 @@ bool Game::read(std::uintptr_t address, void* dst, std::size_t bytes) const {
     return safe_copy(reinterpret_cast<const void*>(address), dst, bytes);
 }
 
+bool Game::write(std::uintptr_t address, const void* src,
+                 std::size_t bytes) const {
+    if (image_base_ == 0 || src == nullptr || bytes == 0 || address == 0) {
+        return false;
+    }
+    return safe_copy(src, reinterpret_cast<void*>(address), bytes);
+}
+
 std::optional<std::string> Game::read_ascii(std::uintptr_t address,
                                             std::size_t max_len) const {
     if (address == 0 || max_len == 0) {

@@ -35,6 +35,7 @@ class Game {
     }
 
     bool read(std::uintptr_t address, void* dst, std::size_t bytes) const;
+    bool write(std::uintptr_t address, const void* src, std::size_t bytes) const;
 
     template <typename T>
     std::optional<T> read(std::uintptr_t address) const {
@@ -43,6 +44,11 @@ class Game {
             return std::nullopt;
         }
         return value;
+    }
+
+    template <typename T>
+    bool write(std::uintptr_t address, const T& value) const {
+        return write(address, &value, sizeof(T));
     }
 
     std::optional<std::string> read_ascii(std::uintptr_t address,

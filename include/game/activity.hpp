@@ -5,7 +5,10 @@
 
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <optional>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace poe {
@@ -17,9 +20,76 @@ inline constexpr int kNearbyGridRangeMin = 4;
 inline constexpr int kNearbyGridRangeMax = 80;
 inline constexpr float kTileWorld = 10.869565f;
 inline constexpr int kMaxRadarHostiles = 64;
+inline constexpr int kMaxNearbyRares = 16;
+inline constexpr int kMaxMapPois = 512;
+inline constexpr int kMaxCachedPois = 1024;
+inline constexpr int kMaxMapHostiles = 256;
+inline constexpr std::uint8_t kRarityMagic = 1;
+inline constexpr std::uint8_t kRarityRare = 2;
+inline constexpr std::uint8_t kRarityUnique = 3;
 
 struct ActivityConfig {
     int nearby_grid_range = kNearbyGridRange;
+};
+
+// Full generated collision grid (GetWalkNibble), not the revealed minimap.
+// Packed as in memory: low nibble is even x, high nibble is odd x.
+struct WalkMap {
+    bool valid = false;
+    int tile_cols = 0;
+    int tile_rows = 0;
+    int width = 0;
+    int height = 0;
+    int bytes_per_row = 0;
+    std::vector<std::uint8_t> packed;
+
+    [[nodiscard]] std::uint8_t nibble(int x, int y) const {
+        if (x < 0 || y < 0 || x >= width || y >= height || bytes_per_row <= 0) {
+            return 0;
+        }
+        const auto b = packed[static_cast<std::size_t>(y) *
+                                   static_cast<std::size_t>(bytes_per_row) +
+                               static_cast<std::size_t>(x / 2)];
+        return (x & 1) != 0 ? static_cast<std::uint8_t>(b >> 4)
+                            : static_cast<std::uint8_t>(b & 0x0F);
+    }
+};
+
+enum class MapPoiKind : std::uint8_t {
+    Exit = 0,
+    Strongbox,
+    Shrine,
+    Stash,
+    Boss,
+    Essence,
+    Breach,
+    Harvest,
+    Expedition,
+    Ritual,
+    Legion,
+    Blight,
+    Abyss,
+    Delirium,
+    Incursion,
+    Heist,
+};
+
+struct MapPoi {
+    std::int32_t grid_x = 0;
+    std::int32_t grid_y = 0;
+    std::int32_t entity_id = 0;
+    MapPoiKind kind = MapPoiKind::Exit;
+};
+
+// Entity ids visited by one completed pass of the awake and sleep lists.
+// `ids` is every positioned entity. `poi_ids` is the subset that is still a
+// static POI. An id in `ids` but not `poi_ids` is the server's current answer
+// that the object is no longer one. An id in neither list was not streamed.
+struct EntityScan {
+    bool complete = false;
+    bool sleep_seen = false;
+    std::vector<std::int32_t> ids;
+    std::vector<std::int32_t> poi_ids;
 };
 
 struct NearbyHostile {
@@ -28,6 +98,26 @@ struct NearbyHostile {
     std::int32_t grid_x = 0;
     std::int32_t grid_y = 0;
     bool has_world = false;
+    std::uint8_t rarity = 0;  // 0 Normal, 1 Magic, 2 Rare, 3 Unique
+};
+
+struct NearbyDebuff {
+    std::string name;
+    float remaining = 0.0f;
+    float duration = 0.0f;
+    std::uintptr_t buff = 0;
+    std::int32_t source_id = 0;
+};
+
+struct NearbyRare {
+    std::uint8_t rarity = 0;
+    std::int32_t entity_id = 0;
+    std::int32_t grid_x = 0;
+    std::int32_t grid_y = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+    bool has_world = false;
+    std::vector<NearbyDebuff> debuffs;
 };
 
 struct ActivitySnapshot {
@@ -41,6 +131,9 @@ struct ActivitySnapshot {
     int handle_count = 0;
     int nearby_count = 0;
     int monster_count = 0;
+    int rare_count = 0;
+    int unique_count = 0;
+    std::int32_t player_id = 0;
     int min_dist_sq = -1;
     int nearby_range = kNearbyGridRange;
     std::int32_t grid_x = 0;
@@ -49,19 +142,49 @@ struct ActivitySnapshot {
     float x = 0.0f;
     float y = 0.0f;
     std::vector<NearbyHostile> hostiles;
+    std::vector<NearbyHostile> map_hostiles;
+    std::vector<NearbyRare> rares;
+    // Live POIs plus ones remembered for this area. Dropped on area change,
+    // or when that entity id is still streamed and is no longer a POI.
+    std::vector<MapPoi> pois;
+    // Farthest location-cell distance at which a POI first appeared after
+    // this area had settled. -1 until one does. POIs already present at
+    // entry are not samples.
+    int poi_stream_max = -1;
+    std::shared_ptr<const WalkMap> walk;
 
     [[nodiscard]] bool near_hostiles() const {
         return valid && enemies_nearby;
     }
+
+    [[nodiscard]] bool near_rares() const {
+        return valid && (rare_count > 0 || unique_count > 0);
+    }
+};
+
+// Metadata path result for one entity id in the current area.
+// Non-POIs are not read again. POIs are re-read on the slow map pass.
+struct PoiClass {
+    std::uintptr_t address = 0;
+    bool is_poi = false;
+    bool not_monster = false;
+    MapPoiKind kind = MapPoiKind::Exit;
 };
 
 // One-shot: moving is always false (needs two samples).
+// `map_pass` also walks the sleep list and classifies POIs. The tracker
+// sets that about once a second; the 80ms pass only keeps nearby hostiles.
 ActivitySnapshot read_activity(const Game& game,
                                const GameObjectHandle& player,
                                std::uintptr_t session,
-                               int nearby_grid_range = kNearbyGridRange);
+                               int nearby_grid_range = kNearbyGridRange,
+                               EntityScan* scan = nullptr,
+                               bool map_pass = true,
+                               std::unordered_map<std::int32_t, PoiClass>*
+                                   poi_class = nullptr);
 
-// Displacement across samples (~100ms). Standing still drops `moving`.
+// Nearby hostiles refresh about every 80ms (awake list, in range only).
+// POIs, the sleep list, and off-screen hostiles refresh about once a second.
 class ActivityTracker {
    public:
     void reset();
@@ -72,11 +195,31 @@ class ActivityTracker {
                             int nearby_grid_range = kNearbyGridRange);
 
    private:
+    void refresh_walk(const Game& game,
+                      std::uintptr_t session,
+                      std::chrono::steady_clock::time_point now);
+    void remember_pois(ActivitySnapshot& snap,
+                       const EntityScan* scan,
+                       std::uintptr_t area,
+                       std::chrono::steady_clock::time_point now);
+
     ActivitySnapshot last_{};
+    std::vector<MapPoi> poi_cache_;
+    std::unordered_map<std::int32_t, PoiClass> poi_class_;
+    std::uintptr_t poi_area_ = 0;
+    // POIs that arrive with the instance are not a radius sample. Measuring
+    // starts once the area has been up long enough for that burst to land.
+    std::chrono::steady_clock::time_point poi_settle_until_{};
+    bool poi_measuring_ = false;
+    int poi_stream_max_ = -1;
     std::chrono::steady_clock::time_point next_{};
+    std::chrono::steady_clock::time_point map_next_{};
+    std::chrono::steady_clock::time_point walk_next_{};
     std::optional<float> last_x_;
     std::optional<float> last_y_;
     bool moving_ = false;
+    std::uintptr_t walk_area_ = 0;
+    std::shared_ptr<const WalkMap> walk_;
 };
 
 }  // namespace poe

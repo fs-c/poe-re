@@ -10,12 +10,13 @@
 #include <cmath>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace poe {
 namespace {
 
-constexpr std::size_t kMaxSkills = 96;
 constexpr std::size_t kMaxCooldownRecords = 64;
 constexpr std::size_t kMaxCooldownUses = 8;
 constexpr std::size_t kMaxNameChars = 96;
@@ -74,81 +75,6 @@ std::string read_dat_string(const Game& game, std::uintptr_t ptr) {
         return {};
     }
     return *ascii;
-}
-
-std::string alnum_lower(std::string_view s) {
-    std::string out;
-    out.reserve(s.size());
-    for (unsigned char ch : s) {
-        if (std::isalnum(ch) != 0) {
-            out.push_back(static_cast<char>(std::tolower(ch)));
-        }
-    }
-    return out;
-}
-
-bool looks_like_aura_id(std::string_view id) {
-    // legacy: aura/warcry classification from ActiveSkills id/name substrings.
-    const auto n = alnum_lower(id);
-    if (n.empty()) {
-        return false;
-    }
-    static constexpr std::string_view kHints[] = {
-        "aura",         "herald",        "banner",         "purityof",
-        "discipline",   "determination", "grace",          "haste",
-        "hatred",       "wrath",         "anger",          "vitality",
-        "clarity",      "precision",     "pride",          "zealotry",
-        "malevolence",  "arcticarmour",  "tempestshield",  "fleshandstone",
-        "petrifiedblood", "skitterbots", "defiancebanner", "dreadbanner",
-        "warbanner",    "spellslinger",  "automation",     "calltoarms",
-        "bloodandsand", "fleshstone",
-    };
-    for (const auto hint : kHints) {
-        if (n.find(hint) != std::string::npos) {
-            return true;
-        }
-    }
-    return false;
-}
-
-bool looks_like_warcry_id(std::string_view id) {
-    const auto n = alnum_lower(id);
-    if (n.empty()) {
-        return false;
-    }
-    if (n.find("warcry") != std::string::npos) {
-        return true;
-    }
-    static constexpr std::string_view kCries[] = {
-        "enduringcry",    "rallyingcry",   "intimidatingcry",
-        "infernalcry",    "seismiccry",    "ancestralcry",
-        "generalscry",    "battlemagecry", "vengefulcry",
-    };
-    for (const auto cry : kCries) {
-        if (n.find(cry) != std::string::npos) {
-            return true;
-        }
-    }
-    return n.size() >= 6 && n.rfind("cry") == n.size() - 3;
-}
-
-bool names_related(std::string_view skill_id, std::string_view buff_name) {
-    // legacy: skill-to-buff match by alnum containment instead of definition pointer.
-    const auto want = alnum_lower(skill_id);
-    const auto have = alnum_lower(buff_name);
-    if (want.size() < 4 || have.size() < 4) {
-        return false;
-    }
-    if (have == want) {
-        return true;
-    }
-    if (have.find(want) != std::string::npos) {
-        return true;
-    }
-    if (want.find(have) != std::string::npos) {
-        return true;
-    }
-    return false;
 }
 
 bool finite_cd(float value) {
@@ -254,19 +180,8 @@ CooldownInfo read_cooldown(const Game& game,
             if (a && finite_cd(*a)) {
                 remain = *a;
             }
-            if (b && finite_cd(*b)) {
-                // legacy: two floats on the use record; guess remaining vs duration.
-                if (remain > 0.0f && *b >= remain) {
-                    dur = *b;
-                } else if (remain == 0.0f) {
-                    remain = *b;
-                    static unsigned n = 0;
-                    dbg_legacy("cooldown remain_from_b", n);
-                } else {
-                    dur = *b;
-                    static unsigned n = 0;
-                    dbg_legacy("cooldown dur_lt_remain", n);
-                }
+            if (b && finite_cd(*b) && *b >= remain) {
+                dur = *b;
             }
             if (remain > info.remaining) {
                 info.remaining = remain;
@@ -278,43 +193,237 @@ CooldownInfo read_cooldown(const Game& game,
     return info;
 }
 
-const BuffSnapshot* match_skill_buff(const BuffsSnapshot* buffs,
-                                     std::string_view id_name,
-                                     std::string_view display_name) {
+bool is_exerted_attack_display(const BuffSnapshot& b) {
+    if (b.def_index == off::kBuffDefIndexExertedAttackDisplay) {
+        return true;
+    }
+    return b.name == off::kBuffIdExertedAttackDisplay;
+}
+
+std::uint16_t exert_charges(const BuffSnapshot& b) {
+    if (b.charges > 0) {
+        return b.charges;
+    }
+    for (const auto mag : b.magnitudes) {
+        if (mag > 0 && mag <= 64) {
+            return static_cast<std::uint16_t>(mag);
+        }
+    }
+    return 0;
+}
+
+const BuffSnapshot* match_exert_buff(const BuffsSnapshot* buffs,
+                                     std::int16_t skill_id,
+                                     std::uint16_t skill_flags) {
     if (buffs == nullptr) {
+        return nullptr;
+    }
+    const BuffSnapshot* id_best = nullptr;
+    const BuffSnapshot* flags_best = nullptr;
+    for (const auto& b : buffs->buffs) {
+        if (!is_exerted_attack_display(b)) {
+            continue;
+        }
+        const auto count = exert_charges(b);
+        if (skill_id != 0 && b.skill_id == skill_id) {
+            if (id_best == nullptr || count > exert_charges(*id_best)) {
+                id_best = &b;
+            }
+        }
+        if (skill_flags != 0 && b.skill_flags == skill_flags) {
+            if (flags_best == nullptr || count > exert_charges(*flags_best)) {
+                flags_best = &b;
+            }
+        }
+    }
+    if (id_best != nullptr) {
+        return id_best;
+    }
+    return flags_best;
+}
+
+const BuffSnapshot* match_skill_buff(const BuffsSnapshot* buffs,
+                                     std::int16_t skill_id) {
+    if (buffs == nullptr || skill_id == 0 || skill_id == off::kSkillIdMove) {
         return nullptr;
     }
     const BuffSnapshot* best = nullptr;
     for (const auto& b : buffs->buffs) {
-        if (b.name.empty()) {
-            continue;
-        }
-        const bool id_hit = names_related(id_name, b.name);
-        const bool name_hit = names_related(display_name, b.name);
-        if (!id_hit && !name_hit) {
+        if (b.skill_id != skill_id || b.name.empty() ||
+            b.name == off::kBuffIdExertedAttackDisplay) {
             continue;
         }
         if (best == nullptr) {
             best = &b;
-            static unsigned n = 0;
-            if (n < 8) {
-                dbg("legacy skill_buff %.*s <-> %.*s",
-                    static_cast<int>(id_name.size()), id_name.data(),
-                    static_cast<int>(b.name.size()), b.name.data());
-            }
-            dbg_legacy("skill_buff name_match", n);
             continue;
         }
         const bool better_timed =
             b.timed() && (!best->timed() || b.timer > best->timer);
         const bool better_charges = b.charges > best->charges;
-        if (id_hit && !names_related(id_name, best->name)) {
-            best = &b;
-        } else if (better_timed || better_charges) {
+        if (better_timed || better_charges) {
             best = &b;
         }
     }
     return best;
+}
+
+std::uint32_t type_id_from_entry(const Game& game, std::uintptr_t entry) {
+    const auto row = game.read<std::uintptr_t>(entry);
+    const auto loader = game.read<std::uintptr_t>(entry + 8);
+    if (!row || !loader || *row == 0 || *loader == 0) {
+        return 0;
+    }
+    const auto slot =
+        game.read<std::uintptr_t>(*loader + off::kBuffLoaderTablePtr);
+    if (!slot || *slot == 0) {
+        return 0;
+    }
+    auto index_from_base = [&](std::uintptr_t base) -> std::uint32_t {
+        if (*row < base) {
+            return 0;
+        }
+        const auto delta = *row - base;
+        if (delta % off::kActiveSkillTypeRowStride != 0) {
+            return 0;
+        }
+        const auto idx = delta / off::kActiveSkillTypeRowStride;
+        if (idx >= 512) {
+            return 0;
+        }
+        return static_cast<std::uint32_t>(idx + 1);
+    };
+    if (const auto id = index_from_base(*slot)) {
+        return id;
+    }
+    const auto base = game.read<std::uintptr_t>(*slot);
+    if (!base || *base == 0) {
+        return 0;
+    }
+    return index_from_base(*base);
+}
+
+bool has_type_id(const std::vector<std::uint32_t>& types, std::uint32_t want) {
+    for (const auto id : types) {
+        if (id == want) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<std::uint32_t> read_skill_type_list(const Game& game,
+                                               std::uintptr_t skill) {
+    std::vector<std::uint32_t> out;
+    const auto handle =
+        game.read<std::uintptr_t>(skill + off::kSkillActiveRow);
+    if (!handle || *handle == 0) {
+        return out;
+    }
+    const auto row = game.read<std::uintptr_t>(*handle);
+    if (!row || *row == 0) {
+        return out;
+    }
+    const auto list =
+        game.read<std::uintptr_t>(*row + off::kActiveSkillsTypeList);
+    if (!list || *list == 0) {
+        return out;
+    }
+    const auto count =
+        game.read<std::uint64_t>(*list + off::kActiveSkillTypesCount);
+    const auto begin =
+        game.read<std::uintptr_t>(*list + off::kActiveSkillTypesBegin);
+    if (!count || !begin || *count == 0 || *count > 32) {
+        return out;
+    }
+    out.reserve(static_cast<std::size_t>(*count));
+    for (std::uint64_t i = 0; i < *count; ++i) {
+        const auto id = type_id_from_entry(
+            game, *begin + i * off::kActiveSkillTypeStride);
+        if (id != 0) {
+            out.push_back(id);
+        }
+    }
+    return out;
+}
+
+void classify_skill_types(SkillSnapshot& snap,
+                          const std::vector<std::uint32_t>& types) {
+    snap.warcry = has_type_id(types, off::kActiveSkillTypeWarcry);
+    snap.aura =
+        !snap.warcry &&
+        (has_type_id(types, off::kActiveSkillTypeHasReservation) ||
+         has_type_id(types, off::kActiveSkillTypeAura) ||
+         has_type_id(types, off::kActiveSkillTypeHerald));
+}
+
+struct SkillRowInfo {
+    std::string id_name;
+    std::string name;
+    bool warcry = false;
+    bool aura = false;
+};
+
+std::vector<std::uint32_t> read_types_from_row(const Game& game,
+                                              std::uintptr_t row) {
+    std::vector<std::uint32_t> out;
+    const auto list =
+        game.read<std::uintptr_t>(row + off::kActiveSkillsTypeList);
+    if (!list || *list == 0) {
+        return out;
+    }
+    const auto count =
+        game.read<std::uint64_t>(*list + off::kActiveSkillTypesCount);
+    const auto begin =
+        game.read<std::uintptr_t>(*list + off::kActiveSkillTypesBegin);
+    if (!count || !begin || *count == 0 || *count > 32) {
+        return out;
+    }
+    out.reserve(static_cast<std::size_t>(*count));
+    for (std::uint64_t i = 0; i < *count; ++i) {
+        const auto id = type_id_from_entry(
+            game, *begin + i * off::kActiveSkillTypeStride);
+        if (id != 0) {
+            out.push_back(id);
+        }
+    }
+    return out;
+}
+
+SkillRowInfo skill_row_info(const Game& game, std::uintptr_t row) {
+    static std::unordered_map<std::uintptr_t, SkillRowInfo> cache;
+    if (const auto it = cache.find(row); it != cache.end()) {
+        return it->second;
+    }
+    SkillRowInfo info;
+    const auto id_ptr = game.read<std::uintptr_t>(row + off::kActiveSkillsIdPtr);
+    if (id_ptr && *id_ptr != 0) {
+        info.id_name = read_dat_string(game, *id_ptr);
+    }
+    const auto disp_ptr =
+        game.read<std::uintptr_t>(row + off::kActiveSkillsDisplayedNamePtr);
+    if (disp_ptr && *disp_ptr != 0) {
+        info.name = read_dat_string(game, *disp_ptr);
+    }
+    SkillSnapshot typed{};
+    classify_skill_types(typed, read_types_from_row(game, row));
+    info.warcry = typed.warcry;
+    info.aura = typed.aura;
+    cache.emplace(row, info);
+    return info;
+}
+
+std::string format_type_ids(const std::vector<std::uint32_t>& types) {
+    if (types.empty()) {
+        return "-";
+    }
+    std::string out;
+    for (const auto id : types) {
+        if (!out.empty()) {
+            out += ',';
+        }
+        out += std::to_string(id);
+    }
+    return out;
 }
 
 std::optional<SkillSnapshot> read_skill(const Game& game,
@@ -345,16 +454,11 @@ std::optional<SkillSnapshot> read_skill(const Game& game,
     if (*row_handle != 0) {
         const auto row = game.read<std::uintptr_t>(*row_handle);
         if (row && *row != 0) {
-            const auto id_ptr =
-                game.read<std::uintptr_t>(*row + off::kActiveSkillsIdPtr);
-            if (id_ptr && *id_ptr != 0) {
-                snap.id_name = read_dat_string(game, *id_ptr);
-            }
-            const auto disp_ptr = game.read<std::uintptr_t>(
-                *row + off::kActiveSkillsDisplayedNamePtr);
-            if (disp_ptr && *disp_ptr != 0) {
-                snap.name = read_dat_string(game, *disp_ptr);
-            }
+            const auto info = skill_row_info(game, *row);
+            snap.id_name = info.id_name;
+            snap.name = info.name;
+            snap.warcry = info.warcry;
+            snap.aura = info.aura;
         }
     }
     if (snap.name.empty()) {
@@ -363,24 +467,72 @@ std::optional<SkillSnapshot> read_skill(const Game& game,
     if (snap.id == off::kSkillIdMove && snap.name.empty()) {
         snap.name = "Move";
     }
-    snap.aura = looks_like_aura_id(snap.id_name) || looks_like_aura_id(snap.name);
-    snap.warcry =
-        looks_like_warcry_id(snap.id_name) || looks_like_warcry_id(snap.name);
-    if (snap.warcry) {
-        snap.aura = false;
-        static unsigned n = 0;
-        if (n < 8) {
-            dbg("legacy warcry_id %s", snap.id_name.c_str());
-        }
-        dbg_legacy("warcry_id", n);
-    } else if (snap.aura) {
-        static unsigned n = 0;
-        if (n < 8) {
-            dbg("legacy aura_id %s", snap.id_name.c_str());
-        }
-        dbg_legacy("aura_id", n);
-    }
     return snap;
+}
+
+void read_actor_action(const Game& game, std::uintptr_t actor,
+                       SkillsSnapshot& snap) {
+    const auto flags = game.read<std::uint16_t>(actor + off::kActorActionFlags);
+    const auto action = game.read<std::uintptr_t>(actor + off::kActorCurrentAction);
+    if (!flags) {
+        return;
+    }
+    if (action && *action != 0 && (*action & 7) == 0) {
+        snap.current_action = *action;
+        const auto skill_id =
+            game.read<std::int16_t>(*action + off::kActionSkillId);
+        if (skill_id) {
+            snap.current_skill_id = *skill_id;
+        }
+        const auto skill = game.read<std::uintptr_t>(*action + off::kActionSkill);
+        if (skill && *skill != 0 && (*skill & 7) == 0) {
+            snap.current_skill = *skill;
+        }
+    }
+    if ((*flags & off::kActorActionFlagUsingAbility) == 0) {
+        return;
+    }
+    if (snap.current_skill_id == off::kSkillIdMove) {
+        return;
+    }
+    snap.using_skill = true;
+}
+
+void log_actor_once(const Game& game, std::uintptr_t actor) {
+    static bool once = false;
+    if (once) {
+        return;
+    }
+    once = true;
+    if (actor == 0) {
+        dbg("actor_vt missing");
+        return;
+    }
+    const auto vt = game.read<std::uintptr_t>(actor);
+    dbg("actor_vt actor=%p vt=%p image=%d", reinterpret_cast<void*>(actor),
+        reinterpret_cast<void*>(vt.value_or(0)),
+        vt && game.pointer_in_image(*vt) ? 1 : 0);
+}
+
+void log_skills_once(const Game& game, const SkillsSnapshot& snap) {
+    static bool once = false;
+    if (once) {
+        return;
+    }
+    once = true;
+    dbg("skills source=%s n=%zu actor=%p bound=%p",
+        snap.source != nullptr ? snap.source : "none", snap.skills.size(),
+        reinterpret_cast<void*>(snap.actor),
+        reinterpret_cast<void*>(snap.bound_table));
+    for (const auto& s : snap.skills) {
+        const auto types = format_type_ids(read_skill_type_list(game, s.address));
+        const char* name = !s.id_name.empty()
+                               ? s.id_name.c_str()
+                               : (!s.name.empty() ? s.name.c_str() : "?");
+        dbg("skill_types slot=%d id=%d %s aura=%d warcry=%d types=%s",
+            s.bound_slot, static_cast<int>(s.id), name, s.aura ? 1 : 0,
+            s.warcry ? 1 : 0, types.c_str());
+    }
 }
 
 }  // namespace
@@ -393,64 +545,33 @@ std::optional<SkillsSnapshot> read_skills(const Game& game,
     BoundSlot bound[off::kBoundSkillSlots]{};
     read_bound_slots(game, ingame_state, bound, snap.bound_table);
 
-    const auto actor = get_component(game, player_handle,
-                                     game.rva_to_va(off::kActorTypeNameRva));
+    const auto actor = get_component(game, player_handle, Component::Actor);
     if (actor && *actor != 0) {
         snap.actor = *actor;
-        const auto begin =
-            game.read<std::uintptr_t>(*actor + off::kActorSkillsBegin);
-        const auto end =
-            game.read<std::uintptr_t>(*actor + off::kActorSkillsEnd);
-        if (begin && end && *end >= *begin &&
-            (*end - *begin) % off::kActorSkillStride == 0) {
-            auto count = (*end - *begin) / off::kActorSkillStride;
-            if (count > kMaxSkills) {
-                return std::nullopt;
-            }
-            snap.skills.reserve(static_cast<std::size_t>(count));
-            snap.source = "actor";
-            for (std::uint64_t i = 0; i < count; ++i) {
-                const auto entry = *begin + i * off::kActorSkillStride;
-                const auto ptr = game.read<std::uintptr_t>(entry);
-                const auto ctrl = game.read<std::uintptr_t>(entry + 8);
-                if (!ptr || *ptr == 0) {
-                    continue;
+        log_actor_once(game, *actor);
+        read_actor_action(game, *actor, snap);
+        if (snap.using_skill) {
+            if (const auto animated =
+                    get_component(game, player_handle, Component::Animated)) {
+                const auto duration = game.read<float>(
+                    *animated + off::kAnimatedClipDuration);
+                const auto elapsed = game.read<float>(
+                    *animated + off::kAnimatedClipElapsed);
+                if (duration && elapsed && *duration > 0.02f &&
+                    *duration <= 20.0f && *elapsed >= 0.0f &&
+                    *elapsed <= *duration + 0.05f) {
+                    snap.anim_duration = *duration;
+                    snap.anim_elapsed = *elapsed;
                 }
-                auto skill = read_skill(game, *ptr, ctrl ? *ctrl : 0);
-                if (!skill) {
-                    continue;
-                }
-                const auto key =
-                    game.read<std::uint32_t>(*ptr + off::kSkillCooldownKey);
-                if (key) {
-                    const auto cd =
-                        read_cooldown(game, *actor, *key, skill->flags);
-                    skill->on_cooldown = cd.on_cooldown;
-                    skill->cooldown_remaining = cd.remaining;
-                    skill->cooldown_duration = cd.duration;
-                }
-                snap.skills.push_back(std::move(*skill));
             }
         }
+    } else {
+        log_actor_once(game, 0);
     }
 
+    snap.skills.reserve(off::kBoundSkillSlots);
     for (std::uint32_t i = 0; i < off::kBoundSkillSlots; ++i) {
         if (bound[i].skill == 0) {
-            continue;
-        }
-        SkillSnapshot* found = nullptr;
-        for (auto& s : snap.skills) {
-            if (s.address == bound[i].skill) {
-                found = &s;
-                break;
-            }
-        }
-        if (found != nullptr) {
-            found->bound_slot = static_cast<int>(i);
-            found->action_index = off::kBoundSkillActionBase + i;
-            if (found->control == 0) {
-                found->control = bound[i].control;
-            }
             continue;
         }
         auto skill = read_skill(game, bound[i].skill, bound[i].control);
@@ -470,33 +591,74 @@ std::optional<SkillsSnapshot> read_skills(const Game& game,
                 skill->cooldown_duration = cd.duration;
             }
         }
-        if (snap.source == nullptr) {
-            // legacy: skill exists on the bar but was missing from the Actor vector.
-            snap.source = "bound";
-            static unsigned n = 0;
-            if (n < 8) {
-                dbg("legacy bound_only %s", skill->id_name.c_str());
-            }
-            dbg_legacy("bound_only", n);
-        }
+        snap.source = "bound";
         snap.skills.push_back(std::move(*skill));
     }
 
     for (auto& s : snap.skills) {
-        if (const auto* b = match_skill_buff(buffs, s.id_name, s.name)) {
+        const auto* named = match_skill_buff(buffs, s.id);
+        const auto* exert = match_exert_buff(buffs, s.id, s.flags);
+        const bool exert_for_skill =
+            exert != nullptr &&
+            (s.warcry || (s.id != 0 && exert->skill_id == s.id));
+        if (exert_for_skill) {
+            s.warcry = true;
+            s.aura = false;
+            s.effect_exerts = true;
             s.effect_active = true;
-            s.effect_buff = b->address;
-            s.effect_charges = b->charges;
-            s.effect_remaining = b->timer;
-            s.effect_duration = b->max_time;
+            s.effect_buff = exert->address;
+            s.effect_charges = exert_charges(*exert);
+            s.effect_remaining = exert->timer;
+            s.effect_duration = exert->max_time;
+            if (named != nullptr && named->timed() && !exert->timed()) {
+                s.effect_remaining = named->timer;
+                s.effect_duration = named->max_time;
+            }
+        } else if (named != nullptr) {
+            s.effect_active = true;
+            s.effect_buff = named->address;
+            s.effect_charges = named->charges;
+            s.effect_remaining = named->timer;
+            s.effect_duration = named->max_time;
         }
-        s.aura_active = s.aura && (s.effect_active || s.in_use);
+        s.aura_active = s.aura && s.effect_active;
     }
 
     if (snap.skills.empty() && snap.actor == 0 && snap.bound_table == 0) {
         return std::nullopt;
     }
+    log_skills_once(game, snap);
     return snap;
+}
+
+bool skill_buff_names_related(std::string_view skill_id,
+                              std::string_view buff_name) {
+    auto alnum = [](std::string_view s) {
+        std::string out;
+        out.reserve(s.size());
+        for (unsigned char ch : s) {
+            if (std::isalnum(ch) != 0) {
+                out.push_back(static_cast<char>(std::tolower(ch)));
+            }
+        }
+        return out;
+    };
+    const auto want = alnum(skill_id);
+    const auto have = alnum(buff_name);
+    if (want.size() < 4 || have.size() < 4) {
+        return false;
+    }
+    if (have == want) {
+        return true;
+    }
+    if (have.find(want) != std::string::npos) {
+        return true;
+    }
+    // Buff token inside the skill id ("rage" in "bloodrage") is too loose.
+    if (have.size() >= 6 && want.find(have) != std::string::npos) {
+        return true;
+    }
+    return false;
 }
 
 }  // namespace poe

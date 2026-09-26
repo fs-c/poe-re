@@ -24,6 +24,7 @@ struct PlayerSnapshot {
     std::uintptr_t the_game = 0;
     std::uintptr_t escape_menu = 0;  // EscapeMenuController*
     std::uintptr_t escape_slot = 0;  // shared_ptr slot on TheGame
+    std::uintptr_t escape_vtable = 0;
     std::uintptr_t session = 0;
 };
 
@@ -45,6 +46,7 @@ class LocalPlayerLocator {
 
    private:
     std::uintptr_t image_base_ = 0;
+    std::uintptr_t escape_vtable_ = 0;
     std::vector<std::uintptr_t> session_holder_globals_;
     std::vector<std::uintptr_t> the_game_globals_;
     std::atomic<bool> ready_{false};
