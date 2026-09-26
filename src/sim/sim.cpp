@@ -15,6 +15,8 @@ void Sim::reset_automators() {
     skill_automator_.reset();
     low_life_pauser_.reset();
     activity_tracker_.reset();
+    explorer_.reset();
+    combat_.reset();
 }
 
 void Sim::publish(FrameSnapshot snap) {
@@ -89,6 +91,22 @@ void Sim::set_activity_config(ActivityConfig cfg) {
         cfg.nearby_grid_range, kNearbyGridRangeMin, kNearbyGridRangeMax);
     std::lock_guard<std::mutex> lock(mu_);
     activity_cfg_ = cfg;
+}
+
+void Sim::explore(bool start) {
+    std::lock_guard<std::mutex> lock(mu_);
+    explore_cmd_ = start ? ExploreCommand::Start : ExploreCommand::Stop;
+}
+
+CombatConfig Sim::combat_config() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return combat_cfg_;
+}
+
+void Sim::set_combat_config(CombatConfig cfg) {
+    cfg.tactic = tactic_from_int(static_cast<int>(cfg.tactic));
+    std::lock_guard<std::mutex> lock(mu_);
+    combat_cfg_ = std::move(cfg);
 }
 
 void Sim::scan_globals() {
@@ -186,6 +204,33 @@ void Sim::tick(Actions& actions, const std::function<void()>& request_pause) {
         snap.skill_auto_note = skill_automator_.debug_note();
     } else {
         skill_automator_.reset();
+    }
+
+    ExploreCommand explore_cmd = ExploreCommand::None;
+    CombatConfig combat_cfg;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        explore_cmd = explore_cmd_;
+        explore_cmd_ = ExploreCommand::None;
+        combat_cfg = combat_cfg_;
+    }
+    const bool exploring =
+        (explorer_.running() && explore_cmd != ExploreCommand::Stop) ||
+        explore_cmd == ExploreCommand::Start;
+    const CombatAction combat = combat_.evaluate(
+        combat_cfg, snap.activity, snap.skills ? &*snap.skills : nullptr,
+        exploring, now);
+    snap.combat = combat.snapshot();
+    snap.explore = explorer_.update(explore_cmd, snap.activity,
+                                    snap.skills ? &*snap.skills : nullptr,
+                                    actions, game_, *player, now,
+                                    combat.engaged);
+    if (combat.attack) {
+        actions.move_to_grid(game_, *player, combat.skill_key, combat.aim_x,
+                             combat.aim_y, "attack");
+    } else if (combat.move) {
+        actions.move_to_grid(game_, *player, combat.move_key, combat.move_x,
+                             combat.move_y, "kite");
     }
 
     snap.action_note = actions.note();

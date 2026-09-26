@@ -5,6 +5,8 @@
 #include "game/flask.hpp"
 #include "game/player.hpp"
 #include "game/skills.hpp"
+#include "sim/combat.hpp"
+#include "sim/explore.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -18,6 +20,8 @@ struct FrameSnapshot {
     std::optional<BuffsSnapshot> buffs;
     std::optional<SkillsSnapshot> skills;
     ActivitySnapshot activity;
+    ExploreSnapshot explore;
+    CombatSnapshot combat;
     std::uintptr_t image_base = 0;
     std::string status = "waiting for instance";
     std::string action_note;

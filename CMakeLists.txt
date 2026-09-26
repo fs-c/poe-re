@@ -55,6 +55,9 @@ add_library(poe-inproc SHARED
     src/game/actions.cpp
     src/sim/flask_auto.cpp
     src/sim/skill_auto.cpp
+    src/sim/explore_plan.cpp
+    src/sim/explore.cpp
+    src/sim/combat.cpp
     src/sim/sim.cpp
     src/ui/hud.cpp
     src/ui/settings.cpp
@@ -128,7 +131,7 @@ foreach(src IN ITEMS
         src/game/life.cpp src/game/player.cpp src/game/inventory.cpp
         src/game/flask.cpp src/game/activity.cpp src/game/buffs.cpp
         src/game/skills.cpp src/game/actions.cpp
-        src/sim/flask_auto.cpp src/sim/skill_auto.cpp src/sim/sim.cpp
+        src/sim/flask_auto.cpp src/sim/skill_auto.cpp src/sim/explore_plan.cpp src/sim/explore.cpp src/sim/combat.cpp src/sim/sim.cpp
         src/ui/hud.cpp src/ui/settings.cpp
         src/host/dllmain.cpp src/host/overlay.cpp src/host/crash.cpp)
     poe_cc_entry(entry "${src}" INCLUDES
