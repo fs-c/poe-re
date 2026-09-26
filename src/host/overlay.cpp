@@ -85,6 +85,7 @@ WNDPROC orig_wndproc = nullptr;
 std::atomic<bool> g_scan_run{false};
 std::thread g_scan_thread;
 std::atomic<std::uint32_t> g_pending_flasks{0};
+std::atomic<bool> g_pending_pause{false};
 std::mutex g_pending_skill_mu;
 std::vector<poe::ui::SkillUseRequest> g_pending_skills;
 std::atomic<bool> g_ui_mouse{false};
@@ -238,24 +239,39 @@ bool client_to_imgui(HWND hwnd, LPARAM lparam, float* x, float* y) {
     return true;
 }
 
-bool imgui_hit_test(HWND hwnd, LPARAM lparam) {
+bool imgui_hit_test(HWND hwnd, UINT msg, LPARAM lparam) {
     if (!g_visible || !g_imgui) {
         return false;
     }
+    LPARAM client_lp = lparam;
+    if (msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL) {
+        POINT pt{static_cast<short>(LOWORD(lparam)),
+                 static_cast<short>(HIWORD(lparam))};
+        ScreenToClient(hwnd, &pt);
+        client_lp = MAKELPARAM(pt.x, pt.y);
+    }
     float x = 0.0f;
     float y = 0.0f;
-    if (!client_to_imgui(hwnd, lparam, &x, &y)) {
+    if (!client_to_imgui(hwnd, client_lp, &x, &y)) {
         return false;
     }
-    const ImGuiWindow* w = ImGui::FindWindowByName("poe-re");
-    if (w == nullptr || (!w->WasActive && !w->Active) || w->Hidden) {
+    const ImGuiContext* ctx = ImGui::GetCurrentContext();
+    if (ctx == nullptr) {
         return false;
     }
-    if ((w->Flags & ImGuiWindowFlags_NoInputs) != 0) {
-        return false;
+    for (const ImGuiWindow* w : ctx->Windows) {
+        if (w == nullptr || (!w->WasActive && !w->Active) || w->Hidden) {
+            continue;
+        }
+        if ((w->Flags & ImGuiWindowFlags_NoInputs) != 0) {
+            continue;
+        }
+        if (x >= w->Pos.x && x < w->Pos.x + w->Size.x && y >= w->Pos.y &&
+            y < w->Pos.y + w->Size.y) {
+            return true;
+        }
     }
-    return x >= w->Pos.x && x < w->Pos.x + w->Size.x && y >= w->Pos.y &&
-           y < w->Pos.y + w->Size.y;
+    return false;
 }
 
 bool is_mouse_msg(UINT msg) {
@@ -270,6 +286,8 @@ LRESULT CALLBACK overlay_wndproc(HWND hwnd,
         if (!g_unloading.load()) {
             if (auto player = g_sim.pause_player()) {
                 g_actions.open_pause(g_game, *player);
+            } else {
+                g_pending_pause.store(true);
             }
         }
         return 0;
@@ -280,7 +298,7 @@ LRESULT CALLBACK overlay_wndproc(HWND hwnd,
                       msg == WM_XBUTTONDOWN;
     const bool up = msg == WM_LBUTTONUP || msg == WM_RBUTTONUP ||
                     msg == WM_MBUTTONUP || msg == WM_XBUTTONUP;
-    const bool over_ui = mouse && imgui_hit_test(hwnd, lparam);
+    const bool over_ui = mouse && imgui_hit_test(hwnd, msg, lparam);
     if (down && over_ui) {
         g_ui_mouse.store(true);
     }
@@ -325,13 +343,14 @@ bool hook_fn(void* target, void* detour, void** orig, const char* name) {
 
 void drain_ui_actions() {
     const auto player = g_sim.pause_player();
+    if (!player) {
+        return;
+    }
     const auto flask_bits = g_pending_flasks.exchange(0);
-    if (player) {
-        for (int i = 0; i < 5; ++i) {
-            if ((flask_bits & (1u << i)) != 0) {
-                g_actions.use_flask(g_game, *player,
-                                    static_cast<std::uint32_t>(i));
-            }
+    for (int i = 0; i < 5; ++i) {
+        if ((flask_bits & (1u << i)) != 0) {
+            g_actions.use_flask(g_game, *player,
+                                static_cast<std::uint32_t>(i));
         }
     }
     poe::ui::SkillUseRequest skill{};
@@ -344,7 +363,7 @@ void drain_ui_actions() {
             have_skill = true;
         }
     }
-    if (have_skill && player) {
+    if (have_skill) {
         g_actions.use_skill(
             g_game, *player,
             poe::Actions::SkillUse{skill.skill, skill.control,
@@ -362,8 +381,12 @@ void request_pause() {
 }
 
 void on_sim_tick() {
-    drain_ui_actions();
     g_sim.tick(g_actions, request_pause);
+    drain_ui_actions();
+    if (g_pending_pause.load() && g_sim.pause_player()) {
+        g_pending_pause.store(false);
+        request_pause();
+    }
 }
 
 void hk_area_tick(void* area, float dt) {
@@ -1087,7 +1110,7 @@ void draw_overlay(IDXGISwapChain* swap) {
                     g_pending_skills.push_back(use);
                 }
             },
-            request_pause,
+            []() { g_pending_pause.store(true); },
         });
     }
     ImGui::Render();
