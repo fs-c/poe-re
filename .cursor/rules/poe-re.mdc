@@ -10,12 +10,11 @@ alwaysApply: true
     - `src/game` — memory reads, AOB, offsets, `Actions` (game calls)
     - `src/sim` — `Sim`, `FrameSnapshot`, flask/skill/pause automators
     - `src/ui` — ImGui draw and settings; Present draws a snapshot, does not read the game
-- A Ghidra MCP is available and **PathOfExileSteam.exe** is loaded
+- A Ghidra MCP is available and **PathOfExileSteam.exe** should be loaded (warn otherwise)
     - When a symbol, offset, or type is confirmed, document it in Ghidra (rename, struct, plate comment)
 - Prefer unique `.text` AOB patterns to known sites over broad heap scans (for performance & robustness)
 - Try to *minimize* code/complexity/surprise
     - Use existing functions when possible, don't shy away from refactoring
-    - Mark leftover try-this-then-that paths with `// legacy:` until a later simplify pass
-    - If fallbacks are present that are unlikely to be hit, remove them and add logging instead
     - It's better to fail early than to continue with dubious fallbacks/data
-    - If you're implementing a new way of doing something, don't keep the old way as a fallback, keep the codebase lean
+    - There should be one way of doing things, to make it clear what works and what doesn't
+    - If you're implementing a new way of doing something, prefer not to keep the old way as a fallback
