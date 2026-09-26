@@ -80,6 +80,17 @@ else()
     target_compile_options(poe-inproc PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+add_executable(explore-plan-test
+    src/sim/explore_plan.cpp
+    src/sim/explore_plan_test.cpp)
+target_include_directories(explore-plan-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_features(explore-plan-test PRIVATE cxx_std_20)
+if (MSVC)
+    target_compile_options(explore-plan-test PRIVATE /W4 /permissive- /utf-8)
+else()
+    target_compile_options(explore-plan-test PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
 add_executable(poe-load src/load.cpp)
 target_include_directories(poe-load PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(poe-load PRIVATE cxx_std_20)
@@ -128,5 +139,7 @@ foreach(src IN ITEMS
     string(APPEND poe_cc_entries "${entry},\n")
 endforeach()
 poe_cc_entry(entry src/load.cpp INCLUDES "${poe_inc}")
+string(APPEND poe_cc_entries "${entry},\n")
+poe_cc_entry(entry src/sim/explore_plan_test.cpp INCLUDES "${poe_inc}")
 string(APPEND poe_cc_entries "${entry}\n")
 file(WRITE "${CMAKE_BINARY_DIR}/compile_commands.json" "[\n${poe_cc_entries}]\n")
