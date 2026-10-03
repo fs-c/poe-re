@@ -22,4 +22,9 @@ struct HudCallbacks {
 
 void draw(const sim::FrameSnapshot& snap, sim::Sim& sim, const HudCallbacks& cb);
 
+// Standalone area map. Mouse input is ignored unless Ctrl is held, so the
+// window can stay up while playing. The options popup captures clicks itself.
+void draw_map(const sim::FrameSnapshot& snap, float* opacity,
+              bool* align_camera);
+
 }  // namespace poe::ui

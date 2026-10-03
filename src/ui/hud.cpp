@@ -313,27 +313,10 @@ void draw_combat_controls(const std::optional<poe::SkillsSnapshot>& skills,
     }
 }
 
-void draw_auto_play(const poe::ActivitySnapshot& activity,
-                    const poe::sim::ExploreSnapshot& explore,
+void draw_auto_play(const poe::sim::ExploreSnapshot& explore,
                     const poe::sim::CombatSnapshot& combat,
                     const std::optional<poe::SkillsSnapshot>& skills,
                     poe::sim::Sim& sim) {
-    struct View {
-        float center_x = 0.0f;
-        float center_y = 0.0f;
-        float zoom = 3.0f;
-        // Zoom as a multiple of the zoom that fits the whole area. Carried
-        // across areas so the same share of the map stays on screen.
-        float zoom_rel = 0.0f;
-        bool follow = true;
-        bool coverage = true;
-        int seen_w = -1;
-        int seen_h = -1;
-        float canvas_w = 0.0f;
-        float canvas_h = 0.0f;
-    };
-    static View view;
-
     if (ImGui::Button(explore.running ? "Stop" : "Explore exits")) {
         sim.explore(!explore.running);
     }
@@ -361,349 +344,6 @@ void draw_auto_play(const poe::ActivitySnapshot& activity,
             ImGui::SetTooltip("Location cells around you that count as covered");
         }
     }
-
-    if (ImGui::CollapsingHeader("Map", ImGuiTreeNodeFlags_DefaultOpen)) {
-            const auto walk = activity.walk;
-            if (!walk || !walk->valid || walk->width <= 0 ||
-                walk->height <= 0) {
-                ImGui::TextDisabled("walk grid unreadable");
-            } else {
-
-                if (view.seen_w > 0 && view.seen_h > 0 &&
-                    (view.seen_w != walk->width || view.seen_h != walk->height)) {
-                    if (view.zoom_rel > 0.0f && view.canvas_w > 1.0f &&
-                        view.canvas_h > 1.0f) {
-                        const float fit =
-                            (std::min)(view.canvas_w / static_cast<float>(walk->width),
-                                       view.canvas_h / static_cast<float>(walk->height));
-                        view.zoom = std::clamp(view.zoom_rel * fit, 0.15f, 24.0f);
-                    }
-                    if (!view.follow) {
-                        view.center_x *= static_cast<float>(walk->width) /
-                                         static_cast<float>(view.seen_w);
-                        view.center_y *= static_cast<float>(walk->height) /
-                                         static_cast<float>(view.seen_h);
-                    }
-                }
-                view.seen_w = walk->width;
-                view.seen_h = walk->height;
-                if (view.follow && activity.valid) {
-                    view.center_x = static_cast<float>(activity.grid_x) + 0.5f;
-                    view.center_y = static_cast<float>(activity.grid_y) + 0.5f;
-                }
-
-                if (ImGui::Button("Fit")) {
-                    view.follow = false;
-                    const float avail_w =
-                        (std::max)(ImGui::GetContentRegionAvail().x, 64.0f);
-                    const float legend_h = ImGui::GetTextLineHeightWithSpacing() * 2.0f;
-                    const float avail_h =
-                        (std::max)(ImGui::GetContentRegionAvail().y - legend_h, 64.0f);
-                    view.zoom = (std::min)(avail_w / static_cast<float>(walk->width),
-                                           avail_h / static_cast<float>(walk->height));
-                    view.zoom = std::clamp(view.zoom, 0.15f, 24.0f);
-                    view.center_x = static_cast<float>(walk->width) * 0.5f;
-                    view.center_y = static_cast<float>(walk->height) * 0.5f;
-                }
-                ImGui::SameLine();
-                if (ImGui::Button("Center")) {
-                    view.follow = true;
-                }
-                ImGui::SameLine();
-                ImGui::Checkbox("follow", &view.follow);
-                ImGui::SameLine();
-                ImGui::Checkbox("coverage", &view.coverage);
-                ImGui::SameLine();
-                ImGui::SetNextItemWidth(140.0f);
-                ImGui::SliderFloat("##zoom", &view.zoom, 0.15f, 24.0f, "zoom %.2f",
-                                   ImGuiSliderFlags_Logarithmic);
-
-                ImGui::TextDisabled(
-                    "%d×%d tiles · %d×%d cells · %zu pois kept · %zu hostiles",
-                    walk->tile_cols, walk->tile_rows, walk->width, walk->height,
-                    activity.pois.size(), activity.map_hostiles.size());
-                if (activity.poi_stream_max >= 0) {
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("· stream %d", activity.poi_stream_max);
-                }
-                ImGui::TextColored(ImVec4(0.86f, 0.31f, 0.86f, 1.0f), "exit");
-                ImGui::SameLine();
-                ImGui::TextColored(ImVec4(0.90f, 0.71f, 0.20f, 1.0f), "box");
-                ImGui::SameLine();
-                ImGui::TextColored(ImVec4(0.31f, 0.86f, 0.63f, 1.0f), "shrine");
-                ImGui::SameLine();
-                ImGui::TextColored(ImVec4(0.77f, 0.59f, 0.35f, 1.0f), "stash");
-                ImGui::SameLine();
-                ImGui::TextColored(ImVec4(1.0f, 1.0f, 1.0f, 1.0f), "boss");
-                ImGui::SameLine();
-                ImGui::TextColored(ImVec4(0.47f, 0.67f, 1.0f, 1.0f), "league");
-
-                const ImVec2 avail = ImGui::GetContentRegionAvail();
-                const float view_w = (std::max)(avail.x, 32.0f);
-                const float view_h = (std::max)(avail.y, 32.0f);
-                const ImVec2 origin = ImGui::GetCursorScreenPos();
-                ImGui::InvisibleButton("##mapview", ImVec2(view_w, view_h));
-
-                if (ImGui::IsItemHovered()) {
-                    const float wheel = ImGui::GetIO().MouseWheel;
-                    if (wheel != 0.0f) {
-                        const bool zoom_out = wheel < 0.0f;
-                        const float old = view.zoom;
-                        const float factor = zoom_out ? (1.0f / 1.15f) : 1.15f;
-                        view.zoom = std::clamp(view.zoom * factor, 0.15f, 24.0f);
-                        // Zooming out keeps follow, so the view stays on the player.
-                        if (!zoom_out || !view.follow) {
-                            const ImVec2 mouse = ImGui::GetIO().MousePos;
-                            const float dx = (mouse.x - (origin.x + view_w * 0.5f)) / old;
-                            const float dy = ((origin.y + view_h * 0.5f) - mouse.y) / old;
-                            const float dx2 =
-                                (mouse.x - (origin.x + view_w * 0.5f)) / view.zoom;
-                            const float dy2 =
-                                ((origin.y + view_h * 0.5f) - mouse.y) / view.zoom;
-                            view.center_x += dx - dx2;
-                            view.center_y += dy - dy2;
-                            if (!zoom_out) {
-                                view.follow = false;
-                            }
-                        }
-                    }
-                }
-                if (ImGui::IsItemActive() &&
-                    ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
-                    const ImVec2 delta = ImGui::GetIO().MouseDelta;
-                    view.center_x -= delta.x / view.zoom;
-                    view.center_y += delta.y / view.zoom;
-                    view.follow = false;
-                }
-
-                const float fit = (std::min)(view_w / static_cast<float>(walk->width),
-                                             view_h / static_cast<float>(walk->height));
-                if (fit > 0.0f) {
-                    view.zoom_rel = view.zoom / fit;
-                }
-                view.canvas_w = view_w;
-                view.canvas_h = view_h;
-
-                ImDrawList* dl = ImGui::GetWindowDrawList();
-                dl->PushClipRect(origin, ImVec2(origin.x + view_w, origin.y + view_h),
-                                 true);
-                dl->AddRectFilled(origin, ImVec2(origin.x + view_w, origin.y + view_h),
-                                  IM_COL32(12, 12, 14, 255));
-
-                int step = 1;
-                if (view.zoom < 1.0f) {
-                    step = static_cast<int>(1.0f / view.zoom + 0.999f);
-                    if (step < 1) {
-                        step = 1;
-                    }
-                }
-                const float pix = (std::max)(view.zoom * static_cast<float>(step), 1.0f);
-                const float half_w = view_w * 0.5f;
-                const float half_h = view_h * 0.5f;
-                const int x_first =
-                    static_cast<int>(std::floor((view.center_x - half_w / view.zoom)));
-                const int x_last =
-                    static_cast<int>(std::ceil(view.center_x + half_w / view.zoom));
-                const int y_first =
-                    static_cast<int>(std::floor(view.center_y - half_h / view.zoom));
-                const int y_last =
-                    static_cast<int>(std::ceil(view.center_y + half_h / view.zoom));
-
-                auto to_screen = [&](float gx, float gy) {
-                    return ImVec2(origin.x + half_w + (gx - view.center_x) * view.zoom,
-                                  origin.y + half_h - (gy - view.center_y) * view.zoom);
-                };
-
-                const auto snap_down = [](int v, int s) {
-                    if (v >= 0) {
-                        return (v / s) * s;
-                    }
-                    return -(((-v + s - 1) / s) * s);
-                };
-                auto walk_color = [](std::uint8_t n) {
-                    const int g = 42 + static_cast<int>(n) * 8;
-                    return IM_COL32(28, (std::min)(g, 160), 36, 255);
-                };
-                for (int y = snap_down(y_first, step); y <= y_last; y += step) {
-                    if (y < 0 || y >= walk->height) {
-                        continue;
-                    }
-                    int run_x = 0;
-                    int run_len = 0;
-                    std::uint8_t run_n = 0;
-                    auto flush = [&]() {
-                        if (run_len <= 0 || run_n == 0) {
-                            return;
-                        }
-                        const ImVec2 p = to_screen(static_cast<float>(run_x),
-                                                   static_cast<float>(y + step));
-                        dl->AddRectFilled(
-                            p, ImVec2(p.x + pix * static_cast<float>(run_len), p.y + pix),
-                            walk_color(run_n));
-                    };
-                    for (int x = snap_down(x_first, step); x <= x_last; x += step) {
-                        std::uint8_t n = 0;
-                        if (x >= 0 && x < walk->width) {
-                            n = walk->nibble(x, y);
-                            const int x1 = (std::min)(x + step - 1, walk->width - 1);
-                            const int y1 = (std::min)(y + step - 1, walk->height - 1);
-                            n = (std::min)(n, walk->nibble(x1, y));
-                            n = (std::min)(n, walk->nibble(x, y1));
-                            n = (std::min)(n, walk->nibble(x1, y1));
-                        }
-                        if (run_len > 0 && n == run_n && x == run_x + run_len * step) {
-                            ++run_len;
-                            continue;
-                        }
-                        flush();
-                        run_x = x;
-                        run_n = n;
-                        run_len = n == 0 ? 0 : 1;
-                    }
-                    flush();
-                }
-
-                if (view.coverage && explore.covered_w > 0 && explore.covered_h > 0 &&
-                    !explore.walkable.empty()) {
-                    const int csz = explore.coarse > 0 ? explore.coarse : 8;
-                    const auto bit_at = [&](const std::vector<std::uint8_t>& bits, int cx,
-                                            int cy) {
-                        if (cx < 0 || cy < 0 || cx >= explore.covered_w ||
-                            cy >= explore.covered_h) {
-                            return false;
-                        }
-                        const int i = cy * explore.covered_w + cx;
-                        const auto byte = static_cast<std::size_t>(i >> 3);
-                        if (byte >= bits.size()) {
-                            return false;
-                        }
-                        return (bits[byte] & static_cast<std::uint8_t>(1u << (i & 7))) != 0;
-                    };
-                    const int cx0 = snap_down(x_first, csz) / csz;
-                    const int cx1 = x_last / csz;
-                    const int cy0 = snap_down(y_first, csz) / csz;
-                    const int cy1 = y_last / csz;
-                    for (int cy = cy0; cy <= cy1; ++cy) {
-                        int run_x = 0;
-                        int run_len = 0;
-                        int run_kind = 0;
-                        const auto flush_cov = [&]() {
-                            if (run_len <= 0 || run_kind == 0) {
-                                return;
-                            }
-                            const ImVec2 p = to_screen(static_cast<float>(run_x * csz),
-                                                       static_cast<float>((cy + 1) * csz));
-                            const float w = view.zoom * static_cast<float>(csz * run_len);
-                            const float h = view.zoom * static_cast<float>(csz);
-                            const ImU32 col = run_kind == 2 ? IM_COL32(230, 140, 50, 100)
-                                                            : IM_COL32(70, 130, 210, 80);
-                            dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), col);
-                        };
-                        for (int cx = cx0; cx <= cx1; ++cx) {
-                            int kind = 0;
-                            if (bit_at(explore.walkable, cx, cy)) {
-                                kind = bit_at(explore.covered, cx, cy) ? 1 : 2;
-                            }
-                            if (run_len > 0 && kind == run_kind && cx == run_x + run_len) {
-                                ++run_len;
-                                continue;
-                            }
-                            flush_cov();
-                            run_x = cx;
-                            run_kind = kind;
-                            run_len = kind == 0 ? 0 : 1;
-                        }
-                        flush_cov();
-                    }
-                }
-
-                if (explore.path.size() >= 2) {
-                    std::vector<ImVec2> line;
-                    line.reserve(explore.path.size());
-                    for (const auto& point : explore.path) {
-                        line.push_back(to_screen(static_cast<float>(point.x) + 0.5f,
-                                                 static_cast<float>(point.y) + 0.5f));
-                    }
-                    dl->AddPolyline(line.data(), static_cast<int>(line.size()),
-                                    IM_COL32(255, 210, 70, 230), ImDrawFlags_None, 2.0f);
-                }
-                if (!explore.path.empty()) {
-                    const auto& goal = explore.path.back();
-                    const ImVec2 g = to_screen(static_cast<float>(goal.x) + 0.5f,
-                                               static_cast<float>(goal.y) + 0.5f);
-                    dl->AddCircle(g, (std::max)(view.zoom * 1.4f, 4.0f),
-                                  IM_COL32(255, 210, 70, 255), 16, 1.5f);
-                }
-                if (explore.has_click && activity.valid) {
-                    const ImVec2 from =
-                        to_screen(static_cast<float>(activity.grid_x) + 0.5f,
-                                  static_cast<float>(activity.grid_y) + 0.5f);
-                    const ImVec2 to = to_screen(static_cast<float>(explore.click.x) + 0.5f,
-                                                static_cast<float>(explore.click.y) + 0.5f);
-                    dl->AddLine(from, to, IM_COL32(80, 220, 230, 230), 2.0f);
-                    dl->AddCircle(to, (std::max)(view.zoom * 1.2f, 3.5f),
-                                  IM_COL32(80, 220, 230, 255), 16, 1.5f);
-                }
-                if (combat.engaged && combat.has_move) {
-                    const ImVec2 from =
-                        to_screen(static_cast<float>(activity.grid_x) + 0.5f,
-                                  static_cast<float>(activity.grid_y) + 0.5f);
-                    const ImVec2 to = to_screen(static_cast<float>(combat.move_x) + 0.5f,
-                                                static_cast<float>(combat.move_y) + 0.5f);
-                    dl->AddLine(from, to, IM_COL32(255, 140, 40, 230), 2.0f);
-                    dl->AddCircle(to, (std::max)(view.zoom * 1.2f, 4.0f),
-                                  IM_COL32(255, 140, 40, 255), 16, 1.5f);
-                }
-
-                auto plot = [&](std::int32_t gx, std::int32_t gy, ImU32 color, float r) {
-                    if (gx < 0 || gy < 0 || gx >= walk->width || gy >= walk->height) {
-                        return;
-                    }
-                    const ImVec2 p = to_screen(static_cast<float>(gx) + 0.5f,
-                                               static_cast<float>(gy) + 0.5f);
-                    dl->AddCircleFilled(p, r, color);
-                };
-                const float mark = (std::max)(view.zoom * 0.65f, 2.0f);
-                for (const auto& h : activity.map_hostiles) {
-                    plot(h.grid_x, h.grid_y, hostile_color(h.rarity), mark);
-                }
-                const poe::MapPoi* hover = nullptr;
-                float hover_d = 14.0f * 14.0f;
-                const ImVec2 mouse = ImGui::GetIO().MousePos;
-                const bool map_hovered = ImGui::IsItemHovered();
-                for (const auto& e : activity.pois) {
-                    if (e.grid_x < 0 || e.grid_y < 0 || e.grid_x >= walk->width ||
-                        e.grid_y >= walk->height) {
-                        continue;
-                    }
-                    const float r = e.kind == poe::MapPoiKind::Boss
-                                        ? (std::max)(mark * 1.35f, 3.5f)
-                                        : (std::max)(mark, 2.5f);
-                    const ImVec2 p = to_screen(static_cast<float>(e.grid_x) + 0.5f,
-                                               static_cast<float>(e.grid_y) + 0.5f);
-                    const ImU32 color = poi_color(e.kind);
-                    dl->AddCircleFilled(p, r, color);
-                    if (e.kind == poe::MapPoiKind::Boss) {
-                        dl->AddCircle(p, r + 1.5f, color, 16, 1.5f);
-                    }
-                    if (map_hovered) {
-                        const float dx = p.x - mouse.x;
-                        const float dy = p.y - mouse.y;
-                        const float d = dx * dx + dy * dy;
-                        if (d < hover_d) {
-                            hover_d = d;
-                            hover = &e;
-                        }
-                    }
-                }
-                plot(activity.grid_x, activity.grid_y, IM_COL32(120, 200, 230, 255),
-                     (std::max)(view.zoom * 0.9f, 3.0f));
-                dl->PopClipRect();
-                if (hover != nullptr) {
-                    ImGui::SetTooltip("%s", poi_name(hover->kind));
-                }
-            }
-        }
 }
 
 void draw_status_effects(const std::optional<poe::BuffsSnapshot>& buffs) {
@@ -957,11 +597,21 @@ void draw_skills_auto(const std::optional<poe::SkillsSnapshot>& skills,
             sim.set_skill_config(std::move(cfg));
             mark_settings_dirty();
         }
-        if (poe::skill_auto_uses_interval(poe::skill_auto_from_combo(mode))) {
+        const auto shown_mode = poe::skill_auto_from_combo(mode);
+        if (poe::skill_auto_uses_enemies(shown_mode) &&
+            !(s.aura && !s.warcry)) {
+            bool only_near = rule.near_enemies;
+            if (ImGui::Checkbox("only while near enemies", &only_near)) {
+                auto cfg = sim.skill_config();
+                cfg.set_near_enemies(s.id_name, only_near);
+                sim.set_skill_config(std::move(cfg));
+                mark_settings_dirty();
+            }
+        }
+        if (poe::skill_auto_uses_interval(shown_mode)) {
             float interval = rule.interval_s;
             ImGui::SetNextItemWidth(-1.0f);
-            const char* fmt = poe::skill_auto_from_combo(mode) ==
-                                      poe::SkillAutoMode::KeepUpOnRares
+            const char* fmt = shown_mode == poe::SkillAutoMode::KeepUpOnRares
                                   ? "fallback %.1f s"
                                   : "every %.1f s";
             if (ImGui::SliderFloat("##interval", &interval,
@@ -972,18 +622,16 @@ void draw_skills_auto(const std::optional<poe::SkillsSnapshot>& skills,
                 sim.set_skill_config(std::move(cfg));
                 mark_settings_dirty();
             }
-            if (poe::skill_auto_from_combo(mode) ==
-                poe::SkillAutoMode::KeepUpOnRares) {
+            if (shown_mode == poe::SkillAutoMode::KeepUpOnRares) {
                 ImGui::TextDisabled(
                     "aims at the rare's position; recasts on curse duration");
             }
         }
-        if (poe::skill_auto_from_combo(mode) ==
-            poe::SkillAutoMode::OnDamageTaken) {
+        if (shown_mode == poe::SkillAutoMode::OnDamageTaken) {
             ImGui::TextDisabled("casts when life or energy shield drops");
         }
-        if (poe::skill_auto_from_combo(mode) == poe::SkillAutoMode::KeepUp &&
-            !s.warcry && !s.aura && !s.effect_active) {
+        if (shown_mode == poe::SkillAutoMode::KeepUp && !s.warcry && !s.aura &&
+            !s.effect_active) {
             bool wait = rule.wait_for_animation;
             if (ImGui::Checkbox("don't interrupt", &wait)) {
                 auto cfg = sim.skill_config();
@@ -1059,11 +707,9 @@ void draw_flask_debug(const std::optional<poe::FlaskBarSnapshot>& flasks,
             }
         }
 
-        const auto i = static_cast<std::size_t>(slot.index);
         const bool keep_up =
-            i < cfg.slot.size() &&
-            poe::flask_auto_sanitize(static_cast<int>(cfg.slot[i])) ==
-                poe::FlaskAutoMode::KeepUp;
+            cfg.rule_for(poe::flask_auto_key(slot)).mode ==
+            poe::FlaskAutoMode::KeepUp;
 
         bool any_same = false;
         float group_remaining =
@@ -1077,11 +723,9 @@ void draw_flask_debug(const std::optional<poe::FlaskBarSnapshot>& flasks,
             if (eq == poe::FlaskEquiv::None) {
                 continue;
             }
-            const auto j = static_cast<std::size_t>(other.index);
             const bool other_keep_up =
-                j < cfg.slot.size() &&
-                poe::flask_auto_sanitize(static_cast<int>(cfg.slot[j])) ==
-                    poe::FlaskAutoMode::KeepUp;
+                cfg.rule_for(poe::flask_auto_key(other)).mode ==
+                poe::FlaskAutoMode::KeepUp;
             if (other.effect_active &&
                 other.effect_remaining > group_remaining) {
                 group_remaining = other.effect_remaining;
@@ -1192,9 +836,568 @@ void draw_status_bar(std::string_view status,
 
 }  // namespace
 
+void draw_map(const sim::FrameSnapshot& snap, float* opacity,
+              bool* align_camera) {
+    const auto& activity = snap.activity;
+    const auto& explore = snap.explore;
+    const auto& combat = snap.combat;
+
+    struct View {
+        float center_x = 0.0f;
+        float center_y = 0.0f;
+        float zoom = 3.0f;
+        // Zoom as a multiple of the zoom that fits the whole area. Carried
+        // across areas so the same share of the map stays on screen.
+        float zoom_rel = 0.0f;
+        bool follow = true;
+        bool coverage = true;
+        int seen_w = -1;
+        int seen_h = -1;
+        float canvas_w = 0.0f;
+        float canvas_h = 0.0f;
+    };
+    static View view;
+
+    const float op =
+        std::clamp(opacity != nullptr ? *opacity : 0.60f, 0.20f, 1.0f);
+    const int terrain_a =
+        std::clamp(static_cast<int>(op * 255.0f + 0.5f), 0, 255);
+    const auto scale_alpha = [](ImU32 color, float opacity_scale) {
+        ImVec4 v = ImGui::ColorConvertU32ToFloat4(color);
+        v.w *= opacity_scale;
+        return ImGui::ColorConvertFloat4ToU32(v);
+    };
+    const bool ctrl = ImGui::GetIO().KeyCtrl;
+
+    const ImVec2 display = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowSize(ImVec2(300.0f, 300.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowPos(
+        ImVec2((std::max)(display.x - 320.0f, 20.0f), 20.0f),
+        ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSizeConstraints(
+        ImVec2(160.0f, 160.0f),
+        ImVec2((std::max)(display.x, 160.0f), (std::max)(display.y, 160.0f)));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.62f, 0.70f, 0.62f, op));
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar |
+                             ImGuiWindowFlags_NoScrollbar |
+                             ImGuiWindowFlags_NoScrollWithMouse |
+                             ImGuiWindowFlags_NoCollapse |
+                             ImGuiWindowFlags_NoBackground |
+                             ImGuiWindowFlags_NoFocusOnAppearing |
+                             ImGuiWindowFlags_NoNav;
+    // Clicks pass through unless Ctrl is held. The options popup is its own
+    // window, so it still takes input after it is opened.
+    if (!ctrl) {
+        flags |= ImGuiWindowFlags_NoInputs;
+    }
+    if (!ImGui::Begin("Map", nullptr, flags)) {
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor();
+        ImGui::End();
+        return;
+    }
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+
+    const auto walk = activity.walk;
+    if (!walk || !walk->valid || walk->width <= 0 ||
+        walk->height <= 0) {
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        const ImVec2 avail = ImGui::GetContentRegionAvail();
+        const float view_w = (std::max)(avail.x, 32.0f);
+        const float view_h = (std::max)(avail.y, 32.0f);
+        ImGui::SetNextItemAllowOverlap();
+        ImGui::InvisibleButton(
+            "##mapempty", ImVec2(view_w, view_h),
+            ImGuiButtonFlags_MouseButtonLeft |
+                ImGuiButtonFlags_MouseButtonRight);
+        if (ImGui::IsItemActive() &&
+            ImGui::IsMouseDragging(ImGuiMouseButton_Right)) {
+            ImVec2 pos = ImGui::GetWindowPos();
+            const ImVec2 delta = ImGui::GetIO().MouseDelta;
+            pos.x += delta.x;
+            pos.y += delta.y;
+            ImGui::SetWindowPos(pos);
+        }
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(origin,
+                          ImVec2(origin.x + view_w, origin.y + view_h),
+                          IM_COL32(12, 12, 14, terrain_a));
+        dl->AddText(ImVec2(origin.x + 8.0f, origin.y + 28.0f),
+                    IM_COL32(220, 220, 220, 230),
+                    "walk grid unreadable");
+    } else {
+
+        if (view.seen_w > 0 && view.seen_h > 0 &&
+            (view.seen_w != walk->width || view.seen_h != walk->height)) {
+            if (view.zoom_rel > 0.0f && view.canvas_w > 1.0f &&
+                view.canvas_h > 1.0f) {
+                const float fit =
+                    (std::min)(view.canvas_w / static_cast<float>(walk->width),
+                               view.canvas_h / static_cast<float>(walk->height));
+                view.zoom = std::clamp(view.zoom_rel * fit, 0.15f, 24.0f);
+            }
+            if (!view.follow) {
+                view.center_x *= static_cast<float>(walk->width) /
+                                 static_cast<float>(view.seen_w);
+                view.center_y *= static_cast<float>(walk->height) /
+                                 static_cast<float>(view.seen_h);
+            }
+        }
+        view.seen_w = walk->width;
+        view.seen_h = walk->height;
+        if (view.follow && activity.valid) {
+            view.center_x = static_cast<float>(activity.grid_x) + 0.5f;
+            view.center_y = static_cast<float>(activity.grid_y) + 0.5f;
+        }
+
+        // Screen-right and screen-up, as unit vectors in grid space.
+        // Yaw 0 looks along +X+Y, a quarter turn past +X.
+        struct Axes {
+            float rx = 1.0f;
+            float ry = 0.0f;
+            float ux = 0.0f;
+            float uy = 1.0f;
+        };
+        Axes axes;
+        if (align_camera != nullptr && *align_camera && snap.has_camera_yaw) {
+            constexpr float kQuarterTurn = 0.7853981633974483f;
+            const float phi = snap.camera_yaw + kQuarterTurn;
+            const float c = std::cos(phi);
+            const float s = std::sin(phi);
+            axes.rx = s;
+            axes.ry = -c;
+            axes.ux = c;
+            axes.uy = s;
+        }
+        const auto view_to_grid = [&](float vx, float vy, float& gx, float& gy) {
+            gx = vx * axes.rx + vy * axes.ux;
+            gy = vx * axes.ry + vy * axes.uy;
+        };
+
+        const ImVec2 avail = ImGui::GetContentRegionAvail();
+        const float view_w = (std::max)(avail.x, 32.0f);
+        const float view_h = (std::max)(avail.y, 32.0f);
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        ImGui::SetNextItemAllowOverlap();
+        ImGui::InvisibleButton(
+            "##mapview", ImVec2(view_w, view_h),
+            ImGuiButtonFlags_MouseButtonLeft |
+                ImGuiButtonFlags_MouseButtonRight);
+
+        if (ImGui::IsItemHovered()) {
+            const float wheel = ImGui::GetIO().MouseWheel;
+            if (wheel != 0.0f) {
+                const bool zoom_out = wheel < 0.0f;
+                const float old = view.zoom;
+                const float factor = zoom_out ? (1.0f / 1.15f) : 1.15f;
+                view.zoom = std::clamp(view.zoom * factor, 0.15f, 24.0f);
+                // Zooming out keeps follow, so the view stays on the player.
+                if (!zoom_out || !view.follow) {
+                    const ImVec2 mouse = ImGui::GetIO().MousePos;
+                    const float vx =
+                        (mouse.x - (origin.x + view_w * 0.5f)) / old;
+                    const float vy =
+                        ((origin.y + view_h * 0.5f) - mouse.y) / old;
+                    const float vx2 =
+                        (mouse.x - (origin.x + view_w * 0.5f)) / view.zoom;
+                    const float vy2 =
+                        ((origin.y + view_h * 0.5f) - mouse.y) / view.zoom;
+                    float dgx = 0.0f;
+                    float dgy = 0.0f;
+                    view_to_grid(vx - vx2, vy - vy2, dgx, dgy);
+                    view.center_x += dgx;
+                    view.center_y += dgy;
+                    if (!zoom_out) {
+                        view.follow = false;
+                    }
+                }
+            }
+        }
+        if (ImGui::IsItemActive() &&
+            ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+            const ImVec2 delta = ImGui::GetIO().MouseDelta;
+            float dgx = 0.0f;
+            float dgy = 0.0f;
+            view_to_grid(delta.x / view.zoom, -delta.y / view.zoom, dgx, dgy);
+            view.center_x -= dgx;
+            view.center_y -= dgy;
+            view.follow = false;
+        }
+        if (ImGui::IsItemActive() &&
+            ImGui::IsMouseDragging(ImGuiMouseButton_Right)) {
+            ImVec2 pos = ImGui::GetWindowPos();
+            const ImVec2 delta = ImGui::GetIO().MouseDelta;
+            pos.x += delta.x;
+            pos.y += delta.y;
+            ImGui::SetWindowPos(pos);
+        }
+
+        const float fit = (std::min)(view_w / static_cast<float>(walk->width),
+                                     view_h / static_cast<float>(walk->height));
+        if (fit > 0.0f) {
+            view.zoom_rel = view.zoom / fit;
+        }
+        view.canvas_w = view_w;
+        view.canvas_h = view_h;
+
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->PushClipRect(origin, ImVec2(origin.x + view_w, origin.y + view_h),
+                         true);
+        dl->AddRectFilled(origin, ImVec2(origin.x + view_w, origin.y + view_h),
+                          IM_COL32(12, 12, 14, terrain_a));
+
+        int step = 1;
+        if (view.zoom < 1.0f) {
+            step = static_cast<int>(1.0f / view.zoom + 0.999f);
+            if (step < 1) {
+                step = 1;
+            }
+        }
+        const float half_w = view_w * 0.5f;
+        const float half_h = view_h * 0.5f;
+        const float reach_x = half_w / view.zoom;
+        const float reach_y = half_h / view.zoom;
+        float min_gx = view.center_x;
+        float max_gx = view.center_x;
+        float min_gy = view.center_y;
+        float max_gy = view.center_y;
+        const auto span = [&](float vx, float vy) {
+            float dx = 0.0f;
+            float dy = 0.0f;
+            view_to_grid(vx, vy, dx, dy);
+            const float gx = view.center_x + dx;
+            const float gy = view.center_y + dy;
+            min_gx = (std::min)(min_gx, gx);
+            max_gx = (std::max)(max_gx, gx);
+            min_gy = (std::min)(min_gy, gy);
+            max_gy = (std::max)(max_gy, gy);
+        };
+        span(-reach_x, -reach_y);
+        span(reach_x, -reach_y);
+        span(reach_x, reach_y);
+        span(-reach_x, reach_y);
+        const int x_first = static_cast<int>(std::floor(min_gx)) - step;
+        const int x_last = static_cast<int>(std::ceil(max_gx)) + step;
+        const int y_first = static_cast<int>(std::floor(min_gy)) - step;
+        const int y_last = static_cast<int>(std::ceil(max_gy)) + step;
+
+        auto to_screen = [&](float gx, float gy) {
+            const float dx = gx - view.center_x;
+            const float dy = gy - view.center_y;
+            const float vx = dx * axes.rx + dy * axes.ry;
+            const float vy = dx * axes.ux + dy * axes.uy;
+            return ImVec2(origin.x + half_w + vx * view.zoom,
+                          origin.y + half_h - vy * view.zoom);
+        };
+
+        const auto snap_down = [](int v, int s) {
+            if (v >= 0) {
+                return (v / s) * s;
+            }
+            return -(((-v + s - 1) / s) * s);
+        };
+        auto walk_color = [terrain_a](std::uint8_t n) {
+            const int g = 42 + static_cast<int>(n) * 8;
+            return IM_COL32(28, (std::min)(g, 160), 36, terrain_a);
+        };
+        for (int y = snap_down(y_first, step); y <= y_last; y += step) {
+            if (y < 0 || y >= walk->height) {
+                continue;
+            }
+            int run_x = 0;
+            int run_len = 0;
+            std::uint8_t run_n = 0;
+            auto flush = [&]() {
+                if (run_len <= 0 || run_n == 0) {
+                    return;
+                }
+                const float x0 = static_cast<float>(run_x);
+                const float x1 =
+                    static_cast<float>(run_x + run_len * step);
+                const float y0 = static_cast<float>(y);
+                const float y1 = static_cast<float>(y + step);
+                dl->AddQuadFilled(to_screen(x0, y1), to_screen(x1, y1),
+                                  to_screen(x1, y0), to_screen(x0, y0),
+                                  walk_color(run_n));
+            };
+            for (int x = snap_down(x_first, step); x <= x_last; x += step) {
+                std::uint8_t n = 0;
+                if (x >= 0 && x < walk->width) {
+                    n = walk->nibble(x, y);
+                    const int x1 = (std::min)(x + step - 1, walk->width - 1);
+                    const int y1 = (std::min)(y + step - 1, walk->height - 1);
+                    n = (std::min)(n, walk->nibble(x1, y));
+                    n = (std::min)(n, walk->nibble(x, y1));
+                    n = (std::min)(n, walk->nibble(x1, y1));
+                }
+                if (run_len > 0 && n == run_n && x == run_x + run_len * step) {
+                    ++run_len;
+                    continue;
+                }
+                flush();
+                run_x = x;
+                run_n = n;
+                run_len = n == 0 ? 0 : 1;
+            }
+            flush();
+        }
+
+        if (view.coverage && explore.covered_w > 0 && explore.covered_h > 0 &&
+            !explore.walkable.empty()) {
+            const int csz = explore.coarse > 0 ? explore.coarse : 8;
+            const auto bit_at = [&](const std::vector<std::uint8_t>& bits, int cx,
+                                    int cy) {
+                if (cx < 0 || cy < 0 || cx >= explore.covered_w ||
+                    cy >= explore.covered_h) {
+                    return false;
+                }
+                const int i = cy * explore.covered_w + cx;
+                const auto byte = static_cast<std::size_t>(i >> 3);
+                if (byte >= bits.size()) {
+                    return false;
+                }
+                return (bits[byte] & static_cast<std::uint8_t>(1u << (i & 7))) != 0;
+            };
+            const int cx0 = snap_down(x_first, csz) / csz;
+            const int cx1 = x_last / csz;
+            const int cy0 = snap_down(y_first, csz) / csz;
+            const int cy1 = y_last / csz;
+            for (int cy = cy0; cy <= cy1; ++cy) {
+                int run_x = 0;
+                int run_len = 0;
+                int run_kind = 0;
+                const auto flush_cov = [&]() {
+                    if (run_len <= 0 || run_kind == 0) {
+                        return;
+                    }
+                    const float x0 = static_cast<float>(run_x * csz);
+                    const float x1 =
+                        static_cast<float>((run_x + run_len) * csz);
+                    const float y0 = static_cast<float>(cy * csz);
+                    const float y1 = static_cast<float>((cy + 1) * csz);
+                    const ImU32 col = run_kind == 2 ? IM_COL32(230, 140, 50, 100)
+                                                    : IM_COL32(70, 130, 210, 80);
+                    dl->AddQuadFilled(to_screen(x0, y1), to_screen(x1, y1),
+                                      to_screen(x1, y0), to_screen(x0, y0),
+                                      scale_alpha(col, op));
+                };
+                for (int cx = cx0; cx <= cx1; ++cx) {
+                    int kind = 0;
+                    if (bit_at(explore.walkable, cx, cy)) {
+                        kind = bit_at(explore.covered, cx, cy) ? 1 : 2;
+                    }
+                    if (run_len > 0 && kind == run_kind && cx == run_x + run_len) {
+                        ++run_len;
+                        continue;
+                    }
+                    flush_cov();
+                    run_x = cx;
+                    run_kind = kind;
+                    run_len = kind == 0 ? 0 : 1;
+                }
+                flush_cov();
+            }
+        }
+
+        if (explore.path.size() >= 2) {
+            std::vector<ImVec2> line;
+            line.reserve(explore.path.size());
+            for (const auto& point : explore.path) {
+                line.push_back(to_screen(static_cast<float>(point.x) + 0.5f,
+                                         static_cast<float>(point.y) + 0.5f));
+            }
+            dl->AddPolyline(line.data(), static_cast<int>(line.size()),
+                            IM_COL32(255, 210, 70, 230), ImDrawFlags_None, 2.0f);
+        }
+        if (!explore.path.empty()) {
+            const auto& goal = explore.path.back();
+            const ImVec2 g = to_screen(static_cast<float>(goal.x) + 0.5f,
+                                       static_cast<float>(goal.y) + 0.5f);
+            dl->AddCircle(g, (std::max)(view.zoom * 1.4f, 4.0f),
+                          IM_COL32(255, 210, 70, 255), 16, 1.5f);
+        }
+        if (explore.has_click && activity.valid) {
+            const ImVec2 from =
+                to_screen(static_cast<float>(activity.grid_x) + 0.5f,
+                          static_cast<float>(activity.grid_y) + 0.5f);
+            const ImVec2 to = to_screen(static_cast<float>(explore.click.x) + 0.5f,
+                                        static_cast<float>(explore.click.y) + 0.5f);
+            dl->AddLine(from, to, IM_COL32(80, 220, 230, 230), 2.0f);
+            dl->AddCircle(to, (std::max)(view.zoom * 1.2f, 3.5f),
+                          IM_COL32(80, 220, 230, 255), 16, 1.5f);
+        }
+        if (combat.engaged && combat.has_move) {
+            const ImVec2 from =
+                to_screen(static_cast<float>(activity.grid_x) + 0.5f,
+                          static_cast<float>(activity.grid_y) + 0.5f);
+            const ImVec2 to = to_screen(static_cast<float>(combat.move_x) + 0.5f,
+                                        static_cast<float>(combat.move_y) + 0.5f);
+            dl->AddLine(from, to, IM_COL32(255, 140, 40, 230), 2.0f);
+            dl->AddCircle(to, (std::max)(view.zoom * 1.2f, 4.0f),
+                          IM_COL32(255, 140, 40, 255), 16, 1.5f);
+        }
+
+        auto plot = [&](std::int32_t gx, std::int32_t gy, ImU32 color, float r) {
+            if (gx < 0 || gy < 0 || gx >= walk->width || gy >= walk->height) {
+                return;
+            }
+            const ImVec2 p = to_screen(static_cast<float>(gx) + 0.5f,
+                                       static_cast<float>(gy) + 0.5f);
+            dl->AddCircleFilled(p, r, color);
+        };
+        const float mark = (std::max)(view.zoom * 0.65f, 2.0f);
+        for (const auto& h : activity.map_hostiles) {
+            plot(h.grid_x, h.grid_y, hostile_color(h.rarity), mark);
+        }
+        const poe::MapPoi* hover = nullptr;
+        float hover_d = 14.0f * 14.0f;
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        const bool map_hovered = ImGui::IsItemHovered();
+        for (const auto& e : activity.pois) {
+            if (e.grid_x < 0 || e.grid_y < 0 || e.grid_x >= walk->width ||
+                e.grid_y >= walk->height) {
+                continue;
+            }
+            const float r = e.kind == poe::MapPoiKind::Boss
+                                ? (std::max)(mark * 1.35f, 3.5f)
+                                : (std::max)(mark, 2.5f);
+            const ImVec2 p = to_screen(static_cast<float>(e.grid_x) + 0.5f,
+                                       static_cast<float>(e.grid_y) + 0.5f);
+            const ImU32 color = poi_color(e.kind);
+            dl->AddCircleFilled(p, r, color);
+            if (e.kind == poe::MapPoiKind::Boss) {
+                dl->AddCircle(p, r + 1.5f, color, 16, 1.5f);
+            }
+            if (map_hovered) {
+                const float dx = p.x - mouse.x;
+                const float dy = p.y - mouse.y;
+                const float d = dx * dx + dy * dy;
+                if (d < hover_d) {
+                    hover_d = d;
+                    hover = &e;
+                }
+            }
+        }
+        plot(activity.grid_x, activity.grid_y, IM_COL32(120, 200, 230, 255),
+             (std::max)(view.zoom * 0.9f, 3.0f));
+        dl->PopClipRect();
+        if (hover != nullptr) {
+            ImGui::SetTooltip("%s", poi_name(hover->kind));
+        }
+    }
+
+    if (ctrl && ImGui::IsWindowHovered()) {
+        const ImVec2 pos = ImGui::GetWindowPos();
+        const ImVec2 size = ImGui::GetWindowSize();
+        const char* hint = "drag pan    right-drag move    wheel zoom";
+        const ImVec2 text = ImVec2(pos.x + 8.0f, pos.y + size.y - 18.0f);
+        const ImVec2 text_size = ImGui::CalcTextSize(hint);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(ImVec2(text.x - 4.0f, text.y - 1.0f),
+                          ImVec2(text.x + text_size.x + 4.0f, text.y + text_size.y + 1.0f),
+                          IM_COL32(8, 8, 10, 170));
+        dl->AddText(text, IM_COL32(235, 235, 235, 230), hint);
+    }
+
+    const ImVec2 frame = ImGui::GetWindowPos();
+    ImGui::SetCursorScreenPos(ImVec2(frame.x + 6.0f, frame.y + 6.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button,
+                          ImVec4(0.05f, 0.06f, 0.07f, ctrl ? 0.92f : 0.45f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+                          ImVec4(0.16f, 0.18f, 0.20f, 0.95f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive,
+                          ImVec4(0.24f, 0.26f, 0.30f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text,
+                          ImVec4(0.94f, 0.94f, 0.94f, ctrl ? 1.0f : 0.75f));
+    if (ImGui::SmallButton("menu")) {
+        ImGui::OpenPopup("map_options");
+    }
+    ImGui::PopStyleColor(4);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Hold Ctrl, then click");
+    }
+    if (ImGui::BeginPopup("map_options")) {
+        ImGui::TextDisabled("Hold Ctrl to pan, zoom, and open this menu");
+        const bool have_grid =
+            walk && walk->valid && walk->width > 0 && walk->height > 0;
+        if (ImGui::Button("Fit") && have_grid) {
+            view.follow = false;
+            const float avail_w = (std::max)(view.canvas_w, 64.0f);
+            const float avail_h = (std::max)(view.canvas_h, 64.0f);
+            view.zoom = (std::min)(avail_w / static_cast<float>(walk->width),
+                                   avail_h / static_cast<float>(walk->height));
+            view.zoom = std::clamp(view.zoom, 0.15f, 24.0f);
+            view.center_x = static_cast<float>(walk->width) * 0.5f;
+            view.center_y = static_cast<float>(walk->height) * 0.5f;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Center")) {
+            view.follow = true;
+        }
+        ImGui::Checkbox("follow", &view.follow);
+        ImGui::SameLine();
+        ImGui::Checkbox("coverage", &view.coverage);
+        ImGui::SameLine();
+        bool camera = align_camera != nullptr && *align_camera;
+        if (ImGui::Checkbox("camera", &camera)) {
+            if (align_camera != nullptr) {
+                *align_camera = camera;
+            }
+            mark_settings_dirty();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("rotate to match the game camera");
+        }
+        ImGui::SetNextItemWidth(220.0f);
+        ImGui::SliderFloat("##zoom", &view.zoom, 0.15f, 24.0f, "zoom %.2f",
+                           ImGuiSliderFlags_Logarithmic);
+        float pct = op * 100.0f;
+        ImGui::SetNextItemWidth(220.0f);
+        if (ImGui::SliderFloat("##opacity", &pct, 20.0f, 100.0f,
+                               "opacity %.0f%%")) {
+            if (opacity != nullptr) {
+                *opacity = pct / 100.0f;
+            }
+            mark_settings_dirty();
+        }
+        if (have_grid) {
+            ImGui::TextDisabled("%d\u00d7%d tiles \u00b7 %d\u00d7%d cells",
+                                walk->tile_cols, walk->tile_rows, walk->width,
+                                walk->height);
+            ImGui::TextDisabled("%zu pois \u00b7 %zu hostiles",
+                                activity.pois.size(),
+                                activity.map_hostiles.size());
+            if (activity.poi_stream_max >= 0) {
+                ImGui::TextDisabled("stream %d", activity.poi_stream_max);
+            }
+        }
+        ImGui::TextColored(ImVec4(0.86f, 0.31f, 0.86f, 1.0f), "exit");
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(0.90f, 0.71f, 0.20f, 1.0f), "box");
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(0.31f, 0.86f, 0.63f, 1.0f), "shrine");
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(0.77f, 0.59f, 0.35f, 1.0f), "stash");
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(1.0f, 1.0f, 1.0f, 1.0f), "boss");
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(0.47f, 0.67f, 1.0f, 1.0f), "league");
+        ImGui::TextDisabled("Ctrl+drag pan \u00b7 right-drag move \u00b7 wheel zoom");
+        ImGui::EndPopup();
+    }
+
+    ImGui::End();
+}
+
 void draw(const sim::FrameSnapshot& snap,
           sim::Sim& sim,
           const HudCallbacks& cb) {
+    if (sim.take_config_dirty()) {
+        mark_settings_dirty();
+    }
     const auto& player = snap.player;
     const auto& flasks = snap.flasks;
     const auto& buffs = snap.buffs;
@@ -1213,7 +1416,7 @@ void draw(const sim::FrameSnapshot& snap,
     const float status_h =
         ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y;
     if (ImGui::BeginChild("##hud_body", ImVec2(0.0f, -status_h))) {
-        ImGui::TextDisabled("Insert hides overlay");
+        ImGui::TextDisabled("F10 overlay · F11 map");
         if (!ImGui::BeginTabBar("##hud_tabs")) {
             ImGui::EndChild();
             ImGui::End();
@@ -1294,24 +1497,34 @@ void draw(const sim::FrameSnapshot& snap,
                     ImGui::ProgressBar(bar, ImVec2(-1.0f, 0.0f), overlay);
                     ImGui::PopStyleColor();
                     auto flask_cfg = sim.flask_config();
-                    int mode = poe::flask_auto_combo_index(
-                        flask_cfg.slot[static_cast<std::size_t>(slot.index)]);
+                    const auto flask_key = poe::flask_auto_key(slot);
+                    const auto flask_rule = flask_cfg.rule_for(flask_key);
+                    int mode = poe::flask_auto_combo_index(flask_rule.mode);
                     ImGui::TextUnformatted("Auto");
                     ImGui::SameLine();
                     ImGui::SetNextItemWidth(-1.0f);
+                    if (flask_key.empty()) {
+                        ImGui::BeginDisabled();
+                    }
                     if (ImGui::Combo("##auto", &mode,
                                      poe::kFlaskAutoModeCombo)) {
-                        flask_cfg.slot[static_cast<std::size_t>(slot.index)] =
-                            poe::flask_auto_from_combo(mode);
+                        flask_cfg.set_mode(flask_key,
+                                           poe::flask_auto_from_combo(mode));
                         sim.set_flask_config(flask_cfg);
                         mark_settings_dirty();
                     }
                     const auto auto_mode = poe::flask_auto_from_combo(mode);
+                    if (poe::flask_auto_uses_enemies(auto_mode)) {
+                        bool only_near = flask_rule.near_enemies;
+                        if (ImGui::Checkbox("only while near enemies",
+                                            &only_near)) {
+                            flask_cfg.set_near_enemies(flask_key, only_near);
+                            sim.set_flask_config(flask_cfg);
+                            mark_settings_dirty();
+                        }
+                    }
                     if (poe::flask_auto_uses_threshold(auto_mode)) {
-                        float thresh_pct =
-                            flask_cfg.threshold[static_cast<std::size_t>(
-                                slot.index)] *
-                            100.0f;
+                        float thresh_pct = flask_rule.threshold * 100.0f;
                         const char* fmt =
                             auto_mode == poe::FlaskAutoMode::OnLowLife
                                 ? "below %.0f%% unreserved life"
@@ -1321,24 +1534,25 @@ void draw(const sim::FrameSnapshot& snap,
                                 "##threshold", &thresh_pct,
                                 poe::kFlaskAutoThresholdMin * 100.0f,
                                 poe::kFlaskAutoThresholdMax * 100.0f, fmt)) {
-                            flask_cfg.threshold[static_cast<std::size_t>(
-                                slot.index)] = thresh_pct / 100.0f;
+                            flask_cfg.set_threshold(flask_key,
+                                                    thresh_pct / 100.0f);
                             sim.set_flask_config(flask_cfg);
                             mark_settings_dirty();
                         }
-                        float retrigger =
-                            flask_cfg.retrigger_s[static_cast<std::size_t>(
-                                slot.index)];
+                        float retrigger = flask_rule.retrigger_s;
                         ImGui::SetNextItemWidth(-1.0f);
                         if (ImGui::SliderFloat("##retrigger", &retrigger,
                                                poe::kFlaskAutoRetriggerMin,
                                                poe::kFlaskAutoRetriggerMax,
                                                "at most every %.2f s")) {
-                            flask_cfg.retrigger_s[static_cast<std::size_t>(
-                                slot.index)] = retrigger;
+                            flask_cfg.set_retrigger(flask_key, retrigger);
                             sim.set_flask_config(flask_cfg);
                             mark_settings_dirty();
                         }
+                    }
+                    if (flask_key.empty()) {
+                        ImGui::EndDisabled();
+                        ImGui::TextDisabled("flask name unreadable");
                     }
                     ImGui::PopID();
                 }
@@ -1350,12 +1564,52 @@ void draw(const sim::FrameSnapshot& snap,
             if (!snap.skill_auto_note.empty()) {
                 ImGui::TextWrapped("%s", snap.skill_auto_note.c_str());
             }
+            auto skill_cfg = sim.skill_config();
+            bool detonate = skill_cfg.detonate_mines;
+            if (ImGui::Checkbox("detonate mines as soon as they are placed",
+                                &detonate)) {
+                skill_cfg.detonate_mines = detonate;
+                sim.set_skill_config(skill_cfg);
+                mark_settings_dirty();
+            }
+            if (!skills) {
+                ImGui::TextDisabled("skill list unreadable");
+            } else {
+                const auto& mines = skills->detonate;
+                const char* label = mines.name.empty() ? "Detonate mines"
+                                                       : mines.name.c_str();
+                if (!mines.granted) {
+                    ImGui::TextDisabled(mines.armed ? "%s  armed, skill missing"
+                                                    : "%s  not granted",
+                                        label);
+                } else if (mines.button) {
+                    ImGui::Text("%s  mines out", label);
+                } else if (mines.armed) {
+                    ImGui::TextDisabled("%s  armed, suppressed", label);
+                } else {
+                    ImGui::TextDisabled("%s  no mines placed", label);
+                }
+                const bool can_press =
+                    mines.granted && mines.skill != 0 && mines.control != 0;
+                ImGui::SameLine();
+                if (!can_press) {
+                    ImGui::BeginDisabled();
+                }
+                if (ImGui::SmallButton("now") && cb.use_skill && can_press) {
+                    cb.use_skill(SkillUseRequest{mines.skill, mines.control,
+                                                 poe::off::kDetonateMinesAction});
+                }
+                if (!can_press) {
+                    ImGui::EndDisabled();
+                }
+            }
+            ImGui::Separator();
             draw_skills_auto(skills, cb.use_skill, sim);
             ImGui::EndTabItem();
         }
 
         if (ImGui::BeginTabItem("Auto-play")) {
-            draw_auto_play(activity, snap.explore, snap.combat, skills, sim);
+            draw_auto_play(snap.explore, snap.combat, skills, sim);
             ImGui::EndTabItem();
         }
 
@@ -1364,7 +1618,6 @@ void draw(const sim::FrameSnapshot& snap,
             auto flask_cfg = sim.flask_config();
             int nearby_range = activity_cfg.nearby_grid_range;
             float jitter_ms = flask_cfg.jitter_sigma_s * 1000.0f;
-            bool require_activity = flask_cfg.require_activity;
             ImGui::TextUnformatted("Hostile range");
             ImGui::SetNextItemWidth(-1.0f);
             if (ImGui::SliderInt("##hostile_range", &nearby_range,
@@ -1375,16 +1628,7 @@ void draw(const sim::FrameSnapshot& snap,
                 mark_settings_dirty();
             }
             ImGui::TextDisabled(
-                "grid radius for nearby hostiles and the radar");
-
-            if (ImGui::Checkbox("only while near enemies", &require_activity)) {
-                flask_cfg.require_activity = require_activity;
-                sim.set_flask_config(flask_cfg);
-                mark_settings_dirty();
-            }
-            ImGui::TextDisabled(
-                "duration keep-up and interval recasts wait for hostiles; "
-                "rare/unique curses wait for rares");
+                "grid radius for nearby attackable hostiles and the radar");
 
             auto skill_cfg = sim.skill_config();
             bool wait_anim = skill_cfg.wait_for_animation;

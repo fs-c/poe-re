@@ -31,6 +31,10 @@ struct PlayerSnapshot {
 std::optional<PlayerSnapshot> read_player(const Game& game,
                                           std::uintptr_t player_addr);
 
+// Yaw of the gameplay camera, radians. Empty when the controller is missing.
+std::optional<float> read_camera_yaw(const Game& game,
+                                     std::uintptr_t the_game);
+
 [[nodiscard]] bool escape_menu_on_stack(const Game& game,
                                         const PlayerSnapshot& snap);
 

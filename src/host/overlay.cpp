@@ -26,6 +26,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -80,6 +81,9 @@ std::atomic<bool> g_drawing{false};
 std::atomic<bool> g_unloading{false};
 bool g_mh = false;
 bool g_visible = true;
+bool g_map_visible = false;
+float g_map_alpha = 0.60f;
+bool g_map_camera = false;
 HWND g_hwnd = nullptr;
 WNDPROC orig_wndproc = nullptr;
 std::atomic<bool> g_scan_run{false};
@@ -239,12 +243,13 @@ bool client_to_imgui(HWND hwnd, LPARAM lparam, float* x, float* y) {
     return true;
 }
 
-bool imgui_hit_test(HWND hwnd, UINT msg, LPARAM lparam) {
-    if (!g_visible || !g_imgui) {
+bool imgui_hit_test(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+    if ((!g_visible && !g_map_visible) || !g_imgui) {
         return false;
     }
     LPARAM client_lp = lparam;
-    if (msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL) {
+    const bool wheel = msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL;
+    if (wheel) {
         POINT pt{static_cast<short>(LOWORD(lparam)),
                  static_cast<short>(HIWORD(lparam))};
         ScreenToClient(hwnd, &pt);
@@ -259,17 +264,27 @@ bool imgui_hit_test(HWND hwnd, UINT msg, LPARAM lparam) {
     if (ctx == nullptr) {
         return false;
     }
-    for (const ImGuiWindow* w : ctx->Windows) {
+    const auto keys = wheel ? LOWORD(wparam) : static_cast<UINT>(wparam);
+    const bool ctrl = (keys & MK_CONTROL) != 0;
+    // Front to back. The map stays click-through unless Ctrl is held, and a
+    // click on it does not fall through to a window underneath.
+    for (int i = ctx->Windows.Size - 1; i >= 0; --i) {
+        const ImGuiWindow* w = ctx->Windows[i];
         if (w == nullptr || (!w->WasActive && !w->Active) || w->Hidden) {
             continue;
         }
-        if ((w->Flags & ImGuiWindowFlags_NoInputs) != 0) {
+        if (x < w->Pos.x || x >= w->Pos.x + w->Size.x || y < w->Pos.y ||
+            y >= w->Pos.y + w->Size.y) {
             continue;
         }
-        if (x >= w->Pos.x && x < w->Pos.x + w->Size.x && y >= w->Pos.y &&
-            y < w->Pos.y + w->Size.y) {
-            return true;
+        const bool map = std::strcmp(w->Name, "Map") == 0;
+        if ((w->Flags & ImGuiWindowFlags_NoInputs) != 0 && !map) {
+            continue;
         }
+        if (map && !ctrl) {
+            return false;
+        }
+        return true;
     }
     return false;
 }
@@ -298,13 +313,19 @@ LRESULT CALLBACK overlay_wndproc(HWND hwnd,
                       msg == WM_XBUTTONDOWN;
     const bool up = msg == WM_LBUTTONUP || msg == WM_RBUTTONUP ||
                     msg == WM_MBUTTONUP || msg == WM_XBUTTONUP;
-    const bool over_ui = mouse && imgui_hit_test(hwnd, msg, lparam);
+    const bool over_ui = mouse && imgui_hit_test(hwnd, msg, wparam, lparam);
     if (down && over_ui) {
         g_ui_mouse.store(true);
     }
 
     const bool dragging = g_ui_mouse.load();
-    const bool feed_imgui = g_imgui && (!mouse || over_ui || dragging);
+    // A click outside an open popup still has to reach ImGui so the popup
+    // closes, and it also has to reach the game.
+    const ImGuiContext* ctx = ImGui::GetCurrentContext();
+    const bool popup = ctx != nullptr && ctx->OpenPopupStack.Size > 0;
+    const bool close_popup = popup && mouse && !over_ui;
+    const bool feed_imgui =
+        g_imgui && (!mouse || over_ui || dragging || close_popup);
     const HWND cap_before = GetCapture();
     if (feed_imgui) {
         ImGui_ImplWin32_WndProcHandler(hwnd, msg, wparam, lparam);
@@ -956,7 +977,8 @@ bool init_imgui(IDXGISwapChain* swap) {
     ImGui::StyleColorsDark();
     if (const char* ini = poe::ui::imgui_ini_path()) {
         ImGui::GetIO().IniFilename = ini;
-        poe::ui::install_settings(g_sim, &g_visible);
+        poe::ui::install_settings(g_sim, &g_visible, &g_map_visible,
+                                  &g_map_alpha, &g_map_camera);
     } else {
         ImGui::GetIO().IniFilename = nullptr;
     }
@@ -1090,28 +1112,37 @@ void draw_overlay(IDXGISwapChain* swap) {
     }
     ImGui::NewFrame();
 
-    if (ImGui::IsKeyPressed(ImGuiKey_Insert, false)) {
+    if (ImGui::IsKeyPressed(ImGuiKey_F10, false)) {
         g_visible = !g_visible;
         poe::ui::mark_settings_dirty();
     }
+    if (ImGui::IsKeyPressed(ImGuiKey_F11, false)) {
+        g_map_visible = !g_map_visible;
+        poe::ui::mark_settings_dirty();
+    }
 
-    if (g_visible) {
+    if (g_visible || g_map_visible) {
         auto snap = g_sim.snapshot();
         snap.action_note = g_actions.note();
-        poe::ui::draw(snap, g_sim, {
-            [](int slot) {
-                if (slot >= 0 && slot < 5) {
-                    g_pending_flasks.fetch_or(1u << slot);
-                }
-            },
-            [](poe::ui::SkillUseRequest use) {
-                std::lock_guard<std::mutex> lock(g_pending_skill_mu);
-                if (g_pending_skills.size() < 8) {
-                    g_pending_skills.push_back(use);
-                }
-            },
-            []() { g_pending_pause.store(true); },
-        });
+        if (g_visible) {
+            poe::ui::draw(snap, g_sim, {
+                [](int slot) {
+                    if (slot >= 0 && slot < 5) {
+                        g_pending_flasks.fetch_or(1u << slot);
+                    }
+                },
+                [](poe::ui::SkillUseRequest use) {
+                    std::lock_guard<std::mutex> lock(g_pending_skill_mu);
+                    if (g_pending_skills.size() < 8) {
+                        g_pending_skills.push_back(use);
+                    }
+                },
+                []() { g_pending_pause.store(true); },
+            });
+        }
+        if (g_map_visible) {
+            poe::ui::draw_map(snap, &g_map_alpha, &g_map_camera);
+        }
     }
     ImGui::Render();
 

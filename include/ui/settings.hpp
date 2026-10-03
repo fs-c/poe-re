@@ -7,7 +7,8 @@ class Sim;
 namespace poe::ui {
 
 const char* imgui_ini_path();
-void install_settings(sim::Sim& sim, bool* visible);
+void install_settings(sim::Sim& sim, bool* visible, bool* map_visible,
+                      float* map_alpha, bool* map_camera);
 void mark_settings_dirty();
 
 }  // namespace poe::ui

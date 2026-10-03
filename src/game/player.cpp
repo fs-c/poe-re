@@ -5,6 +5,7 @@
 #include "game/pattern.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <mutex>
 #include <string_view>
 
@@ -174,6 +175,32 @@ std::optional<PlayerSnapshot> read_player(const Game& game,
         snap.name = *name;
     }
     return snap;
+}
+
+std::optional<float> read_camera_yaw(const Game& game, std::uintptr_t the_game) {
+    if (the_game == 0) {
+        return std::nullopt;
+    }
+    const auto controller =
+        game.read<std::uintptr_t>(the_game + off::kTheGameStateController);
+    if (!controller || *controller == 0) {
+        return std::nullopt;
+    }
+    const auto camera = game.read<std::uintptr_t>(
+        *controller + off::kGameStateControllerCamera);
+    if (!camera || *camera == 0) {
+        return std::nullopt;
+    }
+    const auto vt =
+        game.read<std::uintptr_t>(*camera + off::kCameraEmbeddedVtable);
+    if (!vt || !game.pointer_in_image(*vt)) {
+        return std::nullopt;
+    }
+    const auto yaw = game.read<float>(*camera + off::kCameraZRotation);
+    if (!yaw || !std::isfinite(*yaw)) {
+        return std::nullopt;
+    }
+    return *yaw;
 }
 
 void LocalPlayerLocator::reset() {
