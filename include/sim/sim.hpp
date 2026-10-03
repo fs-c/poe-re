@@ -48,6 +48,10 @@ class Sim {
     CombatConfig combat_config() const;
     void set_combat_config(CombatConfig cfg);
 
+    // Set when flask slot lines were copied onto flask rules and should be
+    // written to the ini.
+    [[nodiscard]] bool take_config_dirty();
+
    private:
     void reset_automators();
     void publish(FrameSnapshot snap);
@@ -69,6 +73,7 @@ class Sim {
     ExploreCommand explore_cmd_ = ExploreCommand::None;
     FrameSnapshot snap_;
     std::uintptr_t last_session_ = 0;
+    bool config_dirty_ = false;
     mutable std::mutex mu_;
 };
 

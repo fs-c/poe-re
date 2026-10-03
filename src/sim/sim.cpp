@@ -40,17 +40,25 @@ FlaskAutoConfig Sim::flask_config() const {
 }
 
 void Sim::set_flask_config(FlaskAutoConfig cfg) {
-    for (auto& t : cfg.threshold) {
+    for (auto& [key, rule] : cfg.rules) {
+        (void)key;
+        rule.mode = flask_auto_sanitize(static_cast<int>(rule.mode));
+        rule.threshold = std::clamp(rule.threshold, kFlaskAutoThresholdMin,
+                                    kFlaskAutoThresholdMax);
+        rule.retrigger_s = std::clamp(rule.retrigger_s, kFlaskAutoRetriggerMin,
+                                      kFlaskAutoRetriggerMax);
+    }
+    for (auto& t : cfg.legacy_threshold) {
         t = std::clamp(t, kFlaskAutoThresholdMin, kFlaskAutoThresholdMax);
     }
-    for (auto& r : cfg.retrigger_s) {
+    for (auto& r : cfg.legacy_retrigger) {
         r = std::clamp(r, kFlaskAutoRetriggerMin, kFlaskAutoRetriggerMax);
     }
-    for (auto& m : cfg.slot) {
+    for (auto& m : cfg.legacy_slot) {
         m = flask_auto_sanitize(static_cast<int>(m));
     }
     std::lock_guard<std::mutex> lock(mu_);
-    flask_auto_ = cfg;
+    flask_auto_ = std::move(cfg);
 }
 
 SkillAutoConfig Sim::skill_config() const {
@@ -115,6 +123,13 @@ CombatConfig Sim::combat_config() const {
     return combat_cfg_;
 }
 
+bool Sim::take_config_dirty() {
+    std::lock_guard<std::mutex> lock(mu_);
+    const bool dirty = config_dirty_;
+    config_dirty_ = false;
+    return dirty;
+}
+
 void Sim::set_combat_config(CombatConfig cfg) {
     cfg.style = play_style_from_int(static_cast<int>(cfg.style));
     cfg.aura_cells = clamp_rf_aura(cfg.aura_cells);
@@ -153,6 +168,10 @@ void Sim::tick(Actions& actions, const std::function<void()>& request_pause) {
 
     snap.player = player;
     snap.status = "in instance";
+    if (const auto yaw = read_camera_yaw(game_, player->the_game)) {
+        snap.has_camera_yaw = true;
+        snap.camera_yaw = *yaw;
+    }
 
     if (player->session != last_session_) {
         reset_automators();
@@ -193,6 +212,13 @@ void Sim::tick(Actions& actions, const std::function<void()>& request_pause) {
         game_, player->handle, player->session, now, nearby_range);
 
     if (snap.flasks && snap.buffs) {
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (flask_auto_.adopt_legacy(*snap.flasks)) {
+                config_dirty_ = true;
+            }
+            cfg = flask_auto_;
+        }
         for (int slot : flask_automator_.evaluate(
                  cfg, *snap.flasks, now, snap.activity.near_hostiles(),
                  player->life ? &*player->life : nullptr)) {
@@ -205,7 +231,7 @@ void Sim::tick(Actions& actions, const std::function<void()>& request_pause) {
     if (snap.skills) {
         for (const auto& use : skill_automator_.evaluate(
                  skill_cfg, *snap.skills, now, snap.activity,
-                 cfg.require_activity, cfg.jitter_sigma_s,
+                 cfg.jitter_sigma_s,
                  player->life ? &*player->life : nullptr)) {
             actions.use_skill(
                 game_, *player,

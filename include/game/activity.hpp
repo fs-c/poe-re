@@ -127,6 +127,8 @@ struct ActivitySnapshot {
     bool valid = false;
     bool has_pos = false;
     bool moving = false;
+    // Attackable hostiles inside the grid radius. A live monster whose
+    // Targetable component is off (boss invulnerability) does not count.
     bool enemies_nearby = false;
     int enemy_count = 0;
     int awake_count = 0;

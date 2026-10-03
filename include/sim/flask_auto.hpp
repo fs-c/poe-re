@@ -3,10 +3,16 @@
 #include "game/flask.hpp"
 #include "game/life.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <random>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace poe {
@@ -74,21 +80,125 @@ inline constexpr float kFlaskAutoRetriggerDefault = 1.00f;
     return m == FlaskAutoMode::OnLowLife || m == FlaskAutoMode::OnLowMana;
 }
 
+// Keep-up waits for nearby attackable hostiles when the flask asks for it.
+[[nodiscard]] inline bool flask_auto_uses_enemies(FlaskAutoMode m) {
+    return m == FlaskAutoMode::KeepUp;
+}
+
+// Stable identity, like a skill's ActiveSkills id. Affixed HUD names are not
+// used: two copies of one base share a rule and follow the flask across slots.
+[[nodiscard]] inline std::string flask_auto_key(const FlaskSlotSnapshot& slot) {
+    if (!slot.base_name.empty()) {
+        return slot.base_name;
+    }
+    return slot.name;
+}
+
+struct FlaskIdHash {
+    using is_transparent = void;
+
+    std::size_t operator()(std::string_view text) const noexcept {
+        return std::hash<std::string_view>{}(text);
+    }
+};
+
+struct FlaskAutoRule {
+    FlaskAutoMode mode = FlaskAutoMode::Off;
+    float threshold = kFlaskAutoThresholdDefault;
+    // Min seconds between OnLowLife / OnLowMana uses.
+    float retrigger_s = kFlaskAutoRetriggerDefault;
+    // Keep-up only. Low life/mana ignore this.
+    bool near_enemies = true;
+};
+
 struct FlaskAutoConfig {
-    std::array<FlaskAutoMode, 5> slot{};
-    // Keep-up waits until hostiles are nearby. Low life/mana ignore this.
-    bool require_activity = true;
-    std::array<float, 5> threshold{kFlaskAutoThresholdDefault, kFlaskAutoThresholdDefault,
-                                   kFlaskAutoThresholdDefault, kFlaskAutoThresholdDefault,
-                                   kFlaskAutoThresholdDefault};
-    // Min seconds between OnLowLife / OnLowMana uses. Duration flasks also wait
-    // until their effect is down.
-    std::array<float, 5> retrigger_s{kFlaskAutoRetriggerDefault, kFlaskAutoRetriggerDefault,
-                                     kFlaskAutoRetriggerDefault, kFlaskAutoRetriggerDefault,
-                                     kFlaskAutoRetriggerDefault};
+    // Keyed by flask base name. Missing keys are Off.
+    std::unordered_map<std::string, FlaskAutoRule, FlaskIdHash, std::equal_to<>>
+        rules;
     // Stddev of N(0, σ) seconds around the expire instant. Negative draws
     // recast early (while remaining ≤ |δ|); positive draws wait after the drop.
     float jitter_sigma_s = 0.08f;
+
+    // Slot-indexed ini from before rules were keyed by flask. Applied once,
+    // when each occupied flask has a readable name.
+    bool legacy_pending = false;
+    bool legacy_near_enemies = true;
+    std::array<FlaskAutoMode, 5> legacy_slot{};
+    std::array<float, 5> legacy_threshold{
+        kFlaskAutoThresholdDefault, kFlaskAutoThresholdDefault, kFlaskAutoThresholdDefault,
+        kFlaskAutoThresholdDefault, kFlaskAutoThresholdDefault};
+    std::array<float, 5> legacy_retrigger{
+        kFlaskAutoRetriggerDefault, kFlaskAutoRetriggerDefault, kFlaskAutoRetriggerDefault,
+        kFlaskAutoRetriggerDefault, kFlaskAutoRetriggerDefault};
+
+    [[nodiscard]] FlaskAutoRule rule_for(std::string_view key) const {
+        if (key.empty()) {
+            return {};
+        }
+        const auto it = rules.find(key);
+        if (it == rules.end()) {
+            return {};
+        }
+        FlaskAutoRule r = it->second;
+        r.mode = flask_auto_sanitize(static_cast<int>(r.mode));
+        r.threshold = std::clamp(r.threshold, kFlaskAutoThresholdMin, kFlaskAutoThresholdMax);
+        r.retrigger_s = std::clamp(r.retrigger_s, kFlaskAutoRetriggerMin, kFlaskAutoRetriggerMax);
+        return r;
+    }
+
+    void set_mode(std::string key, FlaskAutoMode mode) {
+        if (key.empty()) {
+            return;
+        }
+        mode = flask_auto_sanitize(static_cast<int>(mode));
+        if (mode == FlaskAutoMode::Off) {
+            auto it = rules.find(key);
+            if (it == rules.end()) {
+                return;
+            }
+            if (it->second.threshold == kFlaskAutoThresholdDefault &&
+                it->second.retrigger_s == kFlaskAutoRetriggerDefault &&
+                it->second.near_enemies) {
+                rules.erase(it);
+                return;
+            }
+            it->second.mode = FlaskAutoMode::Off;
+            return;
+        }
+        rules[std::move(key)].mode = mode;
+    }
+
+    void set_threshold(std::string key, float threshold) {
+        if (key.empty()) {
+            return;
+        }
+        auto& r = rules[std::move(key)];
+        r.threshold = std::clamp(threshold, kFlaskAutoThresholdMin, kFlaskAutoThresholdMax);
+        r.mode = flask_auto_sanitize(static_cast<int>(r.mode));
+    }
+
+    void set_retrigger(std::string key, float retrigger_s) {
+        if (key.empty()) {
+            return;
+        }
+        auto& r = rules[std::move(key)];
+        r.retrigger_s = std::clamp(retrigger_s, kFlaskAutoRetriggerMin, kFlaskAutoRetriggerMax);
+        r.mode = flask_auto_sanitize(static_cast<int>(r.mode));
+    }
+
+    void set_near_enemies(std::string key, bool only_near) {
+        if (key.empty()) {
+            return;
+        }
+        auto& r = rules[std::move(key)];
+        r.near_enemies = only_near;
+        r.mode = flask_auto_sanitize(static_cast<int>(r.mode));
+    }
+
+    // Copies legacy slot lines onto the flask now in that slot. A flask that
+    // already has a rule is left alone, unless that rule is Off and the slot
+    // line is not. Returns true when the config should be saved.
+    bool adopt_legacy(const FlaskBarSnapshot& bar);
 };
 
 class FlaskAutomator {
@@ -104,7 +214,8 @@ public:
     // OnLowLife / OnLowMana: while the unreserved pool is at or below the slot
     // threshold. Does not recast while that flask's effect is still up.
     // `retrigger_s` is the minimum gap between uses.
-    // `near_hostiles` gates KeepUp when require_activity is set.
+    // Keep-up is gated by that flask's `near_enemies` while hostiles are absent.
+    // Low life/mana ignore it.
     [[nodiscard]] std::vector<int> evaluate(const FlaskAutoConfig& cfg, const FlaskBarSnapshot& flasks,
                                             std::chrono::steady_clock::time_point now, bool near_hostiles,
                                             const LifeSnapshot* life);

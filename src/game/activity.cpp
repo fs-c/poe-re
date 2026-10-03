@@ -5,9 +5,12 @@
 #include "game/offsets.hpp"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -375,6 +378,72 @@ bool hostile_to(std::uint16_t a, std::uint16_t b) {
     return ((a ^ b) & 0x7FFF) != 0;
 }
 
+// Targetable_IsValidTarget: +0x50 clear or +0x5A set means the client will
+// not treat the entity as something you can attack. Boss invuln phases
+// clear +0x50 while the monster is still alive and hostile.
+bool attackable(const Game& game, std::uintptr_t targetable) {
+    if (targetable == 0) {
+        return false;
+    }
+    const auto on =
+        game.read<std::uint8_t>(targetable + off::kTargetableIsTargetable);
+    if (!on || *on == 0) {
+        return false;
+    }
+    const auto hidden = game.read<std::uint8_t>(
+        targetable + off::kTargetableHiddenFromPlayer);
+    return hidden && *hidden == 0;
+}
+
+// In-range living hostiles that failed attackable(), plus rares and uniques.
+// +48 is 24 bytes at Targetable+0x48, so +0x50 is byte 8 and +0x5A is byte 18.
+struct AttackProbe {
+    std::int32_t id = 0;
+    std::uint8_t rarity = 0;
+    std::uint8_t flags = 0;
+    bool has_tgt = false;
+    bool ok = false;
+    std::uint8_t raw[24]{};
+};
+
+void log_attack_probes(int enemies, int rejected, int no_tgt,
+                       const AttackProbe* probes, int n) {
+    static bool announced = false;
+    if (!announced) {
+        announced = true;
+        dbg("activity diag");
+    }
+    const auto now = std::chrono::steady_clock::now();
+    static auto next = std::chrono::steady_clock::time_point{};
+    static int last_enemies = -1;
+    static int last_rejected = -1;
+    static int last_no_tgt = -1;
+    const bool changed = enemies != last_enemies || rejected != last_rejected ||
+                         no_tgt != last_no_tgt;
+    const bool due = now >= next;
+    const bool interesting = enemies > 0 || rejected > 0;
+    if (!changed && !(due && interesting)) {
+        return;
+    }
+    last_enemies = enemies;
+    last_rejected = rejected;
+    last_no_tgt = no_tgt;
+    next = now + std::chrono::seconds(2);
+    dbg("activity enemies=%d rejected=%d no_tgt=%d", enemies, rejected, no_tgt);
+    for (int i = 0; i < n; ++i) {
+        const auto& p = probes[i];
+        char hex[49];
+        for (int b = 0; b < 24; ++b) {
+            std::snprintf(hex + b * 2, 3, "%02x", p.raw[b]);
+        }
+        const unsigned plus50 = p.has_tgt ? p.raw[8] : 0;
+        const unsigned plus5a = p.has_tgt ? p.raw[0x12] : 0;
+        dbg("activity id=%d r=%u ok=%d tgt=%d flags=%02x +50=%02x +5a=%02x +48=%s",
+            p.id, static_cast<unsigned>(p.rarity), p.ok ? 1 : 0, p.has_tgt ? 1 : 0,
+            p.flags, plus50, plus5a, hex);
+    }
+}
+
 std::uint8_t rarity_at(const Game& game, std::uintptr_t omp) {
     if (omp == 0) {
         return 0;
@@ -526,6 +595,11 @@ ActivitySnapshot read_activity(
         return snap;
     }
 
+    std::array<AttackProbe, 12> probes{};
+    int probe_n = 0;
+    int rejected = 0;
+    int no_tgt = 0;
+
     const auto head_node = read_node(game, *head);
     auto node_addr = head_node ? head_node->left : 0;
     auto node = read_node(game, node_addr);
@@ -601,8 +675,39 @@ ActivitySnapshot read_activity(
         if (!alliance || !hostile_to(*alliance, *player_alliance)) {
             continue;
         }
+        const auto tgt = comps.get(Component::Targetable);
+        const bool ok = attackable(game, tgt);
         const auto rarity =
             rarity_at(game, comps.get(Component::ObjectMagicProperties));
+        if (in_range) {
+            if (!ok) {
+                ++rejected;
+            }
+            if (tgt == 0) {
+                ++no_tgt;
+            }
+            if ((!ok || rarity >= kRarityRare) &&
+                probe_n < static_cast<int>(probes.size())) {
+                auto& p = probes[static_cast<std::size_t>(probe_n++)];
+                p.rarity = rarity;
+                p.has_tgt = tgt != 0;
+                p.ok = ok;
+                if (const auto id = game.read<std::int32_t>(
+                        handle->game_object + off::kGameObjectId)) {
+                    p.id = *id;
+                }
+                if (const auto flag = game.read<std::uint8_t>(
+                        handle->address + off::kGameObjectFlags)) {
+                    p.flags = *flag;
+                }
+                if (tgt != 0) {
+                    game.read(tgt + 0x48, p.raw, sizeof(p.raw));
+                }
+            }
+        }
+        if (!ok) {
+            continue;
+        }
         if (map_pass &&
             snap.map_hostiles.size() <
                 static_cast<std::size_t>(kMaxMapHostiles)) {
@@ -717,6 +822,8 @@ ActivitySnapshot read_activity(
             }
         }
     }
+
+    log_attack_probes(snap.enemy_count, rejected, no_tgt, probes.data(), probe_n);
 
     snap.valid = true;
     if (scan != nullptr) {

@@ -51,6 +51,17 @@ struct SkillsSnapshot {
     float anim_elapsed = 0.0f;
     float anim_duration = 0.0f;
     std::vector<SkillSnapshot> skills;
+    // SkillId 0xC429 on the actor skill manager (not the bound bar).
+    // `armed` is Actor+0x219 bit 0x8: mines are deployed. `button` is armed
+    // and the skill is usable, which is when the game shows the icon.
+    struct DetonateMines {
+        bool granted = false;
+        bool armed = false;
+        bool button = false;
+        std::uintptr_t skill = 0;
+        std::uintptr_t control = 0;
+        std::string name;
+    } detonate;
 };
 
 std::optional<SkillsSnapshot> read_skills(const Game& game,

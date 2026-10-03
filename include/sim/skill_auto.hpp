@@ -87,12 +87,19 @@ inline constexpr float kSkillAutoMinManaDefault = 0.25f;
     return m == SkillAutoMode::OnInterval || m == SkillAutoMode::KeepUpOnRares;
 }
 
+[[nodiscard]] inline bool skill_auto_uses_enemies(SkillAutoMode m) {
+    return m == SkillAutoMode::KeepUp || m == SkillAutoMode::OnInterval;
+}
+
 struct SkillAutoRule {
     SkillAutoMode mode = SkillAutoMode::Off;
     float interval_s = kSkillAutoIntervalDefault;
     // Cooldown keep-up only. Buffs, warcries, and other modes use
     // SkillAutoConfig::wait_for_animation.
     bool wait_for_animation = true;
+    // Keep-up (except toggle auras) and OnInterval. Rare curses always wait
+    // for rares. On-damage-taken ignores this.
+    bool near_enemies = true;
 };
 
 struct SkillIdHash {
@@ -114,6 +121,9 @@ struct SkillAutoConfig {
     // cheaper support skill cannot keep the pool below the main attack cost.
     bool require_min_mana = false;
     float min_mana = kSkillAutoMinManaDefault;
+    // Press the detonate-mines button (above the skill bar) whenever it is
+    // up. That button is the granted skill, not a bound slot.
+    bool detonate_mines = false;
 
     [[nodiscard]] SkillAutoRule rule_for(std::string_view id) const {
         if (id.empty()) {
@@ -140,7 +150,8 @@ struct SkillAutoConfig {
             if (it == rules.end()) {
                 return;
             }
-            if (it->second.interval_s == kSkillAutoIntervalDefault) {
+            if (it->second.interval_s == kSkillAutoIntervalDefault &&
+                it->second.near_enemies) {
                 rules.erase(it);
                 return;
             }
@@ -167,6 +178,15 @@ struct SkillAutoConfig {
         }
         auto& r = rules[std::move(id)];
         r.wait_for_animation = wait;
+        r.mode = skill_auto_sanitize(static_cast<int>(r.mode));
+    }
+
+    void set_near_enemies(std::string id, bool only_near) {
+        if (id.empty()) {
+            return;
+        }
+        auto& r = rules[std::move(id)];
+        r.near_enemies = only_near;
         r.mode = skill_auto_sanitize(static_cast<int>(r.mode));
     }
 };
@@ -206,18 +226,21 @@ class SkillAutomator {
     // that is on cooldown or mid-animation still goes out once it is usable.
     // Drops in the short window after our own cast are ignored so a life cost
     // does not retrigger. Skips while this skill's buff is already up.
-    // `require_activity` gates KeepUp (duration/warcry/cooldown) and OnInterval.
+    // `rule.near_enemies` gates KeepUp (duration/warcry/cooldown) and OnInterval.
     // KeepUpOnRares always requires nearby rares. OnDamageTaken ignores it.
-    // Toggle auras ignore the activity gate so they stay up in hideout.
+    // Toggle auras ignore the gate so they stay up in hideout.
     // `cfg.wait_for_animation` gates every fire except cooldown keep-up, which
     // uses `rule.wait_for_animation`.
     // `cfg.require_min_mana` also gates every fire while unreserved mana is
     // below `min_mana`. Blood Magic (no unreserved mana pool) is not gated.
+    // `cfg.detonate_mines` presses the granted detonate-mines skill while
+    // Actor+0x219 bit 0x8 is set and the skill is usable. It does not wait
+    // on animation, mana, or hostiles.
     [[nodiscard]] std::vector<SkillUseIntent> evaluate(
         const SkillAutoConfig& cfg, const SkillsSnapshot& skills,
         std::chrono::steady_clock::time_point now,
-        const ActivitySnapshot& activity, bool require_activity,
-        float jitter_sigma_s, const LifeSnapshot* life);
+        const ActivitySnapshot& activity, float jitter_sigma_s,
+        const LifeSnapshot* life);
 
     [[nodiscard]] const std::string& debug_note() const { return debug_note_; }
 
@@ -255,6 +278,7 @@ class SkillAutomator {
 
     std::unordered_map<std::string, Watch> watch_{};
     Vitals vitals_{};
+    std::chrono::steady_clock::time_point last_detonate_{};
     // Drops before this instant are not new hits (our own life cost).
     std::chrono::steady_clock::time_point damage_ignore_until_{};
     std::mt19937 rng_{std::random_device{}()};

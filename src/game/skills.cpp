@@ -535,6 +535,102 @@ void log_skills_once(const Game& game, const SkillsSnapshot& snap) {
     }
 }
 
+bool has_skill_manager(const Game& game, std::uintptr_t actor) {
+    const auto vt = game.read<std::uintptr_t>(actor);
+    if (!vt || *vt == 0 || !game.pointer_in_image(*vt)) {
+        return false;
+    }
+    const auto fn =
+        game.read<std::uintptr_t>(*vt + off::kActorGetSkillManager);
+    if (!fn || *fn == 0 || !game.pointer_in_image(*fn)) {
+        return false;
+    }
+    // lea rax, [rcx+disp32]; ret  — Actor_GetSkillManager.
+    std::uint8_t op[8]{};
+    if (!game.read(*fn, op, sizeof(op))) {
+        return false;
+    }
+    if (op[0] != 0x48 || op[1] != 0x8D || op[2] != 0x81 || op[7] != 0xC3) {
+        return false;
+    }
+    const std::uint32_t disp =
+        static_cast<std::uint32_t>(op[3]) |
+        (static_cast<std::uint32_t>(op[4]) << 8) |
+        (static_cast<std::uint32_t>(op[5]) << 16) |
+        (static_cast<std::uint32_t>(op[6]) << 24);
+    return disp == off::kActorSkillManager;
+}
+
+void read_detonate_mines(const Game& game, std::uintptr_t actor,
+                         SkillsSnapshot& snap) {
+    snap.detonate = {};
+    if (actor == 0) {
+        return;
+    }
+    const auto flag = game.read<std::uint8_t>(actor + off::kActorDetonateMines);
+    const bool armed = flag && (*flag & off::kActorDetonateMinesBit) != 0;
+    snap.detonate.armed = armed;
+    if (!has_skill_manager(game, actor)) {
+        return;
+    }
+    const auto manager = actor + off::kActorSkillManager;
+    const auto begin = game.read<std::uintptr_t>(
+        manager + off::kSkillManagerSkillsBegin);
+    const auto end =
+        game.read<std::uintptr_t>(manager + off::kSkillManagerSkillsEnd);
+    if (!begin || !end || *end < *begin) {
+        return;
+    }
+    const auto bytes = *end - *begin;
+    if (bytes % off::kSkillManagerSkillStride != 0) {
+        return;
+    }
+    auto count = bytes / off::kSkillManagerSkillStride;
+    constexpr std::uint64_t kMaxGrantedSkills = 256;
+    if (count > kMaxGrantedSkills) {
+        return;
+    }
+    std::uintptr_t skill = 0;
+    std::uintptr_t control = 0;
+    for (std::uint64_t i = 0; i < count; ++i) {
+        const auto entry = *begin + i * off::kSkillManagerSkillStride;
+        const auto skill_ptr = game.read<std::uintptr_t>(entry);
+        const auto control_ptr = game.read<std::uintptr_t>(entry + 8);
+        if (!skill_ptr || *skill_ptr == 0 || (*skill_ptr & 7) != 0) {
+            continue;
+        }
+        const auto id = game.read<std::int16_t>(*skill_ptr + off::kSkillId);
+        if (!id || *id != off::kSkillIdDetonateMines) {
+            continue;
+        }
+        skill = *skill_ptr;
+        control = control_ptr ? *control_ptr : 0;
+        break;
+    }
+    if (skill == 0 || control == 0) {
+        return;
+    }
+    auto& d = snap.detonate;
+    d.granted = true;
+    d.skill = skill;
+    d.control = control;
+    const auto usable = game.read<std::uint8_t>(skill + off::kSkillUsable);
+    const auto suppressed = game.read<std::uint8_t>(skill + off::kSkillInUse);
+    const bool can_use = usable && suppressed && *usable != 0 && *suppressed == 0;
+    const auto row_handle =
+        game.read<std::uintptr_t>(skill + off::kSkillActiveRow);
+    if (row_handle && *row_handle != 0) {
+        const auto row = game.read<std::uintptr_t>(*row_handle);
+        if (row && *row != 0) {
+            const auto info = skill_row_info(game, *row);
+            d.name = info.name.empty() ? info.id_name : info.name;
+        }
+    }
+    // Same show rule as the actor sync that toggles the button: the deploy
+    // bit is set and the skill is granted and not suppressed.
+    d.button = armed && can_use;
+}
+
 }  // namespace
 
 std::optional<SkillsSnapshot> read_skills(const Game& game,
@@ -622,6 +718,10 @@ std::optional<SkillsSnapshot> read_skills(const Game& game,
             s.effect_duration = named->max_time;
         }
         s.aura_active = s.aura && s.effect_active;
+    }
+
+    if (snap.actor != 0) {
+        read_detonate_mines(game, snap.actor, snap);
     }
 
     if (snap.skills.empty() && snap.actor == 0 && snap.bound_table == 0) {

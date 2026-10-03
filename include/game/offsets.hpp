@@ -110,6 +110,13 @@ inline constexpr std::uint32_t kGameStateSlotCount = 12;
 inline constexpr std::uint32_t kGameStateSlotStride = 0x10;
 inline constexpr std::uint32_t kTheGameStateController = 0x88;
 inline constexpr std::uint32_t kGameStateControllerInGameState = 0x978;
+// CameraController_Update (0x140110050). this = *(GameStateController+0x270).
+// +0x46C is yaw in radians. The view looks along yaw plus a quarter turn, so
+// yaw 0 faces +X+Y (the built-in minimap's up). +0xA8 starts an embedded
+// object whose first qword is a vtable.
+inline constexpr std::uint32_t kGameStateControllerCamera = 0x270;
+inline constexpr std::uint32_t kCameraZRotation = 0x46C;
+inline constexpr std::uint32_t kCameraEmbeddedVtable = 0xA8;
 // TheGame UI state stacks. Primary vector<shared_ptr> at +0x08/+0x10/+0x18
 // (top = end-0x10). OnFrame ticks the copy at +0x20/+0x28/+0x30. +0x38 is
 // OnFrame reentrancy; +0x40 dirty means resync tick-stack from primary.
@@ -239,6 +246,14 @@ inline constexpr std::uint32_t kModsDisplayName = 0x38;
 inline constexpr std::uint32_t kModsDisplayNameSize = 0x50;
 inline constexpr std::uint32_t kModsDisplayNameCap = 0x58;
 
+// Targetable live component (GameObjectHandle_GetTargetableComponent
+// 0x140141dc0, same thunk as GetLife). Targetable_Dump (0x14161f7f0):
+// +0x50 is "Targetable", +0x5A is "Hidden from Player".
+// Targetable_IsValidTarget (0x140c9ecb0) rejects the entity when +0x50 is 0
+// or +0x5A is set. Boss invulnerability phases clear +0x50.
+inline constexpr std::uint32_t kTargetableIsTargetable = 0x50;
+inline constexpr std::uint32_t kTargetableHiddenFromPlayer = 0x5A;
+
 // ObjectMagicProperties (GetObjectMagicProperties 0x14013d980).
 // Rarity int32: 0 Normal, 1 Magic, 2 Rare, 3 Unique.
 // GameObjectHandle_IsRareMonster (0x1400f4470) compares == 2 only.
@@ -285,9 +300,12 @@ inline constexpr std::uint32_t kBuffDefNamePtr = 0x00;
 inline constexpr std::uint32_t kBuffDefInvisible =
     0x10;  // HUD skips the icon if non-zero
 
-// Actor — the component GetComponent returns is not the
-// Actor_RefreshSkillUsable (0x141ee9c20) object (wrong vtable; +0x158 is
-// not a granted-skill vector). Skill list is the bound bar.
+// Actor component. +0x158 is an embedded vtable, not a skill vector.
+// Skilled actors (player) override vfunc +0x148 with
+// `lea rax,[rcx+0x598]; ret` (Actor_GetSkillManager 0x141651830).
+// Base Actor's slot returns 0. That skill manager is what
+// Actor_RefreshSkillUsable (0x141ee9c20) walks: skills at +0x158,
+// cooldowns at +0x170. Bound bar is separate (InGameState+0x490).
 // Cooldown records at +0x170, stride 0x48.
 // CurrentAction (Actor_DestroyCurrentAction 0x141e8f780): this+0x1B0. Queued
 // next action at +0x1C0 (checked against SkillId Move 0x2909). Flags ushort
@@ -305,6 +323,11 @@ inline constexpr std::uint32_t kActorCurrentAction = 0x1B0;
 inline constexpr std::uint32_t kActorQueuedAction = 0x1C0;
 inline constexpr std::uint32_t kActorActionFlags = 0x218;
 inline constexpr std::uint16_t kActorActionFlagUsingAbility = 0x2;
+// Set from the actor sync packet (FUN_1421932b0) while mines are deployed.
+// DetonateMines (SkillId 0xC429) is offered only while this bit is set and
+// the skill is usable. Cleared when the server clears packet bit 7.
+inline constexpr std::uint32_t kActorDetonateMines = 0x219;
+inline constexpr std::uint8_t kActorDetonateMinesBit = 0x8;
 inline constexpr std::uint32_t kActionSkill = 0xF0;
 inline constexpr std::uint32_t kActionSkillId = 0x118;
 inline constexpr std::uint32_t kAnimatedClipDuration = 0x1B0;  // float seconds
@@ -322,6 +345,18 @@ inline constexpr std::uint32_t kSkillUsable = 0xB0;  // uint8, non-zero if grant
 // Usable for input if +0xB0 != 0 && +0xB1 == 0 (Actor_RefreshSkillUsable).
 inline constexpr std::uint32_t kSkillInUse = 0xB1;
 inline constexpr std::int16_t kSkillIdMove = 0x2909;
+// Granted skill that appears above the skill bar once mines are placed.
+// DetonateMinesButton_OnAction (0x1401e1030) matches this id, then
+// QueueSkill action kDetonateMinesAction.
+inline constexpr std::int16_t kSkillIdDetonateMines =
+    static_cast<std::int16_t>(0xC429);
+inline constexpr std::uint32_t kDetonateMinesAction = 0x16;
+// Player Actor vfunc +0x148. Confirmed bytes: lea rax,[rcx+disp]; ret.
+inline constexpr std::uint32_t kActorGetSkillManager = 0x148;
+inline constexpr std::uint32_t kActorSkillManager = 0x598;
+inline constexpr std::uint32_t kSkillManagerSkillsBegin = 0x158;
+inline constexpr std::uint32_t kSkillManagerSkillsEnd = 0x160;
+inline constexpr std::uint32_t kSkillManagerSkillStride = 0x10;
 inline constexpr std::uint32_t kActiveSkillsIdPtr = 0x00;
 inline constexpr std::uint32_t kActiveSkillsDisplayedNamePtr = 0x08;
 // Packed ActiveSkills row (Skill_HasActiveSkillType 0x141ee8cf0).

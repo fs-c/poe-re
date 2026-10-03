@@ -34,6 +34,7 @@ enum class Component : std::uint8_t {
     Tincture,
     AreaTransition,
     Animated,
+    Targetable,
     Count
 };
 
@@ -56,6 +57,7 @@ inline constexpr std::array<std::string_view,
         "Tincture",
         "AreaTransition",
         "Animated",
+        "Targetable",
 };
 
 std::optional<GameObjectHandle> read_handle(const Game& game,
