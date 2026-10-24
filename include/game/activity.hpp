@@ -2,6 +2,7 @@
 
 #include "game/game.hpp"
 #include "game/handle.hpp"
+#include "game/item.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -9,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace poe {
@@ -27,6 +29,7 @@ inline constexpr int kMaxMapHostiles = 256;
 // Location cells. Hostiles this close are read every pass, for auto-play.
 inline constexpr int kFightRange = 160;
 inline constexpr int kMaxFightHostiles = 128;
+inline constexpr int kMaxGroundItems = 256;
 inline constexpr std::uint8_t kRarityMagic = 1;
 inline constexpr std::uint8_t kRarityRare = 2;
 inline constexpr std::uint8_t kRarityUnique = 3;
@@ -166,6 +169,9 @@ struct ActivitySnapshot {
     // Live POIs plus ones remembered for this area. Dropped on area change,
     // or when that entity id is still streamed and is no longer a POI.
     std::vector<MapPoi> pois;
+    // Items on the ground among the awake entities this pass visited: all of
+    // them on a map pass, else only those in fight range.
+    std::vector<GroundItem> ground_items;
     std::shared_ptr<const WalkMap> walk;
 
     [[nodiscard]] bool near_hostiles() const {
@@ -224,6 +230,8 @@ class ActivityTracker {
     ActivitySnapshot last_{};
     std::vector<MapPoi> poi_cache_;
     std::unordered_map<std::int32_t, PoiClass> poi_class_;
+    // Ground item entity ids already written to the debug log, per area.
+    std::unordered_set<std::int32_t> logged_items_;
     std::uintptr_t poi_area_ = 0;
     std::chrono::steady_clock::time_point next_{};
     std::chrono::steady_clock::time_point map_next_{};

@@ -458,7 +458,7 @@ class Poe(Proc):
                 node = self.ptr(node + 0x10)
         return out
 
-    def entities(self, limit: int = 4096) -> list[int]:
+    def awake_handles(self, limit: int = 4096) -> list[int]:
         """Awake entity handles (the std::map values), in key order."""
         head = self.ptr(self.area() + AREA_ENTITY_MANAGER + ENTITY_AWAKE_MAP)
         out: list[int] = []
@@ -480,7 +480,7 @@ class Poe(Proc):
         me = self.player()
         px, py = me["grid"]
         out = []
-        for h in self.entities():
+        for h in self.awake_handles():
             loc = self.location(h)
             if not loc:
                 continue

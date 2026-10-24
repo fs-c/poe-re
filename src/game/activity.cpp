@@ -78,17 +78,6 @@ bool path_has(std::wstring_view path, std::wstring_view needle) {
     return path.find(needle) != std::wstring_view::npos;
 }
 
-std::optional<std::wstring> read_entity_path(const Game& game,
-                                             std::uintptr_t entity) {
-    const auto details = game.read<std::uintptr_t>(entity + off::kEntityDetails);
-    if (!details || !plausible_ptr(*details)) {
-        return std::nullopt;
-    }
-    return read_std_wstring(game, *details, off::kEntityDetailsPath,
-                            off::kEntityDetailsPathSize,
-                            off::kEntityDetailsPathCap, 192);
-}
-
 std::optional<MapPoiKind> classify_path(std::wstring_view path) {
     if (path.empty() || path_has(path, L"/Effects/")) {
         return std::nullopt;
@@ -539,6 +528,24 @@ ActivitySnapshot read_activity(
             note_poi(game, snap, *handle, *grid, true, scan, poi_class);
         }
         const auto comps = read_components(game, *handle);
+        if (const auto world_item = comps.get(Component::WorldItem);
+            world_item != 0) {
+            if (snap.ground_items.size() <
+                static_cast<std::size_t>(kMaxGroundItems)) {
+                if (auto item = read_ground_item(game, world_item)) {
+                    item->id = read_entity_id(game, handle->address);
+                    item->grid_x = grid->x;
+                    item->grid_y = grid->y;
+                    snap.ground_items.push_back(std::move(*item));
+                }
+            }
+            if (map_pass) {
+                mark_not_monster(poi_class,
+                                 read_entity_id(game, handle->address),
+                                 handle->address);
+            }
+            return;
+        }
         if (comps.get(Component::Monster) == 0) {
             if (map_pass) {
                 mark_not_monster(poi_class,
@@ -688,6 +695,7 @@ void ActivityTracker::reset() {
     walk_.reset();
     poi_cache_.clear();
     poi_class_.clear();
+    logged_items_.clear();
     poi_area_ = 0;
 }
 
@@ -773,6 +781,7 @@ ActivitySnapshot ActivityTracker::update(
     if (area != poi_area_) {
         poi_class_.clear();
         poi_cache_.clear();
+        logged_items_.clear();
         map_next_ = {};
     }
     const bool map_due = !last_.valid || area != poi_area_ || now >= map_next_;
@@ -819,6 +828,13 @@ ActivitySnapshot ActivityTracker::update(
         last_y_.reset();
     }
     snap.moving = moving_;
+    for (const auto& item : snap.ground_items) {
+        if (item.id != 0 && logged_items_.insert(item.id).second) {
+            dbg("loot: %s %s at (%d,%d) id %d %s", item_rarity_name(item.rarity),
+                item.name.c_str(), item.grid_x, item.grid_y, item.id,
+                item.path.c_str());
+        }
+    }
     if (snap.incomplete != logged_incomplete_) {
         logged_incomplete_ = snap.incomplete;
         dbg("activity: %s", snap.incomplete.empty()

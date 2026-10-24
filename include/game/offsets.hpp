@@ -250,6 +250,15 @@ inline constexpr std::uint32_t kModsDisplayName = 0x38;
 inline constexpr std::uint32_t kModsDisplayNameSize = 0x50;
 inline constexpr std::uint32_t kModsDisplayNameCap = 0x58;
 
+// Mods rarity, int32. Confirmed live: 1 on normal items (flasks, charts), 2 on
+// magic ones. 3 and 4 (Rare, Unique) are assumed, not yet seen.
+inline constexpr std::uint32_t kModsRarity = 0xB4;
+
+// WorldItem component, on the ground entity Metadata/MiscellaneousObjects/
+// WorldItem (also has InteractionAction, Targetable, Render). +0x28 is the item
+// entity's handle (Base, Mods, ...). Confirmed live.
+inline constexpr std::uint32_t kWorldItemItem = 0x28;
+
 // Targetable live component (GameObjectHandle_GetTargetableComponent
 // 0x140141dc0, same thunk as GetLife). Targetable_Dump (0x14161f7f0):
 // +0x50 is "Targetable", +0x5A is "Hidden from Player".

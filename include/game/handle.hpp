@@ -35,6 +35,7 @@ enum class Component : std::uint8_t {
     AreaTransition,
     Animated,
     Targetable,
+    WorldItem,
     Count
 };
 
@@ -58,6 +59,7 @@ inline constexpr std::array<std::string_view,
         "AreaTransition",
         "Animated",
         "Targetable",
+        "WorldItem",
 };
 
 std::optional<GameObjectHandle> read_handle(const Game& game,
@@ -92,6 +94,11 @@ inline bool has_component(const Game& game,
     const auto c = get_component(game, handle, type);
     return c && *c != 0;
 }
+
+// Metadata path of an entity (GameObject address), e.g.
+// "Metadata/MiscellaneousObjects/WorldItem".
+std::optional<std::wstring> read_entity_path(const Game& game,
+                                             std::uintptr_t entity);
 
 std::optional<std::wstring> read_std_wstring(const Game& game,
                                              std::uintptr_t obj,

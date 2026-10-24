@@ -57,6 +57,7 @@ set(POE_INPROC_SOURCES
     src/game/life.cpp
     src/game/player.cpp
     src/game/flask.cpp
+    src/game/item.cpp
     src/game/activity.cpp
     src/game/buffs.cpp
     src/game/skills.cpp

@@ -297,4 +297,15 @@ std::optional<std::wstring> read_std_wstring(const Game& game,
     return out;
 }
 
+std::optional<std::wstring> read_entity_path(const Game& game,
+                                             std::uintptr_t entity) {
+    const auto details = game.read<std::uintptr_t>(entity + off::kEntityDetails);
+    if (!details || !plausible_ptr(*details)) {
+        return std::nullopt;
+    }
+    return read_std_wstring(game, *details, off::kEntityDetailsPath,
+                            off::kEntityDetailsPathSize,
+                            off::kEntityDetailsPathCap, 192);
+}
+
 }  // namespace poe

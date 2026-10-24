@@ -1,5 +1,6 @@
 #include "game/flask.hpp"
 #include "game/buffs.hpp"
+#include "game/item.hpp"
 #include "game/std_map.hpp"
 #include "game/offsets.hpp"
 
@@ -44,58 +45,6 @@ std::optional<std::uintptr_t> flask_inventory_from_session(
         }
     }
     return std::nullopt;
-}
-
-std::string read_wchar_string(const Game& game, std::uintptr_t ptr) {
-    if (ptr == 0) {
-        return {};
-    }
-    const auto wide = game.read_utf16(ptr, 64);
-    if (!wide || wide->empty()) {
-        return {};
-    }
-    for (wchar_t ch : *wide) {
-        if (ch < 32 && ch != 9 && ch != 10 && ch != 13) {
-            return {};
-        }
-    }
-    return utf8_from_wide(*wide);
-}
-
-std::string read_ptr_name(const Game& game,
-                          std::uintptr_t obj,
-                          std::uint32_t off) {
-    const auto p = game.read<std::uintptr_t>(obj + off);
-    if (!p || *p == 0) {
-        return {};
-    }
-    return read_wchar_string(game, *p);
-}
-
-std::string read_item_type_name(const Game& game, std::uintptr_t base) {
-    if (base == 0) {
-        return {};
-    }
-    const auto inner = game.read<std::uintptr_t>(base + off::kBaseInner);
-    if (!inner || *inner == 0) {
-        return {};
-    }
-
-    // BaseInfo+0x48 is the localized wchar_t* (this patch). Packed row+0x20 is
-    // the same string.
-    if (auto name = read_ptr_name(game, *inner, off::kBaseInfoNamePtr);
-        !name.empty()) {
-        return name;
-    }
-
-    const auto row = game.read<std::uintptr_t>(*inner + off::kBaseInnerRow);
-    if (row && *row != 0) {
-        if (auto name = read_ptr_name(game, *row, off::kBaseItemTypeNamePtr);
-            !name.empty()) {
-            return name;
-        }
-    }
-    return {};
 }
 
 std::string read_item_display_name(const Game& game,
