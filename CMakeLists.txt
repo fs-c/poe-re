@@ -89,6 +89,10 @@ target_link_options(poe-inproc PRIVATE /DEBUG)
 add_executable(explore-plan-test src/sim/explore_plan.cpp src/sim/explore_plan_test.cpp)
 poe_target(explore-plan-test)
 
+# Plans a layout exported with poe_mem.py export-layout; see tools/render_route.py.
+add_executable(explore-plan-cli src/sim/explore_plan.cpp src/sim/explore_plan_cli.cpp)
+poe_target(explore-plan-cli)
+
 add_executable(poe-load src/load.cpp)
 poe_target(poe-load)
 

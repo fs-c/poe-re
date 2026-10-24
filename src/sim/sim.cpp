@@ -1,6 +1,8 @@
 #include "sim/sim.hpp"
 
 #include "game/actions.hpp"
+#include "game/activity.hpp"
+#include "game/log.hpp"
 #include "game/buffs.hpp"
 #include "game/flask.hpp"
 #include "game/skills.hpp"
@@ -33,6 +35,23 @@ FrameSnapshot Sim::snapshot() const {
 std::optional<PlayerSnapshot> Sim::pause_player() const {
     std::lock_guard<std::mutex> lock(mu_);
     return snap_.player;
+}
+
+std::optional<Sim::LiveView> Sim::live_view() const {
+    const auto player = pause_player();
+    if (!player || !game_.ready()) {
+        return std::nullopt;
+    }
+    LiveView view;
+    const auto camera = read_camera(game_, player->the_game);
+    const auto xy = read_world_xy(game_, player->handle);
+    if (!camera || !xy) {
+        return std::nullopt;
+    }
+    view.camera = *camera;
+    view.x = xy->first;
+    view.y = xy->second;
+    return view;
 }
 
 FlaskAutoConfig Sim::flask_config() const {
@@ -144,6 +163,8 @@ void Sim::set_pilot_config(PilotConfig cfg) {
     cfg.range_cells = clamp_attack_range(cfg.range_cells);
     cfg.attack_pause_s =
         std::clamp(cfg.attack_pause_s, kAttackPauseMin, kAttackPauseMax);
+    cfg.dps_window_s =
+        std::clamp(cfg.dps_window_s, kDpsWindowMin, kDpsWindowMax);
     for (auto& rule : cfg.rules) {
         rule.policy = target_policy_from_int(static_cast<int>(rule.policy));
         rule.budget_s = std::clamp(rule.budget_s, 0.0f, kBudgetMax);
@@ -190,10 +211,7 @@ void Sim::tick(Actions& actions, const std::function<void()>& request_pause) {
 
     snap.player = player;
     snap.status = "in instance";
-    if (const auto yaw = read_camera_yaw(game_, player->the_game)) {
-        snap.has_camera_yaw = true;
-        snap.camera_yaw = *yaw;
-    }
+    snap.camera = read_camera(game_, player->the_game);
 
     if (player->session != last_session_) {
         reset_automators();
@@ -248,6 +266,7 @@ void Sim::tick(Actions& actions, const std::function<void()>& request_pause) {
         for (int slot : flask_automator_.evaluate(
                  cfg, *snap.flasks, now, snap.activity.near_hostiles(),
                  player->life ? &*player->life : nullptr)) {
+            dbg("flask: slot %d used", slot + 1);
             actions.use_flask(game_, *player, static_cast<std::uint32_t>(slot));
         }
     }
@@ -259,6 +278,12 @@ void Sim::tick(Actions& actions, const std::function<void()>& request_pause) {
                  skill_cfg, *snap.skills, now, snap.activity,
                  cfg.jitter_sigma_s,
                  player->life ? &*player->life : nullptr)) {
+            const auto it = std::find_if(
+                snap.skills->skills.begin(), snap.skills->skills.end(),
+                [&](const SkillSnapshot& k) { return k.address == use.skill; });
+            dbg("skill: %s used", it != snap.skills->skills.end()
+                                      ? it->name.c_str()
+                                      : "unknown skill");
             actions.use_skill(game_, *player, use);
         }
         snap.skill_auto_note = skill_automator_.debug_note();
@@ -289,7 +314,7 @@ void Sim::tick(Actions& actions, const std::function<void()>& request_pause) {
         const std::chrono::duration<float> idle =
             now - std::chrono::steady_clock::time_point(
                       std::chrono::steady_clock::duration(at));
-        manual_left_s = std::max(0.0f, explore_cfg.manual_pause_s - idle.count());
+        manual_left_s = (std::max)(0.0f, explore_cfg.manual_pause_s - idle.count());
     }
     const bool manual = manual_left_s > 0.0f;
     // The route plans with the movement the Pilot has. The Pilot neither

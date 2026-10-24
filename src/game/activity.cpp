@@ -1,6 +1,7 @@
 #include "game/activity.hpp"
 
 #include "game/buffs.hpp"
+#include "game/log.hpp"
 #include "game/offsets.hpp"
 #include "game/std_map.hpp"
 
@@ -436,6 +437,15 @@ bool position_unset(const Game& game, std::uintptr_t entity) {
 
 }  // namespace
 
+std::optional<std::pair<float, float>> read_world_xy(
+    const Game& game, const GameObjectHandle& player) {
+    const auto render = get_component(game, player, Component::Render);
+    if (const auto pos = render_xy_at(game, render.value_or(0))) {
+        return std::make_pair(pos->x, pos->y);
+    }
+    return std::nullopt;
+}
+
 ActivitySnapshot read_activity(
     const Game& game,
     const GameObjectHandle& player,
@@ -462,6 +472,7 @@ ActivitySnapshot read_activity(
     const auto size =
         game.read<std::uint64_t>(manager + off::kEntityMgrAwakeSize);
     if (!head || !size || !plausible_ptr(*head) || *size > kMaxAwake) {
+        snap.incomplete = "awake list unreadable";
         return snap;
     }
     snap.awake_count = static_cast<int>(*size);
@@ -485,12 +496,16 @@ ActivitySnapshot read_activity(
     snap.player_id = read_entity_id(game, player.game_object);
     if (!player_grid || !grid_set(*player_grid) || !player_alliance) {
         snap.valid = true;
+        snap.incomplete = !player_alliance ? "player alliance unreadable"
+                                           : "player cell unreadable";
         return snap;
     }
 
     const int range_sq = nearby_grid_range * nearby_grid_range;
     const int fight_sq = kFightRange * kFightRange;
+    int visited = 0;
     walk_std_map(game, *head, kMaxAwake, [&](const StdMapNode& node) {
+        ++visited;
         const auto entity = node.value;
         if (!plausible_ptr(entity) || entity == player.address) {
             return;
@@ -613,6 +628,12 @@ ActivitySnapshot read_activity(
         }
     });
 
+    // The map holds exactly `size` nodes: fewer visited means the walk broke off.
+    if (visited < snap.awake_count) {
+        snap.incomplete = "entity walk stopped at " + std::to_string(visited) +
+                          " of " + std::to_string(snap.awake_count);
+    }
+
     if (map_pass) {
         const auto sleep_head =
             game.read<std::uintptr_t>(manager + off::kEntityMgrSleepMap);
@@ -656,6 +677,7 @@ ActivitySnapshot read_activity(
 
 void ActivityTracker::reset() {
     last_ = {};
+    logged_incomplete_.clear();
     next_ = {};
     map_next_ = {};
     walk_next_ = {};
@@ -797,6 +819,12 @@ ActivitySnapshot ActivityTracker::update(
         last_y_.reset();
     }
     snap.moving = moving_;
+    if (snap.incomplete != logged_incomplete_) {
+        logged_incomplete_ = snap.incomplete;
+        dbg("activity: %s", snap.incomplete.empty()
+                                ? "pass complete again"
+                                : ("incomplete pass: " + snap.incomplete).c_str());
+    }
     refresh_walk(game, player, session, now);
     snap.walk = walk_;
     if (map_due && snap.valid) {

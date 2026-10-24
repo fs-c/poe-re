@@ -603,7 +603,7 @@ std::vector<int> order_open_path(const std::vector<int>& dist, int n,
 
 std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
                               GridPoint start, int radius,
-                              const Cancel* cancel) {
+                              const MoveModel& model, const Cancel* cancel) {
     const auto start_open = nav.nearest_open(start, kSnap);
     if (!start_open || coverage.size() == 0) {
         return std::nullopt;
@@ -720,71 +720,59 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
         return tour;
     }
 
-    // Walking distances between stops, over the cover cells: two cells link
-    // when a node link crosses between them. Links go both ways, so each
-    // side sets its own bit.
-    std::vector<std::uint8_t> cover_links(static_cast<std::size_t>(cn), 0);
-    const auto link_bit = [](int dx, int dy) {
-        constexpr int kBit[3][3] = {{0, 1, 2}, {3, -1, 4}, {5, 6, 7}};
-        return 1 << kBit[dy + 1][dx + 1];
-    };
-    for (const int i : floor) {
-        const int cp = cover_of(i);
-        const int k = nav.links(i, links);
-        for (int e = 0; e < k; ++e) {
-            const int cq = cover_of(links[e]);
-            if (cq != cp) {
-                cover_links[static_cast<std::size_t>(cp)] |=
-                    link_bit(cq % cw - cp % cw, cq / cw - cp / cw);
-            }
-        }
-    }
-
+    // Time between stops, in milliseconds: a Dijkstra over the node graph from
+    // each stop, ended once every stop is settled, priced by the model. Stops
+    // are few (tens), so exact distances are affordable.
     const int k = static_cast<int>(stops.size()) + 1;
-    std::vector<int> node_cell(static_cast<std::size_t>(k));
-    node_cell[0] = cover_of(start_node);
+    std::vector<int> stop_node(static_cast<std::size_t>(k));
+    stop_node[0] = start_node;
     for (int s = 1; s < k; ++s) {
-        node_cell[static_cast<std::size_t>(s)] =
-            coverage.cell_of(stops[static_cast<std::size_t>(s - 1)].at);
+        stop_node[static_cast<std::size_t>(s)] =
+            nav.node_at(stops[static_cast<std::size_t>(s - 1)].at);
     }
+    std::vector<std::uint8_t> is_stop(static_cast<std::size_t>(nav.nodes()), 0);
+    for (const int n : stop_node) {
+        is_stop[static_cast<std::size_t>(n)] = 1;
+    }
+    const int distinct = static_cast<int>(
+        std::count(is_stop.begin(), is_stop.end(), std::uint8_t{1}));
     std::vector<int> dmat(static_cast<std::size_t>(k) * k, kFar);
-    std::vector<int> dist(static_cast<std::size_t>(cn));
+    std::vector<int> dist(static_cast<std::size_t>(nav.nodes()));
     for (int a = 0; a < k; ++a) {
         if (cancelled(cancel)) {
             return std::nullopt;
         }
         std::fill(dist.begin(), dist.end(), kFar);
         MinHeap heap;
-        const int src = node_cell[static_cast<std::size_t>(a)];
+        const int src = stop_node[static_cast<std::size_t>(a)];
         dist[static_cast<std::size_t>(src)] = 0;
         heap.push({0, src});
-        while (!heap.empty()) {
-            const auto [dc, c] = heap.top();
+        int unsettled = distinct;
+        while (!heap.empty() && unsettled > 0) {
+            const auto [dc, i] = heap.top();
             heap.pop();
-            if (dc > dist[static_cast<std::size_t>(c)]) {
+            if (dc > dist[static_cast<std::size_t>(i)]) {
                 continue;
             }
-            const std::uint8_t mask = cover_links[static_cast<std::size_t>(c)];
-            for (int dy = -1; dy <= 1; ++dy) {
-                for (int dx = -1; dx <= 1; ++dx) {
-                    if ((dx == 0 && dy == 0) ||
-                        (mask & link_bit(dx, dy)) == 0) {
-                        continue;
-                    }
-                    const int q = c + dy * cw + dx;
-                    const int nd =
-                        dc + (dx != 0 && dy != 0 ? kDiagonal : kStraight);
-                    if (nd < dist[static_cast<std::size_t>(q)]) {
-                        dist[static_cast<std::size_t>(q)] = nd;
-                        heap.push({nd, q});
-                    }
+            unsettled -= is_stop[static_cast<std::size_t>(i)];
+            const GridPoint p = nav.node_point(i);
+            const int m = nav.links(i, links);
+            for (int e = 0; e < m; ++e) {
+                const int j = links[e];
+                const int nd = dc + octile(p, nav.node_point(j));
+                if (nd < dist[static_cast<std::size_t>(j)]) {
+                    dist[static_cast<std::size_t>(j)] = nd;
+                    heap.push({nd, j});
                 }
             }
         }
         for (int b = 0; b < k; ++b) {
+            const int d = dist[static_cast<std::size_t>(
+                stop_node[static_cast<std::size_t>(b)])];
             dmat[static_cast<std::size_t>(a) * k + b] =
-                dist[static_cast<std::size_t>(
-                    node_cell[static_cast<std::size_t>(b)])];
+                d >= kFar ? kFar
+                          : static_cast<int>(std::lround(
+                                1000.0f * model.time(static_cast<float>(d) / kStraight)));
         }
     }
 
@@ -793,9 +781,17 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
         return std::nullopt;
     }
     tour.stops.reserve(stops.size());
+    tour.legs.reserve(stops.size());
+    GridPoint at = start;
     for (std::size_t i = 1; i < order.size(); ++i) {
         tour.stops.push_back(
             std::move(stops[static_cast<std::size_t>(order[i] - 1)]));
+        tour.legs.push_back(straighten(
+            nav, find_path(nav, at, tour.stops.back().at, cancel), model, cancel));
+        if (cancelled(cancel)) {
+            return std::nullopt;
+        }
+        at = tour.stops.back().at;
     }
     return tour;
 }

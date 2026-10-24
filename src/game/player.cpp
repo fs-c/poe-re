@@ -144,7 +144,8 @@ std::optional<PlayerSnapshot> read_player(const Game& game,
     return snap;
 }
 
-std::optional<float> read_camera_yaw(const Game& game, std::uintptr_t the_game) {
+std::optional<CameraSnapshot> read_camera(const Game& game,
+                                          std::uintptr_t the_game) {
     if (the_game == 0) {
         return std::nullopt;
     }
@@ -163,11 +164,19 @@ std::optional<float> read_camera_yaw(const Game& game, std::uintptr_t the_game) 
     if (!vt || !game.pointer_in_image(*vt)) {
         return std::nullopt;
     }
+    CameraSnapshot snap;
     const auto yaw = game.read<float>(*camera + off::kCameraZRotation);
-    if (!yaw || !std::isfinite(*yaw)) {
+    const auto ground = game.read<float>(*camera + off::kCameraGroundZ);
+    if (!yaw || !ground || !std::isfinite(*yaw) || !std::isfinite(*ground) ||
+        !game.read(*camera + off::kCameraView, snap.view.data(),
+                   sizeof(float) * snap.view.size()) ||
+        !game.read(*camera + off::kCameraProjection, snap.proj.data(),
+                   sizeof(float) * snap.proj.size())) {
         return std::nullopt;
     }
-    return *yaw;
+    snap.yaw = *yaw;
+    snap.ground_z = *ground;
+    return snap;
 }
 
 void LocalPlayerLocator::reset() {

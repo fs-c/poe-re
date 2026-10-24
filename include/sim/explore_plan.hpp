@@ -144,17 +144,21 @@ struct TourStop {
 
 struct Tour {
     std::vector<TourStop> stops;
+    // Per stop: the straightened walk to it from the stop before (the first
+    // from the start), as a leg between them would be planned.
+    std::vector<std::vector<GridPoint>> legs;
     // Per cover cell: some floor in it is reachable from the start.
     std::vector<std::uint8_t> reachable;
 };
 
 // Stops that together see every reachable cover cell not yet covered, in a
-// short walking order from `start`. The stops are a greedy set cover; the
-// order is nearest-neighbour improved by 2-opt and Or-opt over walking
-// distances. Empty when there is no open floor near `start` or when
-// cancelled.
+// quick walking order from `start`. The stops are a greedy set cover; the
+// order is nearest-neighbour improved by 2-opt and Or-opt over the time to
+// move between stops under `model`. Empty when there is no open floor near
+// `start` or when cancelled.
 std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
                               GridPoint start, int radius,
+                              const MoveModel& model,
                               const Cancel* cancel = nullptr);
 
 // Open-path ordering of `dist` (n x n, row-major, symmetric) starting at

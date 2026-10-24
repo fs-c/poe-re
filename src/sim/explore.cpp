@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cmath>
 #include <cstdio>
 #include <utility>
 
@@ -64,6 +65,9 @@ void Explorer::reset() {
     coverage_ = {};
     skipped_.clear();
     tour_.reset();
+    stop_state_.clear();
+    tour_id_ = 0;
+    tour_reason_.clear();
     stop_ = 0;
     stuck_count_ = 0;
     drop_path();
@@ -75,7 +79,10 @@ void Explorer::start() {
     }
     running_ = true;
     done_ = false;
+    replan_reason_ = tour_id_ == 0 ? "started" : "restarted";
+    dbg("explore: %s", replan_reason_.c_str());
     tour_.reset();
+    floor_changed_ = false;
     stop_ = 0;
     stuck_count_ = 0;
     drop_path();
@@ -86,6 +93,7 @@ void Explorer::stop() {
     running_ = false;
     drop_path();
     note_ = done_ ? "explored" : "stopped";
+    dbg("explore: stop requested (%s)", note_.c_str());
 }
 
 void Explorer::drop_path() {
@@ -105,17 +113,23 @@ void Explorer::track_walk(const std::shared_ptr<const WalkMap>& walk) {
     if (!changed) {
         return;
     }
-    // New floor, or doors changed it. Nav grid and tour are rebuilt; what
-    // was covered stays covered.
     cancel_job();
     nav_.reset();
+    drop_path();
+    if (!resized) {
+        // Doors opened. The tour stays; legs are planned on the new floor.
+        floor_changed_ = true;
+        dbg("explore: walk grid changed (doors), keeping the tour");
+        return;
+    }
+    // New floor. Nav grid and tour are rebuilt.
     tour_.reset();
     stop_ = 0;
-    drop_path();
-    if (resized) {
-        coverage_.reset(walk->width, walk->height);
-        skipped_.assign(static_cast<std::size_t>(coverage_.size()), 0);
-    }
+    floor_changed_ = false;
+    replan_reason_ = "new area layout";
+    dbg("explore: %s", replan_reason_.c_str());
+    coverage_.reset(walk->width, walk->height);
+    skipped_.assign(static_cast<std::size_t>(coverage_.size()), 0);
 }
 
 void Explorer::launch(GridPoint from, std::optional<GridPoint> goal) {
@@ -136,17 +150,17 @@ void Explorer::launch(GridPoint from, std::optional<GridPoint> goal) {
                 }
                 r.nav = std::move(built);
             }
-            GridPoint to = goal.value_or(GridPoint{});
-            if (!goal) {
-                r.tour = plan_tour(*r.nav, coverage, from, radius,
-                                   cancel.get());
-                if (!r.tour || r.tour->stops.empty()) {
-                    return r;
-                }
-                to = r.tour->stops.front().at;
+            if (goal) {
+                r.path = straighten(*r.nav,
+                                    find_path(*r.nav, from, *goal, cancel.get()),
+                                    model, cancel.get());
+                return r;
             }
-            r.path = straighten(*r.nav, find_path(*r.nav, from, to, cancel.get()),
-                                model, cancel.get());
+            r.tour = plan_tour(*r.nav, coverage, from, radius, model,
+                               cancel.get());
+            if (r.tour && !r.tour->stops.empty()) {
+                r.path = r.tour->legs.front();
+            }
             return r;
         });
 }
@@ -169,19 +183,36 @@ void Explorer::take_job() {
             note_ = "no open floor near the player";
             return;
         }
+        if (r.tour->stops.empty()) {
+            done_ = true;
+            running_ = false;
+            note_ = "explored";
+            dbg("explore: explored");
+            return;
+        }
         tour_ = std::move(r.tour);
+        stop_state_.assign(tour_->stops.size(), StopState::Pending);
         stop_ = 0;
         stuck_count_ = 0;
+        ++tour_id_;
+        tour_reason_ = replan_reason_.empty() ? "replanned" : replan_reason_;
+        dbg("explore: tour %d (%s): %zu stops, first at %d,%d", tour_id_,
+            tour_reason_.c_str(), tour_->stops.size(),
+            tour_->stops.front().at.x, tour_->stops.front().at.y);
     }
     if (!tour_ || stop_ >= tour_->stops.size()) {
         return;
     }
     if (r.path.empty()) {
-        skip_stop();
+        dbg("explore: no way to stop %zu/%zu", stop_ + 1, tour_->stops.size());
+        leave_stop(StopState::Skipped);
         return;
     }
     path_ = std::move(r.path);
     path_i_ = 0;
+    dbg("explore: leg to stop %zu/%zu at %d,%d: %zu points", stop_ + 1,
+        tour_->stops.size(), tour_->stops[stop_].at.x, tour_->stops[stop_].at.y,
+        path_.size());
 }
 
 bool Explorer::stop_done(const TourStop& stop) const {
@@ -191,12 +222,19 @@ bool Explorer::stop_done(const TourStop& stop) const {
     });
 }
 
-void Explorer::skip_stop() {
+void Explorer::leave_stop(StopState state) {
+    // Targets it did not get to see are given up.
+    int unseen = 0;
     for (const int t : tour_->stops[stop_].targets) {
         if (!coverage_.covered(t)) {
             skipped_[static_cast<std::size_t>(t)] = 1;
+            ++unseen;
         }
     }
+    stop_state_[stop_] = state;
+    dbg("explore: stop %zu/%zu %s%s", stop_ + 1, tour_->stops.size(),
+        state == StopState::Reached ? "reached" : "skipped",
+        unseen > 0 ? ", unseen cells given up" : "");
     ++stop_;
     stuck_count_ = 0;
     drop_path();
@@ -204,8 +242,10 @@ void Explorer::skip_stop() {
 
 void Explorer::on_stuck() {
     ++stuck_count_;
+    dbg("explore: stuck %d/%d on stop %zu/%zu (%s)", stuck_count_, kStuckLimit,
+        stop_ + 1, tour_->stops.size(), note_.c_str());
     if (stuck_count_ >= kStuckLimit) {
-        skip_stop();
+        leave_stop(StopState::Skipped);
         return;
     }
     drop_path();
@@ -246,14 +286,25 @@ void Explorer::plan(GridPoint pos) {
         return;
     }
     while (stop_ < tour_->stops.size() && stop_done(tour_->stops[stop_])) {
+        stop_state_[stop_] = StopState::Passed;
+        dbg("explore: stop %zu/%zu seen on the way", stop_ + 1,
+            tour_->stops.size());
         ++stop_;
         stuck_count_ = 0;
         drop_path();
+    }
+    if (stop_ >= tour_->stops.size() && floor_changed_) {
+        floor_changed_ = false;
+        tour_.reset();
+        replan_reason_ = "floor opened by doors";
+        dbg("explore: %s", replan_reason_.c_str());
+        return;
     }
     if (stop_ >= tour_->stops.size()) {
         done_ = true;
         running_ = false;
         note_ = "explored";
+        dbg("explore: explored");
         drop_path();
         return;
     }
@@ -281,6 +332,8 @@ std::optional<GridPoint> Explorer::follow(GridPoint pos, int cap, bool carried,
     }
     if (nearest_d > sq(kOffPath)) {
         note_ = "back to route";
+        dbg("explore: %d cells off the leg, planning it again",
+            static_cast<int>(std::sqrt(static_cast<double>(nearest_d))));
         drop_path();
         return std::nullopt;
     }
@@ -288,7 +341,7 @@ std::optional<GridPoint> Explorer::follow(GridPoint pos, int cap, bool carried,
     if (dist_sq(pos, path_.back()) <= sq(kArrive)) {
         // Standing on the stop. What it was meant to see and has not is out
         // of reach of the plan; do not walk back for it.
-        skip_stop();
+        leave_stop(StopState::Reached);
         return std::nullopt;
     }
 
@@ -333,15 +386,44 @@ ExploreSnapshot Explorer::snapshot() const {
     s.running = running_;
     s.done = done_;
     s.note = note_;
+    s.radius = radius_;
+    s.tour = tour_id_;
+    s.tour_reason = tour_reason_;
+    s.stuck = stuck_count_;
     if (tour_) {
-        for (std::size_t i = stop_; i < tour_->stops.size(); ++i) {
-            if (!stop_done(tour_->stops[i])) {
-                s.stops.push_back(tour_->stops[i].at);
+        s.stop_total = static_cast<int>(tour_->stops.size());
+        for (std::size_t i = 0; i < tour_->stops.size(); ++i) {
+            StopState state = stop_state_[i];
+            // Seen on the way, not yet noticed by the next plan().
+            if (state == StopState::Pending && stop_done(tour_->stops[i])) {
+                state = StopState::Passed;
             }
+            if (state == StopState::Pending) {
+                if (s.stop_current == 0) {
+                    s.stop_current = static_cast<int>(i) + 1;
+                }
+                ++s.stops_left;
+            }
+            ExploreStop stop{tour_->stops[i].at, static_cast<int>(i) + 1, state, {}};
+            if (state == StopState::Pending) {
+                const auto& link = tour_->legs[i];
+                const std::size_t stride = (std::max<std::size_t>)(
+                    1, (link.size() + kMaxDrawnPath - 1) / kMaxDrawnPath);
+                for (std::size_t k = 0; k < link.size(); k += stride) {
+                    stop.link.push_back(link[k]);
+                }
+                if (!link.empty()) {
+                    stop.link.push_back(link.back());
+                }
+            }
+            s.stops.push_back(std::move(stop));
         }
-        s.stops_left = static_cast<int>(s.stops.size());
     }
     if (path_i_ < path_.size()) {
+        for (std::size_t i = path_i_ + 1; i < path_.size(); ++i) {
+            s.leg_left +=
+                std::sqrt(static_cast<float>(dist_sq(path_[i - 1], path_[i])));
+        }
         const std::size_t left = path_.size() - path_i_;
         const std::size_t stride = (left + kMaxDrawnPath - 1) / kMaxDrawnPath;
         for (std::size_t i = path_i_; i < path_.size(); i += stride) {
@@ -352,6 +434,15 @@ ExploreSnapshot Explorer::snapshot() const {
     s.cover_w = coverage_.width();
     s.cover_h = coverage_.height();
     s.cover.resize(static_cast<std::size_t>(coverage_.size()));
+    s.owner.assign(static_cast<std::size_t>(coverage_.size()), 0);
+    if (tour_) {
+        for (std::size_t i = 0; i < tour_->stops.size(); ++i) {
+            for (const int t : tour_->stops[i].targets) {
+                s.owner[static_cast<std::size_t>(t)] =
+                    static_cast<std::uint16_t>(i + 1);
+            }
+        }
+    }
     for (int c = 0; c < coverage_.size(); ++c) {
         const bool reachable =
             tour_ && tour_->reachable[static_cast<std::size_t>(c)] != 0;

@@ -4,6 +4,7 @@
 #include "game/handle.hpp"
 #include "game/life.hpp"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <mutex>
@@ -27,9 +28,41 @@ struct PlayerSnapshot {
 std::optional<PlayerSnapshot> read_player(const Game& game,
                                           std::uintptr_t player_addr);
 
-// Yaw of the gameplay camera, radians. Empty when the controller is missing.
-std::optional<float> read_camera_yaw(const Game& game,
-                                     std::uintptr_t the_game);
+// The gameplay camera.
+struct CameraSnapshot {
+    // Radians. The built-in minimap treats yaw + pi/4 as "up" (yaw 0 looks
+    // toward +X+Y).
+    float yaw = 0.0f;
+    // Height of the ground under the player, world units.
+    float ground_z = 0.0f;
+    // Row-major, row vectors: clip = (x, y, z, 1) * view * proj.
+    std::array<float, 16> view{};
+    std::array<float, 16> proj{};
+
+    // World position to pixels of a w x h window. False when behind the camera.
+    [[nodiscard]] bool project(float x, float y, float z, float w, float h,
+                               float* sx, float* sy) const {
+        float c[4];
+        for (int j = 0; j < 4; ++j) {
+            c[j] = x * view[j] + y * view[4 + j] + z * view[8 + j] + view[12 + j];
+        }
+        float clip[4];
+        for (int j = 0; j < 4; ++j) {
+            clip[j] = c[0] * proj[j] + c[1] * proj[4 + j] + c[2] * proj[8 + j] +
+                      c[3] * proj[12 + j];
+        }
+        if (clip[3] <= 1.0f) {
+            return false;
+        }
+        *sx = (clip[0] / clip[3] * 0.5f + 0.5f) * w;
+        *sy = (0.5f - clip[1] / clip[3] * 0.5f) * h;
+        return true;
+    }
+};
+
+// Empty when the controller is missing.
+std::optional<CameraSnapshot> read_camera(const Game& game,
+                                          std::uintptr_t the_game);
 
 [[nodiscard]] bool escape_menu_on_stack(const Game& game,
                                         const PlayerSnapshot& snap);

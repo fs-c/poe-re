@@ -11,6 +11,7 @@ only. Nothing is written to the game.
     python tools/poe_mem.py monsters [radius]
     python tools/poe_mem.py entities [radius] [--grep s] [--all]
     python tools/poe_mem.py watch [seconds] [interval_ms] [--out f.csv] [--log [--grep s]]
+    python tools/poe_mem.py export-layout <name> [--force]
     python tools/poe_mem.py dump <addr> [bytes]
 
 As a library: `from poe_mem import Poe; p = Poe(); p.player()`.
@@ -21,6 +22,8 @@ from __future__ import annotations
 import argparse
 import ctypes
 import ctypes.wintypes as wt
+import json
+import pathlib
 import re
 import struct
 import sys
@@ -28,6 +31,7 @@ import threading
 import time
 
 EXE = "PathOfExileSteam.exe"
+LAYOUTS = pathlib.Path(__file__).resolve().parent.parent / "layouts"
 
 # offsets.hpp
 AOB_SESSION_HOLDER = "48 39 2D ?? ?? ?? ?? 0F 85 ?? ?? ?? ?? B9 60 03 00 00"
@@ -782,6 +786,30 @@ def cmd_monsters(p: Poe, args) -> None:
               f"targetable {m['targetable']} at {m['grid']}")
 
 
+def cmd_export_layout(p: Poe, args) -> None:
+    """Snapshot the walk grid and the player's spot into layouts/<name>.json
+    (size, min_walk, start, when) and layouts/<name>.walk (the packed nibbles),
+    for explore-plan-cli and tools/eval_layouts.py. Stand where the auto-play
+    would start the area."""
+    out = LAYOUTS / args.name
+    if (out.with_suffix(".json").exists() or out.with_suffix(".walk").exists()) and not args.force:
+        raise SystemExit(f"{args.name} exists in {LAYOUTS} (--force to replace)")
+    tm = p.tile_map()
+    pl = p.player()
+    layer = p.layer(0, tm)
+    need = tm["bytes_per_row"] * tm["height"]
+    if len(layer.data) < need:
+        raise SystemExit(f"walk layer unreadable ({len(layer.data)} of {need} bytes)")
+    meta = {"width": tm["width"], "height": tm["height"],
+            "bytes_per_row": tm["bytes_per_row"], "min_walk": pl["size"] + 1,
+            "start": list(pl["grid"]), "exported": time.strftime("%Y-%m-%d %H:%M")}
+    LAYOUTS.mkdir(exist_ok=True)
+    out.with_suffix(".walk").write_bytes(layer.data[:need])
+    out.with_suffix(".json").write_text(json.dumps(meta))
+    print(f"{out}: {meta['width']}x{meta['height']} cells, start {pl['grid']}, "
+          f"min_walk {meta['min_walk']}")
+
+
 def cmd_dump(p: Poe, args) -> None:
     addr = int(args.addr, 16)
     raw = p.read(addr, args.bytes)
@@ -818,6 +846,10 @@ def main() -> None:
     m = sub.add_parser("monsters")
     m.add_argument("radius", type=int, nargs="?", default=200)
     m.set_defaults(fn=cmd_monsters)
+    x = sub.add_parser("export-layout")
+    x.add_argument("name", help="writes layouts/<name>.json and layouts/<name>.walk")
+    x.add_argument("--force", action="store_true", help="replace an existing layout")
+    x.set_defaults(fn=cmd_export_layout)
     d = sub.add_parser("dump")
     d.add_argument("addr")
     d.add_argument("bytes", type=lambda v: int(v, 0), nargs="?", default=0x100)

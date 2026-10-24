@@ -25,6 +25,7 @@ struct OverlaySettings {
     bool map_visible = false;
     float map_alpha = 0.60f;
     bool map_camera = false;
+    bool world_overlay = true;
     FlaskAutoConfig flask{};
     SkillAutoConfig skill{};
     LowLifePauseConfig pause{};
@@ -39,6 +40,7 @@ bool* g_visible = nullptr;
 bool* g_map_visible = nullptr;
 float* g_map_alpha = nullptr;
 bool* g_map_camera = nullptr;
+bool* g_world_overlay = nullptr;
 OverlaySettings g_loaded{};
 
 constexpr int kMaxSavedSkills = 48;
@@ -168,6 +170,10 @@ void read_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
         g_loaded.map_camera = v != 0;
         return;
     }
+    if (parse_int(value_after(line, "WorldOverlay"), &v)) {
+        g_loaded.world_overlay = v != 0;
+        return;
+    }
     if (parse_int(value_after(line, "PauseEnabled"), &v)) {
         g_loaded.pause.enabled = v != 0;
         return;
@@ -190,6 +196,10 @@ void read_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
     }
     if (parse_int(value_after(line, "KeepRange"), &v)) {
         g_loaded.pilot.range_cells = sim::clamp_attack_range(v);
+        return;
+    }
+    if (parse_float(value_after(line, "DpsWindow"), &f)) {
+        g_loaded.pilot.dps_window_s = f;
         return;
     }
     if (parse_float(value_after(line, "AttackPause"), &f)) {
@@ -373,6 +383,9 @@ void apply_all(ImGuiContext*, ImGuiSettingsHandler*) {
     if (g_map_camera != nullptr) {
         *g_map_camera = g_loaded.map_camera;
     }
+    if (g_world_overlay != nullptr) {
+        *g_world_overlay = g_loaded.world_overlay;
+    }
     if (g_sim != nullptr) {
         g_sim->set_flask_config(g_loaded.flask);
         g_sim->set_skill_config(g_loaded.skill);
@@ -400,6 +413,9 @@ void write_all(ImGuiContext*,
     if (g_map_camera != nullptr) {
         s.map_camera = *g_map_camera;
     }
+    if (g_world_overlay != nullptr) {
+        s.world_overlay = *g_world_overlay;
+    }
     if (g_sim != nullptr) {
         s.flask = g_sim->flask_config();
         s.skill = g_sim->skill_config();
@@ -414,6 +430,7 @@ void write_all(ImGuiContext*,
     buf->appendf("MapVisible=%d\n", s.map_visible ? 1 : 0);
     buf->appendf("MapAlpha=%.3f\n", s.map_alpha);
     buf->appendf("MapCamera=%d\n", s.map_camera ? 1 : 0);
+    buf->appendf("WorldOverlay=%d\n", s.world_overlay ? 1 : 0);
     buf->appendf("PauseEnabled=%d\n", s.pause.enabled ? 1 : 0);
     buf->appendf("PauseThreshold=%.4f\n", s.pause.threshold);
     buf->appendf("EsCountsAgainstMana=%d\n",
@@ -427,6 +444,7 @@ void write_all(ImGuiContext*,
     buf->appendf("AttackSkill=%s\n", s.pilot.attack_id.c_str());
     buf->appendf("KeepRange=%d\n", s.pilot.range_cells);
     buf->appendf("AttackPause=%.3f\n", s.pilot.attack_pause_s);
+    buf->appendf("DpsWindow=%.3f\n", s.pilot.dps_window_s);
     buf->appendf("DangerSpace=%.3f\n", s.pilot.danger_space);
     buf->appendf("DangerLeave=%.3f\n", s.pilot.danger_leave);
     for (std::size_t i = 0; i < s.pilot.rules.size(); ++i) {
@@ -494,12 +512,13 @@ const char* imgui_ini_path() {
 }
 
 void install_settings(sim::Sim& sim, bool* visible, bool* map_visible,
-                      float* map_alpha, bool* map_camera) {
+                      float* map_alpha, bool* map_camera, bool* world_overlay) {
     g_sim = &sim;
     g_visible = visible;
     g_map_visible = map_visible;
     g_map_alpha = map_alpha;
     g_map_camera = map_camera;
+    g_world_overlay = world_overlay;
 
     ImGuiSettingsHandler handler{};
     handler.TypeName = "PoeRe";

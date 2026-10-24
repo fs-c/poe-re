@@ -11,6 +11,7 @@ struct HudCallbacks {
     std::function<void(int)> use_flask;
     std::function<void(SkillUse)> use_skill;
     std::function<void()> open_pause;
+    bool* world_overlay = nullptr;
 };
 
 void draw(const sim::FrameSnapshot& snap, sim::Sim& sim, const HudCallbacks& cb);
@@ -19,5 +20,10 @@ void draw(const sim::FrameSnapshot& snap, sim::Sim& sim, const HudCallbacks& cb)
 // window can stay up while playing. The options popup captures clicks itself.
 void draw_map(const sim::FrameSnapshot& snap, float* opacity,
               bool* align_camera);
+
+// Auto-play state drawn into the game scene (rings on the ground, marks on
+// monsters), behind the other windows. Does nothing without a camera.
+void draw_world(const sim::FrameSnapshot& snap,
+                const std::optional<sim::Sim::LiveView>& live);
 
 }  // namespace poe::ui

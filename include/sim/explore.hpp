@@ -22,6 +22,22 @@ enum class CoverState : std::uint8_t {
     Skipped = 3,  // a stop for it was stuck or unreachable
 };
 
+// What became of a tour stop.
+enum class StopState : std::uint8_t {
+    Pending = 0,  // still to walk to (the first one is the current stop)
+    Reached = 1,  // walked to
+    Passed = 2,   // everything it was for got seen on the way to another
+    Skipped = 3,  // stuck or unreachable; what it was for is given up
+};
+
+struct ExploreStop {
+    GridPoint at{};
+    int number = 0;  // position in the tour, from 1
+    StopState state = StopState::Pending;
+    // The planned walk from the previous stop (empty for the first).
+    std::vector<GridPoint> link;
+};
+
 struct ExploreSnapshot {
     bool running = false;
     bool done = false;
@@ -30,16 +46,30 @@ struct ExploreSnapshot {
     // Reachable cover cells, not yet seen and seen.
     int open_left = 0;
     int covered = 0;
+    // Location cells around the player that count as seen.
+    int radius = 0;
     // Seconds until auto-play takes over again after manual input. 0 when
     // auto-play is not waiting on the player.
     float manual_left_s = 0.0f;
-    // Location cells: the rest of the current leg, and the remaining stops.
+    // Location cells: the rest of the current leg, and every stop of the tour
+    // in its fixed walking order.
     std::vector<GridPoint> path;
-    std::vector<GridPoint> stops;
+    std::vector<ExploreStop> stops;
+    // The tour is planned once, and again only when the floor changes (doors) or
+    // auto-play is started. `tour` counts the plans; `tour_reason` says why the
+    // last one happened.
+    int tour = 0;
+    std::string tour_reason;
+    int stop_total = 0;
+    int stop_current = 0;  // number of the stop being walked to, 0 when none
+    int stuck = 0;         // stucks on the current stop
+    float leg_left = 0.0f;  // location cells to go on the current leg
     // CoverState per cover cell (kCoverBlock location cells), row-major.
     int cover_w = 0;
     int cover_h = 0;
     std::vector<std::uint8_t> cover;
+    // Per cover cell: the number of the stop planned to see it, 0 for none.
+    std::vector<std::uint16_t> owner;
 };
 
 // Seconds without human input before auto-play takes over again.
@@ -113,10 +143,10 @@ class Explorer {
     void take_job();
     void plan(GridPoint pos);
     [[nodiscard]] bool stop_done(const TourStop& stop) const;
-    // Leave the current stop. Targets it did not get to see are skipped.
-    void skip_stop();
     void drop_path();
     void on_stuck();
+    // Leave the current stop for good with `state` and go on to the next.
+    void leave_stop(StopState state);
 
     bool running_ = false;
     bool done_ = false;
@@ -132,6 +162,14 @@ class Explorer {
     std::vector<std::uint8_t> skipped_;
     std::optional<Tour> tour_;
     std::size_t stop_ = 0;
+    std::vector<StopState> stop_state_;
+    int tour_id_ = 0;
+    // Why the tour is being planned, and why it was.
+    std::string replan_reason_;
+    std::string tour_reason_;
+    // Doors changed the floor since the tour was planned. The tour stays valid
+    // (floor only opens); what the new floor reveals is planned once it ends.
+    bool floor_changed_ = false;
 
     // Current leg, location cells, and the index of the point we are nearest.
     std::vector<GridPoint> path_;

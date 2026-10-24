@@ -31,6 +31,16 @@ class Sim {
     [[nodiscard]] FrameSnapshot snapshot() const;
     [[nodiscard]] std::optional<PlayerSnapshot> pause_player() const;
 
+    // The camera and the player's position, read now rather than as of the
+    // last tick: the game draws more often than it ticks, so a world overlay
+    // projected from the snapshot trails the picture. Call from Present.
+    struct LiveView {
+        CameraSnapshot camera;
+        float x = 0.0f;
+        float y = 0.0f;
+    };
+    [[nodiscard]] std::optional<LiveView> live_view() const;
+
     FlaskAutoConfig flask_config() const;
     void set_flask_config(FlaskAutoConfig cfg);
     SkillAutoConfig skill_config() const;

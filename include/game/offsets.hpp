@@ -109,6 +109,13 @@ inline constexpr std::uint32_t kGameStateControllerInGameState = 0x978;
 inline constexpr std::uint32_t kGameStateControllerCamera = 0x270;
 inline constexpr std::uint32_t kCameraZRotation = 0x46C;
 inline constexpr std::uint32_t kCameraEmbeddedVtable = 0xA8;
+// Row-vector matrices (point * view * proj), confirmed live: the player's world
+// position lands at camera x 0. +0x2A8 view (world x, y, z; z is height), +0x390
+// projection (D3D left-handed, 45 degree vertical FOV, aspect of the window).
+// +0x4B4 is the ground height under the player.
+inline constexpr std::uint32_t kCameraView = 0x2A8;
+inline constexpr std::uint32_t kCameraProjection = 0x390;
+inline constexpr std::uint32_t kCameraGroundZ = 0x4B4;
 // TheGame UI state stacks. Primary vector<shared_ptr> at +0x08/+0x10/+0x18
 // (top = end-0x10). OnFrame ticks the copy at +0x20/+0x28/+0x30. +0x38 is
 // OnFrame reentrancy; +0x40 dirty means resync tick-stack from primary.

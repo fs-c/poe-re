@@ -83,6 +83,7 @@ bool g_visible = true;
 bool g_map_visible = false;
 float g_map_alpha = 0.60f;
 bool g_map_camera = false;
+bool g_world_overlay = true;
 HWND g_hwnd = nullptr;
 WNDPROC orig_wndproc = nullptr;
 std::atomic<bool> g_scan_run{false};
@@ -983,7 +984,8 @@ bool init_imgui(IDXGISwapChain* swap) {
     if (const char* ini = poe::ui::imgui_ini_path()) {
         ImGui::GetIO().IniFilename = ini;
         poe::ui::install_settings(g_sim, &g_visible, &g_map_visible,
-                                  &g_map_alpha, &g_map_camera);
+                                  &g_map_alpha, &g_map_camera,
+                                  &g_world_overlay);
     } else {
         ImGui::GetIO().IniFilename = nullptr;
     }
@@ -1161,9 +1163,12 @@ void draw_overlay(IDXGISwapChain* swap) {
         poe::ui::mark_settings_dirty();
     }
 
-    if (g_visible || g_map_visible) {
+    if (g_visible || g_map_visible || g_world_overlay) {
         auto snap = g_sim.snapshot();
         snap.action_note = g_actions.note();
+        if (g_world_overlay) {
+            poe::ui::draw_world(snap, g_sim.live_view());
+        }
         if (g_visible) {
             poe::ui::draw(snap, g_sim, {
                 [](int slot) {
@@ -1178,6 +1183,7 @@ void draw_overlay(IDXGISwapChain* swap) {
                     }
                 },
                 []() { g_pending_pause.store(true); },
+                &g_world_overlay,
             });
         }
         if (g_map_visible) {

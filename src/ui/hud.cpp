@@ -288,6 +288,19 @@ void draw_pilot_controls(const std::optional<poe::SkillsSnapshot>& skills,
             "triggers other skills (spellslinger). Staying by a target strafes "
             "in the time between.");
     }
+    ImGui::SetNextItemWidth(-1.0f);
+    changed |= ImGui::SliderFloat("DPS window", &cfg.dps_window_s,
+                                  poe::sim::kDpsWindowMin,
+                                  poe::sim::kDpsWindowMax, "%.1f s",
+                                  ImGuiSliderFlags_Logarithmic);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "How long the damage dealt to a target is averaged over to "
+            "estimate how long it will take to kill. Raise it when your "
+            "damage is spiky (big hits with gaps). No estimate is made, and "
+            "no target given up on it, before a full window has passed since "
+            "the first hit.");
+    }
 
     if (ImGui::BeginTable("rarity_rules", 3, ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("Rarity", ImGuiTableColumnFlags_WidthFixed);
@@ -357,10 +370,13 @@ void draw_pilot_controls(const std::optional<poe::SkillsSnapshot>& skills,
     }
 }
 
+// Why draw_world last drew nothing, for the panel.
+const char* g_world_status = "not called";
+
 void draw_auto_play(const poe::sim::ExploreSnapshot& explore,
                     const poe::sim::PilotSnapshot& pilot,
                     const std::optional<poe::SkillsSnapshot>& skills,
-                    poe::sim::Sim& sim) {
+                    poe::sim::Sim& sim, bool* world_overlay) {
     if (ImGui::Button(explore.running ? "Stop (F9)" : "Explore (F9)")) {
         sim.toggle_auto_play();
     }
@@ -374,14 +390,51 @@ void draw_auto_play(const poe::sim::ExploreSnapshot& explore,
         ImGui::SameLine();
         ImGui::TextDisabled("%s", explore.note.c_str());
     }
-    if (explore.stops_left > 0 || explore.open_left > 0) {
-        ImGui::TextDisabled("%d stops · %d cells open", explore.stops_left,
-                            explore.open_left);
+    if (world_overlay != nullptr &&
+        ImGui::Checkbox("Draw in the game world", world_overlay)) {
+        mark_settings_dirty();
+    }
+    if (world_overlay != nullptr && *world_overlay) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", g_world_status);
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Rings on the ground (attack range, detection range), marks on "
+            "tracked monsters (red kill, orange on the way, grey given up) and "
+            "the route ahead.");
+    }
+    if (explore.stop_total > 0) {
+        ImGui::TextDisabled("stop %d of %d · %d left · %d cells open",
+                            explore.stop_current, explore.stop_total,
+                            explore.stops_left, explore.open_left);
+        ImGui::TextDisabled("tour %d (%s)%s", explore.tour,
+                            explore.tour_reason.c_str(),
+                            explore.stuck > 0 ? " · stuck" : "");
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip(
+                "The order of the stops is fixed when the tour is planned (a "
+                "short walk through all of them). It is planned again only "
+                "when auto-play is started or the walk grid changes (a door "
+                "opened). Stops whose cells were seen on the way are dropped "
+                "from it, not reordered.");
+        }
+        if (explore.leg_left > 0.0f) {
+            ImGui::TextDisabled("leg: %.0f cells to go · stuck %d/3",
+                                explore.leg_left, explore.stuck);
+        }
     }
     if (explore.running) {
         ImGui::TextDisabled("%s%s%s", pilot.mode.c_str(),
                             pilot.note.empty() ? "" : " · ", pilot.note.c_str());
         if (pilot.has_focus) {
+            if (pilot.focus_budget_s > 0.0f && pilot.focus_elapsed_s >= 0.0f) {
+                ImGui::TextDisabled("target #%d · budget %.1f/%.0fs",
+                                    pilot.focus_id, pilot.focus_elapsed_s,
+                                    pilot.focus_budget_s);
+            } else {
+                ImGui::TextDisabled("target #%d", pilot.focus_id);
+            }
             if (pilot.focus_eta_s >= 0.0f && pilot.focus_eta_s < 1e5f) {
                 ImGui::TextDisabled("target %s · %.0f%% · %.1fs to go",
                                     poe::sim::kRarityNames[pilot.focus_rarity],
@@ -396,6 +449,31 @@ void draw_auto_play(const poe::sim::ExploreSnapshot& explore,
     }
     ImGui::TextDisabled("damage taken %.0f%%/s · dps %.0f", pilot.danger * 100.0f,
                         pilot.dps);
+    if (explore.running) {
+        ImGui::TextDisabled("attack %s · blink %s · travel %s%s",
+                            pilot.attack_ready ? "ready" : "waiting",
+                            pilot.model.blink.usable
+                                ? (pilot.blink_ready ? "ready" : "cooldown")
+                                : "off",
+                            pilot.model.travel.usable
+                                ? (pilot.travel_ready ? "ready" : "cooldown")
+                                : "off",
+                            pilot.travelling ? " · travelling" : "");
+        int kill = 0;
+        int way = 0;
+        int gave_up = 0;
+        for (const auto& t : pilot.tracks) {
+            if (t.gave_up) {
+                ++gave_up;
+            } else if (t.policy == poe::sim::TargetPolicy::Kill) {
+                ++kill;
+            } else if (t.policy == poe::sim::TargetPolicy::OnTheWay) {
+                ++way;
+            }
+        }
+        ImGui::TextDisabled("tracking %d to kill · %d on the way · %d given up",
+                            kill, way, gave_up);
+    }
     ImGui::TextDisabled("walk %.0f · travel %s · blink %s cells/s",
                         pilot.model.walk.speed,
                         pilot.model.travel.usable ? "on" : "off",
@@ -902,10 +980,35 @@ float draw_map_status(const poe::sim::ExploreSnapshot& explore,
         std::snprintf(state, sizeof(state), "auto-play off · F9%s%s",
                       explore.note.empty() ? "" : " · ", explore.note.c_str());
     }
-    char progress[48] = "";
+    char progress[96] = "";
+    int n = 0;
+    const auto amount = [](float v, char* out, std::size_t size) {
+        if (v >= 1000.0f) {
+            std::snprintf(out, size, "%.1fk", v / 1000.0f);
+        } else {
+            std::snprintf(out, size, "%.0f", v);
+        }
+    };
+    if (explore.running) {
+        // Damage dealt to the focus now, the average learned from kills, and
+        // what comes in.
+        char now_dps[16];
+        char avg_dps[16];
+        amount(pilot.has_focus ? pilot.focus_dps : 0.0f, now_dps, sizeof(now_dps));
+        amount(pilot.dps, avg_dps, sizeof(avg_dps));
+        n += std::snprintf(progress + n, sizeof(progress) - n,
+                           "dps %s (avg %s) · hit %.0f%%/s · ", now_dps, avg_dps,
+                           pilot.danger * 100.0f);
+    }
     if (const int seen = explore.covered + explore.open_left; seen > 0) {
-        std::snprintf(progress, sizeof(progress), "%d stops · %d%%",
-                      explore.stops_left, explore.covered * 100 / seen);
+        if (explore.stop_current > 0) {
+            std::snprintf(progress + n, sizeof(progress) - n, "stop %d/%d · %d%%",
+                          explore.stop_current, explore.stop_total,
+                          explore.covered * 100 / seen);
+        } else {
+            std::snprintf(progress + n, sizeof(progress) - n, "%d%%",
+                          explore.covered * 100 / seen);
+        }
     }
 
     const ImVec2 pos = ImGui::GetWindowPos();
@@ -1025,6 +1128,8 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
         float zoom_rel = 0.0f;
         bool follow = true;
         bool coverage = true;
+        // Tint the cover cells by the stop that sees them.
+        bool areas = false;
         int seen_w = -1;
         int seen_h = -1;
         float canvas_w = 0.0f;
@@ -1131,9 +1236,9 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
             float uy = 1.0f;
         };
         Axes axes;
-        if (align_camera != nullptr && *align_camera && snap.has_camera_yaw) {
+        if (align_camera != nullptr && *align_camera && snap.camera) {
             constexpr float kQuarterTurn = 0.7853981633974483f;
-            const float phi = snap.camera_yaw + kQuarterTurn;
+            const float phi = snap.camera->yaw + kQuarterTurn;
             const float c = std::cos(phi);
             const float s = std::sin(phi);
             axes.rx = s;
@@ -1286,8 +1391,33 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
             const int cx1 = std::min(explore.cover_w - 1, x_last / kCell);
             const int cy0 = std::max(0, y_first / kCell);
             const int cy1 = std::min(explore.cover_h - 1, y_last / kCell);
-            const auto cover_color = [&](std::uint8_t state) -> ImU32 {
-                switch (static_cast<poe::sim::CoverState>(state)) {
+            // A run is the cell's state, and its owner while showing areas.
+            const auto cell_key = [&](int cx, int cy) -> std::uint32_t {
+                const std::size_t i =
+                    static_cast<std::size_t>(cy * explore.cover_w + cx);
+                const std::uint32_t owner = view.areas ? explore.owner[i] : 0;
+                return owner << 8 | explore.cover[i];
+            };
+            const auto cover_color = [&](std::uint32_t key) -> ImU32 {
+                const auto state = static_cast<poe::sim::CoverState>(key & 0xFF);
+                if (const std::uint32_t owner = key >> 8;
+                    owner != 0 && state != poe::sim::CoverState::None) {
+                    // Golden-ratio hues keep neighbouring stops apart. Seen
+                    // cells are fainter than ones still to visit.
+                    float r = 0.0f;
+                    float g = 0.0f;
+                    float b = 0.0f;
+                    ImGui::ColorConvertHSVtoRGB(
+                        std::fmod(static_cast<float>(owner) * 0.618034f, 1.0f),
+                        0.65f, 1.0f, r, g, b);
+                    const float a =
+                        state == poe::sim::CoverState::Open ? 120.0f : 55.0f;
+                    return IM_COL32(static_cast<int>(r * 255),
+                                    static_cast<int>(g * 255),
+                                    static_cast<int>(b * 255),
+                                    static_cast<int>(a * op));
+                }
+                switch (state) {
                     case poe::sim::CoverState::Open:
                         return IM_COL32(230, 140, 50, static_cast<int>(90 * op));
                     case poe::sim::CoverState::Covered:
@@ -1300,7 +1430,7 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
             };
             for (int cy = cy0; cy <= cy1; ++cy) {
                 int run_x = cx0;
-                std::uint8_t run = 0;
+                std::uint32_t run = 0;
                 const auto flush = [&](int end_x) {
                     const ImU32 color = cover_color(run);
                     if (color == 0 || end_x <= run_x) {
@@ -1315,12 +1445,11 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
                                       color);
                 };
                 for (int cx = cx0; cx <= cx1; ++cx) {
-                    const std::uint8_t state = explore.cover[static_cast<std::size_t>(
-                        cy * explore.cover_w + cx)];
-                    if (state != run) {
+                    const std::uint32_t key = cell_key(cx, cy);
+                    if (key != run) {
                         flush(cx);
                         run_x = cx;
-                        run = state;
+                        run = key;
                     }
                 }
                 flush(cx1 + 1);
@@ -1330,9 +1459,70 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
             return to_screen(static_cast<float>(p.x) + 0.5f,
                              static_cast<float>(p.y) + 0.5f);
         };
-        for (const auto& stop : explore.stops) {
-            dl->AddCircle(centre(stop), (std::max)(view.zoom * 3.0f, 3.0f),
-                          IM_COL32(255, 210, 70, 160), 12, 1.0f);
+        {
+            // The tour in its walking order: pending stops numbered and joined
+            // from the end of the current leg; finished ones dim (seen on the
+            // way grey, given up red).
+            const float r = (std::max)(view.zoom * 3.0f, 3.0f);
+            std::vector<ImVec2> order;
+            int last_number = -1;
+            if (!explore.path.empty()) {
+                order.push_back(centre(explore.path.back()));
+            }
+            for (const auto& stop : explore.stops) {
+                const ImVec2 at = centre(stop.at);
+                switch (stop.state) {
+                    case poe::sim::StopState::Pending: {
+                        const bool current = stop.number == explore.stop_current;
+                        if (!current || order.empty()) {
+                            // The planned walk from the stop before, when that
+                            // is still ahead; straight from wherever else.
+                            if (!order.empty() && stop.number == last_number + 1) {
+                                for (const auto& p : stop.link) {
+                                    order.push_back(centre(p));
+                                }
+                            }
+                            order.push_back(at);
+                        }
+                        last_number = stop.number;
+                        dl->AddCircle(at, r,
+                                      current ? IM_COL32(255, 235, 120, 255)
+                                              : IM_COL32(255, 210, 70, 170),
+                                      12, current ? 2.0f : 1.0f);
+                        break;
+                    }
+                    case poe::sim::StopState::Reached:
+                        dl->AddCircleFilled(at, r * 0.5f,
+                                            IM_COL32(120, 220, 120, 120));
+                        break;
+                    case poe::sim::StopState::Passed:
+                        dl->AddCircleFilled(at, r * 0.5f,
+                                            IM_COL32(150, 150, 150, 110));
+                        break;
+                    case poe::sim::StopState::Skipped:
+                        dl->AddCircleFilled(at, r * 0.5f,
+                                            IM_COL32(230, 60, 60, 170));
+                        break;
+                }
+            }
+            if (order.size() >= 2) {
+                dl->AddPolyline(order.data(), static_cast<int>(order.size()),
+                                IM_COL32(255, 210, 70, 70), ImDrawFlags_None,
+                                1.0f);
+            }
+            char label[16];
+            for (const auto& stop : explore.stops) {
+                if (stop.state != poe::sim::StopState::Pending) {
+                    continue;
+                }
+                std::snprintf(label, sizeof(label), "%d", stop.number);
+                const ImVec2 at = centre(stop.at);
+                dl->AddText(ImVec2(at.x + r + 2.0f, at.y - r - 2.0f),
+                            stop.number == explore.stop_current
+                                ? IM_COL32(255, 245, 170, 255)
+                                : IM_COL32(255, 210, 70, 200),
+                            label);
+            }
         }
         if (explore.path.size() >= 2) {
             std::vector<ImVec2> line;
@@ -1354,7 +1544,45 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
             dl->AddCircle(to, (std::max)(view.zoom * 1.2f, 4.0f), color, 16,
                           1.5f);
         }
+        if (explore.running && activity.valid && pilot.range > 0.0f) {
+            // Attack range, and the green/red of whether an attack could go out.
+            dl->AddCircle(centre({activity.grid_x, activity.grid_y}),
+                          pilot.range * view.zoom,
+                          pilot.attack_ready ? IM_COL32(120, 220, 120, 90)
+                                             : IM_COL32(220, 120, 120, 70),
+                          48, 1.0f);
+        }
+        if (activity.valid && explore.radius > 0) {
+            // What counts as seen. Map only: too large for the world.
+            dl->AddCircle(centre({activity.grid_x, activity.grid_y}),
+                          static_cast<float>(explore.radius) * view.zoom,
+                          IM_COL32(70, 130, 210, 110), 64, 1.0f);
+        }
+        if (explore.running && activity.valid) {
+            // Detection: the monsters the Pilot tracks are within this.
+            dl->AddCircle(centre({activity.grid_x, activity.grid_y}),
+                          static_cast<float>(poe::kFightRange) * view.zoom,
+                          IM_COL32(110, 150, 240, 60), 96, 1.0f);
+        }
+        for (const auto& t : pilot.tracks) {
+            // Kill red, on-the-way orange, ignored not shown; given up grey.
+            if (t.policy == poe::sim::TargetPolicy::Ignore) {
+                continue;
+            }
+            const ImU32 color =
+                t.gave_up ? IM_COL32(150, 150, 150, 200)
+                : t.policy == poe::sim::TargetPolicy::Kill
+                    ? IM_COL32(240, 60, 60, 200)
+                    : IM_COL32(255, 160, 50, 200);
+            dl->AddCircle(centre(t.at), (std::max)(view.zoom * 1.6f, 5.0f), color,
+                          12, 1.0f);
+        }
         if (pilot.has_focus) {
+            if (activity.valid) {
+                dl->AddLine(centre({activity.grid_x, activity.grid_y}),
+                            centre(pilot.focus), IM_COL32(240, 60, 60, 120),
+                            1.0f);
+            }
             dl->AddCircle(centre(pilot.focus), (std::max)(view.zoom * 2.5f, 7.0f),
                           IM_COL32(240, 60, 60, 255), 20, 2.0f);
         }
@@ -1462,6 +1690,11 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
         ImGui::SameLine();
         ImGui::Checkbox("coverage", &view.coverage);
         ImGui::SameLine();
+        ImGui::Checkbox("areas", &view.areas);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("colour coverage by the stop that sees each cell");
+        }
+        ImGui::SameLine();
         bool camera = align_camera != nullptr && *align_camera;
         if (ImGui::Checkbox("camera", &camera)) {
             if (align_camera != nullptr) {
@@ -1510,6 +1743,144 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
     ImGui::End();
 }
 
+void draw_world(const sim::FrameSnapshot& snap,
+                const std::optional<sim::Sim::LiveView>& live) {
+    const auto& activity = snap.activity;
+    g_world_status = "drawing";
+    if (!live) {
+        g_world_status = "no camera read";
+        return;
+    }
+    if (!activity.valid) {
+        g_world_status = "no activity data";
+        return;
+    }
+    const poe::CameraSnapshot& cam = live->camera;
+    const ImVec2 size = ImGui::GetIO().DisplaySize;
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+
+    // Everything lies on the ground under the player: heights are not read.
+    const float z = cam.ground_z;
+    const auto ground = [&](float wx, float wy, ImVec2* out) {
+        return cam.project(wx, wy, z, size.x, size.y, &out->x, &out->y);
+    };
+    const auto cell_world = [](int g) {
+        return (static_cast<float>(g) + 0.5f) * poe::kTileWorld;
+    };
+    const auto ring = [&](float cx, float cy, float cells, ImU32 color,
+                          float thickness) {
+        constexpr int kSegments = 72;
+        ImVec2 prev{};
+        bool have_prev = false;
+        for (int i = 0; i <= kSegments; ++i) {
+            const float a = 6.2831853f * static_cast<float>(i) / kSegments;
+            ImVec2 p{};
+            const bool ok = ground(cx + std::cos(a) * cells * poe::kTileWorld,
+                                   cy + std::sin(a) * cells * poe::kTileWorld, &p);
+            if (ok && have_prev) {
+                dl->AddLine(prev, p, color, thickness);
+            }
+            prev = p;
+            have_prev = ok;
+        }
+    };
+
+    const auto& pilot = snap.pilot;
+    const auto& explore = snap.explore;
+    const float px = live->x;
+    const float py = live->y;
+    {
+        static char status[96];
+        ImVec2 at{};
+        if (ground(px, py, &at)) {
+            std::snprintf(status, sizeof(status),
+                          "drawing · player at %.0f,%.0f of %.0fx%.0f", at.x,
+                          at.y, size.x, size.y);
+        } else {
+            std::snprintf(status, sizeof(status), "player behind the camera");
+        }
+        g_world_status = status;
+    }
+    if (pilot.range > 0.0f) {
+        ring(px, py, pilot.range,
+             pilot.attack_ready ? IM_COL32(120, 220, 120, 170)
+                                : IM_COL32(220, 120, 120, 140),
+             1.5f);
+    }
+    ring(px, py, static_cast<float>(poe::kFightRange), IM_COL32(110, 150, 240, 90),
+         1.0f);
+
+    // The route ahead.
+    ImVec2 prev{};
+    bool have_prev = false;
+    for (const auto& p : explore.path) {
+        ImVec2 at{};
+        const bool ok = ground(cell_world(p.x), cell_world(p.y), &at);
+        if (ok && have_prev) {
+            dl->AddLine(prev, at, IM_COL32(255, 210, 70, 200), 2.0f);
+        }
+        prev = at;
+        have_prev = ok;
+    }
+
+    // The id is the one in the log. Ignored monsters get only a dim id.
+    const auto label = [&](float wx, float wy, const char* text, ImU32 color) {
+        ImVec2 at{};
+        if (ground(wx, wy, &at)) {
+            at.x += 8.0f;
+            at.y -= 6.0f;
+            dl->AddText(ImVec2(at.x + 1.0f, at.y + 1.0f), IM_COL32(0, 0, 0, 200),
+                        text);
+            dl->AddText(at, color, text);
+        }
+    };
+    for (const auto& t : pilot.tracks) {
+        char text[48];
+        std::snprintf(text, sizeof(text), "#%d", t.id);
+        if (t.policy == poe::sim::TargetPolicy::Ignore) {
+            label(cell_world(t.at.x), cell_world(t.at.y), text,
+                  IM_COL32(160, 160, 160, 150));
+            continue;
+        }
+        const ImU32 color = t.gave_up ? IM_COL32(150, 150, 150, 200)
+                            : t.policy == poe::sim::TargetPolicy::Kill
+                                ? IM_COL32(240, 60, 60, 230)
+                                : IM_COL32(255, 160, 50, 230);
+        ring(cell_world(t.at.x), cell_world(t.at.y), 2.0f, color, 2.0f);
+        if (pilot.has_focus && t.id == pilot.focus_id &&
+            pilot.focus_elapsed_s >= 0.0f) {
+            // Budget used, when it has one.
+            if (pilot.focus_budget_s > 0.0f) {
+                std::snprintf(text, sizeof(text), "#%d  %.1f/%.0fs", t.id,
+                              pilot.focus_elapsed_s, pilot.focus_budget_s);
+            } else {
+                std::snprintf(text, sizeof(text), "#%d  %.1fs", t.id,
+                              pilot.focus_elapsed_s);
+            }
+        }
+        label(cell_world(t.at.x), cell_world(t.at.y), text, color);
+    }
+    if (pilot.has_focus) {
+        ring(cell_world(pilot.focus.x), cell_world(pilot.focus.y), 3.0f,
+             IM_COL32(255, 255, 255, 255), 2.5f);
+        ImVec2 from{};
+        ImVec2 to{};
+        if (ground(px, py, &from) &&
+            ground(cell_world(pilot.focus.x), cell_world(pilot.focus.y), &to)) {
+            dl->AddLine(from, to, IM_COL32(240, 60, 60, 120), 1.5f);
+        }
+    }
+    if (pilot.has_aim) {
+        ImVec2 aim{};
+        if (ground(cell_world(pilot.aim.x), cell_world(pilot.aim.y), &aim)) {
+            const ImU32 color = pilot.mode == "route"
+                                    ? IM_COL32(80, 220, 230, 230)
+                                    : IM_COL32(255, 140, 40, 230);
+            dl->AddCircle(aim, 6.0f, color, 16, 2.0f);
+        }
+    }
+}
+
 void draw(const sim::FrameSnapshot& snap,
           sim::Sim& sim,
           const HudCallbacks& cb) {
@@ -1541,26 +1912,14 @@ void draw(const sim::FrameSnapshot& snap,
             return;
         }
         if (ImGui::BeginTabItem("Flasks")) {
-            auto character_cfg = sim.character_config();
-            bool es_mana = character_cfg.es_counts_against_mana;
-            if (ImGui::Checkbox("Energy shield counts against mana", &es_mana)) {
-                character_cfg.es_counts_against_mana = es_mana;
-                sim.set_character_config(character_cfg);
-                mark_settings_dirty();
-            }
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip(
-                    "Rare. Your ES is spent against mana, not life: health is "
-                    "Life alone and ES loss is not damage. Not used for enemies.");
-            }
-
             auto pause_cfg = sim.pause_config();
             bool enabled = pause_cfg.enabled;
             float pct = pause_cfg.threshold * 100.0f;
             // The ID after ## stays fixed while the shown label changes.
-            const char* pause_label = es_mana
-                ? "Auto-pause at low Life##pause"
-                : "Auto-pause at low Life+ES##pause";
+            const char* pause_label =
+                sim.character_config().es_counts_against_mana
+                    ? "Auto-pause at low Life##pause"
+                    : "Auto-pause at low Life+ES##pause";
             if (ImGui::Checkbox(pause_label, &enabled)) {
                 pause_cfg.enabled = enabled;
                 sim.set_pause_config(pause_cfg);
@@ -1734,15 +2093,29 @@ void draw(const sim::FrameSnapshot& snap,
         }
 
         if (ImGui::BeginTabItem("Auto-play")) {
-            draw_auto_play(snap.explore, snap.pilot, skills, sim);
+            draw_auto_play(snap.explore, snap.pilot, skills, sim, cb.world_overlay);
             ImGui::EndTabItem();
         }
 
         if (ImGui::BeginTabItem("Settings")) {
+            auto character_cfg = sim.character_config();
+            bool es_mana = character_cfg.es_counts_against_mana;
+            if (ImGui::Checkbox("Energy shield counts against mana", &es_mana)) {
+                character_cfg.es_counts_against_mana = es_mana;
+                sim.set_character_config(character_cfg);
+                mark_settings_dirty();
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip(
+                    "Rare. Your ES is spent against mana, not life: health is "
+                    "Life alone and ES loss is not damage. Not used for enemies.");
+            }
+
             auto activity_cfg = sim.activity_config();
             auto flask_cfg = sim.flask_config();
             int nearby_range = activity_cfg.nearby_grid_range;
             float jitter_ms = flask_cfg.jitter_sigma_s * 1000.0f;
+            ImGui::Separator();
             ImGui::TextUnformatted("Hostile range");
             ImGui::SetNextItemWidth(-1.0f);
             if (ImGui::SliderInt("##hostile_range", &nearby_range,

@@ -1,0 +1,2739 @@
+[poe-re] explore: new area layout
+[poe-re] pilot: off (damage 0%/s)
+[poe-re] explore: new area layout
+[poe-re] pilot: off (damage 0%/s)
+[poe-re] explore: started
+[poe-re] explore: planning route
+[poe-re] pilot: manual control (damage 0%/s)
+[poe-re] flask: slot 3 used
+[poe-re] pilot: #884 rarity 0 ignored by rule (45 cells, life 1251/1734)
+[poe-re] pilot: #406 rarity 0 ignored by rule (138 cells, life 1849/1849)
+[poe-re] pilot: #407 rarity 0 ignored by rule (144 cells, life 1849/1849)
+[poe-re] pilot: #408 rarity 0 ignored by rule (130 cells, life 1849/1849)
+[poe-re] pilot: #885 rarity 0 ignored by rule (49 cells, life 1734/1734)
+[poe-re] pilot: #710 rarity 0 ignored by rule (50 cells, life 1021/1849)
+[poe-re] pilot: #711 rarity 0 ignored by rule (49 cells, life 1236/1849)
+[poe-re] pilot: #712 rarity 0 ignored by rule (36 cells, life 517/1849)
+[poe-re] pilot: route · waiting for the route (damage 0%/s)
+[poe-re] pilot: #712 rarity 0 missing from the fight list (36 cells, life 204/1849)
+[poe-re] pilot: #712 lost, rarity 0 at 36 cells, life 204/1849
+[poe-re] pilot: #710 rarity 0 missing from the fight list (44 cells, life 480/1849)
+[poe-re] pilot: #710 lost, rarity 0 at 44 cells, life 480/1849
+[poe-re] pilot: #711 rarity 0 missing from the fight list (40 cells, life 2/1849)
+[poe-re] pilot: #711 lost, rarity 0 at 40 cells, life 2/1849
+[poe-re] pilot: #884 rarity 0 missing from the fight list (10 cells, life 517/1734)
+[poe-re] pilot: #407 rarity 0 missing from the fight list (159 cells, life 1849/1849)
+[poe-re] pilot: #884 lost, rarity 0 at 10 cells, life 517/1734
+[poe-re] pilot: #407 lost, rarity 0 at 159 cells, life 1849/1849
+[poe-re] pilot: #885 rarity 0 missing from the fight list (35 cells, life 111/1734)
+[poe-re] pilot: #885 lost, rarity 0 at 35 cells, life 111/1734
+[poe-re] pilot: #407 rarity 0 ignored by rule (159 cells, life 1849/1849)
+[poe-re] explore: tour 1 (started): 41 stops, first at 1746,1166
+[poe-re] explore: leg to stop 1/41 at 1746,1166: 21 points
+[poe-re] aim hover xy=19266.3,11853.3 grid=1772,1090
+[poe-re] move blink from 1796,1015 to 1772,1090
+[poe-re] explore: to stop 1/41
+[poe-re] aim hover xy=19233.7,11940.2 grid=1769,1098
+[poe-re] move travel from 1793,1024 to 1769,1098
+[poe-re] pilot: #358 rarity 0 ignored by rule (157 cells, life 1355/1849)
+[poe-re] pilot: #354 rarity 0 ignored by rule (159 cells, life 1469/1849)
+[poe-re] pilot: #359 rarity 0 ignored by rule (156 cells, life 1364/1849)
+[poe-re] pilot: #356 rarity 0 ignored by rule (156 cells, life 1849/1849)
+[poe-re] pilot: #357 rarity 0 ignored by rule (157 cells, life 1377/1849)
+[poe-re] pilot: #405 rarity 0 ignored by rule (157 cells, life 1849/1849)
+[poe-re] pilot: #610 rarity 0 ignored by rule (155 cells, life 1565/1734)
+[poe-re] pilot: #355 rarity 0 ignored by rule (155 cells, life 1563/1849)
+[poe-re] pilot: #810 rarity 0 ignored by rule (156 cells, life 1849/1849)
+[poe-re] pilot: #811 rarity 0 ignored by rule (158 cells, life 1849/1849)
+[poe-re] pilot: #812 rarity 0 ignored by rule (157 cells, life 1849/1849)
+[poe-re] aim hover xy=19125.0,12266.3 grid=1759,1128
+[poe-re] move blink from 1783,1058 to 1759,1128
+[poe-re] pilot: #607 rarity 0 ignored by rule (153 cells, life 1612/1734)
+[poe-re] pilot: #608 rarity 0 ignored by rule (155 cells, life 1448/1734)
+[poe-re] pilot: #609 rarity 0 ignored by rule (159 cells, life 1529/1734)
+[poe-re] pilot: #813 rarity 0 ignored by rule (158 cells, life 1849/1849)
+[poe-re] aim hover xy=19070.7,12429.3 grid=1754,1143
+[poe-re] move travel from 1778,1074 to 1754,1143
+[poe-re] aim hover xy=18983.7,12679.3 grid=1746,1166
+[poe-re] move blink from 1767,1106 to 1746,1166
+[poe-re] explore: stop 1/41 seen on the way
+[poe-re] explore: stop 2/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 3/41 at 1890,1290: 25 points
+[poe-re] aim hover xy=19625.0,13048.9 grid=1805,1200
+[poe-re] move blink from 1754,1146 to 1805,1200
+[poe-re] explore: to stop 3/41
+[poe-re] pilot: #409 rarity 0 ignored by rule (159 cells, life 1849/1849)
+[poe-re] explore: walk grid changed (doors), keeping the tour
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 3/41 at 1890,1290: 23 points
+[poe-re] aim hover xy=19701.1,13201.1 grid=1812,1214
+[poe-re] move travel from 1758,1166 to 1812,1214
+[poe-re] explore: to stop 3/41
+[poe-re] pilot: #412 rarity 0 ignored by rule (155 cells, life 1058/1849)
+[poe-re] pilot: #727 rarity 0 ignored by rule (159 cells, life 2543/2543)
+[poe-re] pilot: #724 rarity 0 ignored by rule (158 cells, life 1506/2543)
+[poe-re] aim hover xy=20027.2,13516.3 grid=1842,1243
+[poe-re] move blink from 1784,1189 to 1842,1243
+[poe-re] flask: slot 3 used
+[poe-re] pilot: #524 rarity 0 ignored by rule (159 cells, life 3275/4046)
+[poe-re] aim hover xy=20092.4,13581.5 grid=1848,1249
+[poe-re] move travel from 1792,1202 to 1848,1249
+[poe-re] pilot: #512 rarity 1 out of reach (159 cells, life 8073/9398)
+[poe-re] pilot: #525 rarity 0 ignored by rule (157 cells, life 3357/4046)
+[poe-re] pilot: #514 rarity 1 out of reach (159 cells, life 8014/9398)
+[poe-re] pilot: #526 rarity 0 ignored by rule (160 cells, life 2968/4046)
+[poe-re] pilot: #881 rarity 0 ignored by rule (159 cells, life 1297/1849)
+[poe-re] aim hover xy=20353.3,13842.4 grid=1872,1273
+[poe-re] move blink from 1813,1223 to 1872,1273
+[poe-re] aim hover xy=20483.7,13962.0 grid=1884,1284
+[poe-re] move travel from 1827,1234 to 1884,1284
+[poe-re] pilot: #882 rarity 0 ignored by rule (159 cells, life 956/1849)
+[poe-re] pilot: #880 rarity 0 ignored by rule (160 cells, life 1258/1849)
+[poe-re] aim hover xy=20548.9,14027.2 grid=1890,1290
+[poe-re] move blink from 1853,1258 to 1890,1290
+[poe-re] pilot: manual control (damage 0%/s)
+[poe-re] pilot: #406 lost, rarity 0 at 168 cells, life 1683/1849
+[poe-re] pilot: route · walking (damage 0%/s)
+[poe-re] explore: stop 3/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 4/41 at 1806,1294: 9 points
+[poe-re] aim hover xy=19635.9,14070.7 grid=1806,1294
+[poe-re] move blink from 1871,1280 to 1806,1294
+[poe-re] explore: to stop 4/41
+[poe-re] explore: stop 4/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] pilot: #513 rarity 1 out of reach (145 cells, life 1216/9398)
+[poe-re] pilot: #514 rarity 1 focus (99 cells, life 8014/9398)
+[poe-re] pilot: focus #514 rarity 1 at 99 cells, life 8014/9398
+[poe-re] explore: leg to stop 5/41 at 1618,1358: 29 points
+[poe-re] explore: to stop 5/41
+[poe-re] aim hover xy=19081.5,14157.6 grid=1755,1302
+[poe-re] move travel from 1831,1290 to 1755,1302
+[poe-re] pilot: #512 rarity 1 wanted, another is focused (105 cells, life 8073/9398)
+[poe-re] pilot: #513 rarity 1 wanted, another is focused (105 cells, life 1216/9398)
+[poe-re] pilot: #721 rarity 0 ignored by rule (151 cells, life 1196/1348)
+[poe-re] pilot: #819 rarity 1 wanted, another is focused (50 cells, life 10022/10022)
+[poe-re] pilot: #719 rarity 0 ignored by rule (147 cells, life 909/1348)
+[poe-re] move travel ending went 68 of 77, blink not ready
+[poe-re] aim hover xy=19320.7,14712.0 grid=1777,1353
+[poe-re] pilot: attack #514 with PowerSiphon, rarity 1 at 56 cells, life 8014/9398
+[poe-re] pilot: attack · PowerSiphon (damage 1%/s)
+[poe-re] pilot: #817 rarity 1 wanted, another is focused (59 cells, life 10022/10022)
+[poe-re] pilot: stay · closing in (damage 1%/s)
+[poe-re] pilot: attack · swinging (damage 1%/s)
+[poe-re] pilot: #405 rarity 0 missing from the fight list (167 cells, life 1849/1849)
+[poe-re] pilot: stay · closing in (damage 2%/s)
+[poe-re] pilot: #405 rarity 0 ignored by rule (158 cells, life 1849/1849)
+[poe-re] aim hover xy=19462.0,14472.8 grid=1790,1331
+[poe-re] pilot: attack #514 with PowerSiphon, rarity 1 at 39 cells, life 8014/9398
+[poe-re] pilot: attack · PowerSiphon (damage 2%/s)
+[poe-re] pilot: #817 rarity 1 missing from the fight list (63 cells, life 653/10022)
+[poe-re] pilot: #817 lost, rarity 1 at 63 cells, life 653/10022
+[poe-re] pilot: stay · strafing (damage 4%/s)
+[poe-re] pilot: #526 rarity 0 missing from the fight list (28 cells, life 2968/4046)
+[poe-re] pilot: #819 rarity 1 missing from the fight list (44 cells, life 652/10022)
+[poe-re] pilot: #610 rarity 0 missing from the fight list (48 cells, life 543/1734)
+[poe-re] pilot: #412 rarity 0 missing from the fight list (33 cells, life 513/1849)
+[poe-re] aim hover xy=18592.4,14364.1 grid=1710,1321
+[poe-re] move travel from 1777,1295 to 1710,1321
+[poe-re] pilot: route · travel skill (damage 4%/s)
+[poe-re] pilot: #526 lost, rarity 0 at 27 cells, life 2968/4046
+[poe-re] pilot: #819 lost, rarity 1 at 47 cells, life 652/10022
+[poe-re] pilot: #607 rarity 0 missing from the fight list (56 cells, life 688/1734)
+[poe-re] explore: 25 cells off the leg, planning it again
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 5/41 at 1618,1358: 21 points
+[poe-re] explore: to stop 5/41
+[poe-re] pilot: #610 lost, rarity 0 at 55 cells, life 543/1734
+[poe-re] pilot: #412 lost, rarity 0 at 38 cells, life 513/1849
+[poe-re] pilot: #409 rarity 0 missing from the fight list (29 cells, life 403/1849)
+[poe-re] pilot: #513 rarity 1 missing from the fight list (53 cells, life 656/9398)
+[poe-re] pilot: #607 lost, rarity 0 at 79 cells, life 688/1734
+[poe-re] pilot: #727 rarity 0 missing from the fight list (58 cells, life 829/2543)
+[poe-re] pilot: #409 lost, rarity 0 at 54 cells, life 403/1849
+[poe-re] pilot: #513 lost, rarity 1 at 31 cells, life 656/9398
+[poe-re] pilot: #727 lost, rarity 0 at 84 cells, life 829/2543
+[poe-re] move travel ending went 62 of 72, blink ready
+[poe-re] aim hover xy=17929.3,14635.9 grid=1649,1346
+[poe-re] move blink out of travel at 1719,1318 to 1649,1346
+[poe-re] pilot: #724 rarity 0 missing from the fight list (138 cells, life 35/2543)
+[poe-re] pilot: #544 rarity 0 ignored by rule (153 cells, life 4153/5202)
+[poe-re] pilot: #514 rarity 1 out of reach (116 cells, life 6597/9398)
+[poe-re] pilot: #512 rarity 1 focus (89 cells, life 7700/9398)
+[poe-re] pilot: stay · closing in (damage 2%/s)
+[poe-re] pilot: focus #512 rarity 1 at 89 cells, life 7700/9398
+[poe-re] flask: slot 4 used
+[poe-re] pilot: #724 lost, rarity 0 at 143 cells, life 35/2543
+[poe-re] pilot: #358 rarity 0 missing from the fight list (189 cells, life 1355/1849)
+[poe-re] pilot: #408 rarity 0 missing from the fight list (171 cells, life 1689/1849)
+[poe-re] pilot: #359 rarity 0 missing from the fight list (187 cells, life 1364/1849)
+[poe-re] pilot: #407 rarity 0 missing from the fight list (180 cells, life 973/1849)
+[poe-re] pilot: #354 rarity 0 missing from the fight list (191 cells, life 839/1849)
+[poe-re] pilot: #405 rarity 0 missing from the fight list (197 cells, life 1849/1849)
+[poe-re] pilot: #355 rarity 0 missing from the fight list (200 cells, life 1563/1849)
+[poe-re] pilot: #812 rarity 0 missing from the fight list (170 cells, life 1849/1849)
+[poe-re] pilot: #608 rarity 0 missing from the fight list (180 cells, life 451/1734)
+[poe-re] pilot: #609 rarity 0 missing from the fight list (186 cells, life 1089/1734)
+[poe-re] pilot: #408 rarity 0 ignored by rule (160 cells, life 1689/1849)
+[poe-re] pilot: #358 lost, rarity 0 at 182 cells, life 1355/1849
+[poe-re] pilot: #359 lost, rarity 0 at 179 cells, life 1364/1849
+[poe-re] pilot: #407 lost, rarity 0 at 171 cells, life 973/1849
+[poe-re] pilot: #354 lost, rarity 0 at 182 cells, life 839/1849
+[poe-re] pilot: #405 lost, rarity 0 at 189 cells, life 1849/1849
+[poe-re] pilot: #355 lost, rarity 0 at 192 cells, life 1563/1849
+[poe-re] pilot: #608 lost, rarity 0 at 171 cells, life 451/1734
+[poe-re] pilot: #609 lost, rarity 0 at 176 cells, life 1089/1734
+[poe-re] pilot: #812 rarity 0 ignored by rule (158 cells, life 1849/1849)
+[poe-re] pilot: #514 rarity 1 wanted, another is focused (105 cells, life 4916/9398)
+[poe-re] pilot: #608 rarity 0 ignored by rule (159 cells, life 451/1734)
+[poe-re] aim hover xy=19092.4,14538.0 grid=1756,1337
+[poe-re] pilot: attack #512 with PowerSiphon, rarity 1 at 58 cells, life 7681/9398
+[poe-re] pilot: attack · PowerSiphon (damage 2%/s)
+[poe-re] pilot: #358 rarity 0 ignored by rule (159 cells, life 1355/1849)
+[poe-re] pilot: #359 rarity 0 ignored by rule (158 cells, life 1364/1849)
+[poe-re] pilot: #609 rarity 0 ignored by rule (154 cells, life 1089/1734)
+[poe-re] pilot: #356 rarity 0 missing from the fight list (137 cells, life 839/1849)
+[poe-re] pilot: #544 rarity 0 missing from the fight list (178 cells, life 4153/5202)
+[poe-re] pilot: #407 rarity 0 ignored by rule (159 cells, life 973/1849)
+[poe-re] pilot: #525 rarity 0 missing from the fight list (111 cells, life 252/4046)
+[poe-re] pilot: #356 lost, rarity 0 at 137 cells, life 839/1849
+[poe-re] pilot: #544 lost, rarity 0 at 178 cells, life 4153/5202
+[poe-re] pilot: stay · strafing (damage 2%/s)
+[poe-re] pilot: #357 rarity 0 missing from the fight list (132 cells, life 99/1849)
+[poe-re] pilot: #514 rarity 1 missing from the fight list (91 cells, life 1553/9398)
+[poe-re] pilot: #608 rarity 0 missing from the fight list (147 cells, life 451/1734)
+[poe-re] pilot: #525 lost, rarity 0 at 107 cells, life 252/4046
+[poe-re] pilot: #354 rarity 0 ignored by rule (156 cells, life 839/1849)
+[poe-re] pilot: #355 rarity 0 ignored by rule (157 cells, life 1563/1849)
+[poe-re] pilot: #405 rarity 0 ignored by rule (159 cells, life 1849/1849)
+[poe-re] pilot: #357 lost, rarity 0 at 121 cells, life 99/1849
+[poe-re] pilot: #514 killed, rarity 1 life 8014 in 3.4s, dps 2361
+[poe-re] pilot: #812 rarity 0 missing from the fight list (130 cells, life 882/1849)
+[poe-re] pilot: #813 rarity 0 missing from the fight list (103 cells, life 911/1849)
+[poe-re] pilot: #721 rarity 0 missing from the fight list (48 cells, life 378/1348)
+[poe-re] pilot: #719 rarity 0 missing from the fight list (53 cells, life 471/1348)
+[poe-re] pilot: #608 lost, rarity 0 at 136 cells, life 451/1734
+[poe-re] pilot: #811 rarity 0 missing from the fight list (99 cells, life 210/1849)
+[poe-re] pilot: #812 lost, rarity 0 at 119 cells, life 882/1849
+[poe-re] pilot: #813 lost, rarity 0 at 91 cells, life 911/1849
+[poe-re] pilot: #721 lost, rarity 0 at 57 cells, life 378/1348
+[poe-re] pilot: #719 lost, rarity 0 at 60 cells, life 471/1348
+[poe-re] pilot: #609 rarity 0 missing from the fight list (123 cells, life 167/1734)
+[poe-re] pilot: #811 lost, rarity 0 at 87 cells, life 210/1849
+[poe-re] pilot: #524 rarity 0 missing from the fight list (76 cells, life 769/4046)
+[poe-re] pilot: #609 lost, rarity 0 at 110 cells, life 167/1734
+[poe-re] pilot: #359 rarity 0 missing from the fight list (110 cells, life 26/1849)
+[poe-re] pilot: #407 rarity 0 missing from the fight list (115 cells, life 304/1849)
+[poe-re] pilot: #358 rarity 0 missing from the fight list (106 cells, life 240/1849)
+[poe-re] pilot: #524 lost, rarity 0 at 65 cells, life 769/4046
+[poe-re] pilot: #359 lost, rarity 0 at 99 cells, life 26/1849
+[poe-re] pilot: #407 lost, rarity 0 at 104 cells, life 304/1849
+[poe-re] pilot: #810 rarity 0 missing from the fight list (91 cells, life 288/1849)
+[poe-re] explore: 32 cells off the leg, planning it again
+[poe-re] pilot: route · waiting for the route (damage 2%/s)
+[poe-re] explore: planning leg
+[poe-re] pilot: #358 lost, rarity 0 at 93 cells, life 240/1849
+[poe-re] explore: leg to stop 5/41 at 1618,1358: 17 points
+[poe-re] aim hover xy=19005.4,14538.0 grid=1748,1337
+[poe-re] pilot: attack #512 with PowerSiphon, rarity 1 at 42 cells, life 7637/9398
+[poe-re] pilot: attack · PowerSiphon (damage 2%/s)
+[poe-re] pilot: #810 lost, rarity 0 at 86 cells, life 288/1849
+[poe-re] aim hover xy=18168.5,14483.7 grid=1671,1332
+[poe-re] move travel from 1736,1297 to 1671,1332
+[poe-re] pilot: route · travel skill (damage 4%/s)
+[poe-re] explore: to stop 5/41
+[poe-re] pilot: #354 rarity 0 missing from the fight list (111 cells, life 206/1849)
+[poe-re] explore: walk grid changed (doors), keeping the tour
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 5/41 at 1618,1358: 14 points
+[poe-re] explore: to stop 5/41
+[poe-re] pilot: #354 lost, rarity 0 at 137 cells, life 206/1849
+[poe-re] pilot: #881 rarity 0 missing from the fight list (100 cells, life 591/1849)
+[poe-re] pilot: #882 rarity 0 missing from the fight list (98 cells, life 568/1849)
+[poe-re] pilot: #355 rarity 0 missing from the fight list (133 cells, life 1026/1849)
+[poe-re] pilot: #405 rarity 0 missing from the fight list (139 cells, life 1312/1849)
+[poe-re] pilot: #880 rarity 0 missing from the fight list (97 cells, life 85/1849)
+[poe-re] move travel ending went 66 of 74, blink ready
+[poe-re] aim hover xy=17592.4,14766.3 grid=1618,1358
+[poe-re] move blink out of travel at 1678,1328 to 1618,1358
+[poe-re] pilot: #881 lost, rarity 0 at 124 cells, life 591/1849
+[poe-re] pilot: #882 lost, rarity 0 at 120 cells, life 568/1849
+[poe-re] pilot: #355 lost, rarity 0 at 160 cells, life 1026/1849
+[poe-re] pilot: #405 lost, rarity 0 at 165 cells, life 1312/1849
+[poe-re] pilot: #544 rarity 0 ignored by rule (150 cells, life 4153/5202)
+[poe-re] pilot: #512 rarity 1 out of reach (117 cells, life 6766/9398)
+[poe-re] pilot: focus cleared
+[poe-re] pilot: #880 lost, rarity 0 at 145 cells, life 85/1849
+[poe-re] pilot: #408 rarity 0 missing from the fight list (180 cells, life 870/1849)
+[poe-re] pilot: #545 rarity 0 ignored by rule (138 cells, life 4631/5202)
+[poe-re] explore: stop 5/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] pilot: #408 lost, rarity 0 at 190 cells, life 870/1849
+[poe-re] explore: leg to stop 6/41 at 1645,1478: 16 points
+[poe-re] aim hover xy=17798.9,15527.2 grid=1637,1428
+[poe-re] move travel from 1625,1354 to 1637,1428
+[poe-re] explore: to stop 6/41
+[poe-re] explore: stop 6/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 7/41 at 1490,1550: 29 points
+[poe-re] explore: to stop 7/41
+[poe-re] explore: 26 cells off the leg, planning it again
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 7/41 at 1490,1550: 27 points
+[poe-re] move travel ending went 71 of 75, blink not ready
+[poe-re] explore: to stop 7/41
+[poe-re] pilot: #545 rarity 0 missing from the fight list (196 cells, life 4631/5202)
+[poe-re] explore: stuck 1/3 on stop 7/41 (no straight line ahead)
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 7/41 at 1490,1550: 28 points
+[poe-re] explore: to stop 7/41 · retry 1
+[poe-re] pilot: #544 rarity 0 missing from the fight list (176 cells, life 4153/5202)
+[poe-re] pilot: #545 lost, rarity 0 at 193 cells, life 4631/5202
+[poe-re] pilot: #544 lost, rarity 0 at 173 cells, life 4153/5202
+[poe-re] aim hover xy=16864.1,15820.7 grid=1551,1455
+[poe-re] move travel from 1623,1426 to 1551,1455
+[poe-re] pilot: #394 rarity 0 ignored by rule (155 cells, life 741/1734)
+[poe-re] explore: stop 7/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 8/41 at 1361,1458: 28 points
+[poe-re] pilot: #512 rarity 1 missing from the fight list (204 cells, life 5726/9398)
+[poe-re] explore: to stop 8/41
+[poe-re] move travel ending went 69 of 78, blink not ready
+[poe-re] pilot: #512 lost, rarity 1 at 229 cells, life 5726/9398
+[poe-re] aim hover xy=16048.9,15722.8 grid=1476,1446
+[poe-re] move travel from 1549,1454 to 1476,1446
+[poe-re] move travel ending went 67 of 73, blink not ready
+[poe-re] aim hover xy=15255.4,15755.4 grid=1403,1449
+[poe-re] move travel from 1475,1446 to 1403,1449
+[poe-re] pilot: #614 rarity 0 ignored by rule (156 cells, life 2056/2543)
+[poe-re] move travel ending went 63 of 72, blink ready
+[poe-re] aim hover xy=14896.7,15766.3 grid=1370,1450
+[poe-re] move blink out of travel at 1412,1449 to 1370,1450
+[poe-re] explore: stop 8/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 9/41 at 1202,1614: 33 points
+[poe-re] aim hover xy=14288.0,16027.2 grid=1314,1474
+[poe-re] move travel from 1364,1453 to 1314,1474
+[poe-re] explore: to stop 9/41
+[poe-re] move travel ending went 48 of 54, blink not ready
+[poe-re] aim hover xy=13983.7,16766.3 grid=1286,1542
+[poe-re] move travel from 1313,1475 to 1286,1542
+[poe-re] pilot: #394 rarity 0 missing from the fight list (177 cells, life 741/1734)
+[poe-re] explore: walk grid changed (doors), keeping the tour
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 9/41 at 1202,1614: 25 points
+[poe-re] explore: to stop 9/41
+[poe-re] pilot: #394 lost, rarity 0 at 181 cells, life 741/1734
+[poe-re] pilot: #326 rarity 0 ignored by rule (159 cells, life 1348/1348)
+[poe-re] pilot: #327 rarity 0 ignored by rule (158 cells, life 1348/1348)
+[poe-re] pilot: #328 rarity 0 ignored by rule (159 cells, life 1348/1348)
+[poe-re] pilot: #329 rarity 0 ignored by rule (155 cells, life 1348/1348)
+[poe-re] pilot: #325 rarity 0 ignored by rule (159 cells, life 1348/1348)
+[poe-re] pilot: #331 rarity 0 ignored by rule (150 cells, life 1348/1348)
+[poe-re] pilot: #369 rarity 0 ignored by rule (155 cells, life 1348/1348)
+[poe-re] pilot: #368 rarity 0 ignored by rule (155 cells, life 1348/1348)
+[poe-re] pilot: #371 rarity 0 ignored by rule (151 cells, life 1348/1348)
+[poe-re] pilot: #366 rarity 0 ignored by rule (153 cells, life 1348/1348)
+[poe-re] pilot: #367 rarity 0 ignored by rule (156 cells, life 1348/1348)
+[poe-re] pilot: #370 rarity 0 ignored by rule (150 cells, life 1348/1348)
+[poe-re] pilot: #373 rarity 0 ignored by rule (150 cells, life 1348/1348)
+[poe-re] move travel ending went 62 of 72, blink not ready
+[poe-re] pilot: #372 rarity 0 ignored by rule (150 cells, life 1348/1348)
+[poe-re] aim hover xy=13679.3,17505.4 grid=1258,1610
+[poe-re] move travel from 1286,1543 to 1258,1610
+[poe-re] explore: stop 9/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 10/41 at 978,1614: 42 points
+[poe-re] explore: to stop 10/41
+[poe-re] move travel ending went 63 of 73, blink not ready
+[poe-re] aim hover xy=12809.8,17440.2 grid=1178,1604
+[poe-re] move travel from 1257,1611 to 1178,1604
+[poe-re] flask: slot 3 used
+[poe-re] pilot: #614 rarity 0 missing from the fight list (180 cells, life 2056/2543)
+[poe-re] move travel ending went 71 of 79, blink ready
+[poe-re] aim hover xy=12277.2,17277.2 grid=1129,1589
+[poe-re] move blink out of travel at 1186,1605 to 1129,1589
+[poe-re] pilot: #614 lost, rarity 0 at 204 cells, life 2056/2543
+[poe-re] aim hover xy=11538.0,17309.8 grid=1061,1592
+[poe-re] move travel from 1134,1590 to 1061,1592
+[poe-re] move travel ending went 65 of 73, blink not ready
+[poe-re] aim hover xy=10722.8,17527.2 grid=986,1612
+[poe-re] move travel from 1059,1592 to 986,1612
+[poe-re] pilot: #366 rarity 0 missing from the fight list (200 cells, life 1348/1348)
+[poe-re] pilot: #370 rarity 0 missing from the fight list (196 cells, life 1059/1348)
+[poe-re] pilot: #369 rarity 0 missing from the fight list (192 cells, life 818/1348)
+[poe-re] pilot: #368 rarity 0 missing from the fight list (191 cells, life 1040/1348)
+[poe-re] pilot: #371 rarity 0 missing from the fight list (193 cells, life 794/1348)
+[poe-re] pilot: #367 rarity 0 missing from the fight list (189 cells, life 1348/1348)
+[poe-re] pilot: #372 rarity 0 missing from the fight list (184 cells, life 1348/1348)
+[poe-re] pilot: #373 rarity 0 missing from the fight list (183 cells, life 1348/1348)
+[poe-re] pilot: #366 lost, rarity 0 at 210 cells, life 1348/1348
+[poe-re] pilot: #370 lost, rarity 0 at 206 cells, life 1059/1348
+[poe-re] pilot: #369 lost, rarity 0 at 202 cells, life 818/1348
+[poe-re] pilot: #368 lost, rarity 0 at 201 cells, life 1040/1348
+[poe-re] pilot: #371 lost, rarity 0 at 203 cells, life 794/1348
+[poe-re] pilot: #367 lost, rarity 0 at 198 cells, life 1348/1348
+[poe-re] pilot: #372 lost, rarity 0 at 194 cells, life 1348/1348
+[poe-re] pilot: #373 lost, rarity 0 at 200 cells, life 1348/1348
+[poe-re] pilot: #329 rarity 0 missing from the fight list (186 cells, life 1348/1348)
+[poe-re] explore: stop 10/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 11/41 at 966,1394: 37 points
+[poe-re] pilot: #331 rarity 0 missing from the fight list (191 cells, life 1348/1348)
+[poe-re] explore: to stop 11/41
+[poe-re] pilot: #326 rarity 0 missing from the fight list (193 cells, life 315/1348)
+[poe-re] pilot: #327 rarity 0 missing from the fight list (192 cells, life 477/1348)
+[poe-re] pilot: #329 lost, rarity 0 at 211 cells, life 1348/1348
+[poe-re] pilot: #331 lost, rarity 0 at 215 cells, life 1348/1348
+[poe-re] pilot: #328 rarity 0 missing from the fight list (207 cells, life 673/1348)
+[poe-re] pilot: #325 rarity 0 missing from the fight list (202 cells, life 558/1348)
+[poe-re] move travel ending went 69 of 76, blink not ready
+[poe-re] pilot: #326 lost, rarity 0 at 217 cells, life 315/1348
+[poe-re] pilot: #327 lost, rarity 0 at 216 cells, life 477/1348
+[poe-re] pilot: #328 lost, rarity 0 at 221 cells, life 673/1348
+[poe-re] pilot: #325 lost, rarity 0 at 216 cells, life 558/1348
+[poe-re] pilot: #808 rarity 0 ignored by rule (56 cells, life 1734/1734)
+[poe-re] pilot: #807 rarity 0 ignored by rule (56 cells, life 1734/1734)
+[poe-re] pilot: #809 rarity 0 ignored by rule (57 cells, life 1734/1734)
+[poe-re] pilot: #805 rarity 0 ignored by rule (57 cells, life 1734/1734)
+[poe-re] pilot: #806 rarity 0 ignored by rule (58 cells, life 1734/1734)
+[poe-re] aim hover xy=10266.3,16635.9 grid=944,1530
+[poe-re] move blink from 945,1602 to 944,1530
+[poe-re] aim hover xy=10320.7,16288.0 grid=949,1498
+[poe-re] move travel from 944,1547 to 949,1498
+[poe-re] pilot: #622 rarity 0 ignored by rule (50 cells, life 1734/1734)
+[poe-re] pilot: #623 rarity 0 ignored by rule (51 cells, life 1734/1734)
+[poe-re] move travel ending went 40 of 49, blink not ready
+[poe-re] pilot: #624 rarity 0 ignored by rule (49 cells, life 1734/1734)
+[poe-re] aim hover xy=10462.0,15418.5 grid=962,1418
+[poe-re] move travel from 949,1491 to 962,1418
+[poe-re] pilot: #621 rarity 0 ignored by rule (59 cells, life 1734/1734)
+[poe-re] move travel ending went 65 of 74, blink not ready
+[poe-re] explore: stop 11/41 seen on the way
+[poe-re] explore: stop 12/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 13/41 at 1205,1329: 33 points
+[poe-re] explore: to stop 13/41
+[poe-re] pilot: #350 rarity 0 ignored by rule (158 cells, life 1267/1734)
+[poe-re] pilot: #351 rarity 0 ignored by rule (160 cells, life 1157/1734)
+[poe-re] pilot: #809 rarity 0 missing from the fight list (177 cells, life 1734/1734)
+[poe-re] pilot: #806 rarity 0 missing from the fight list (175 cells, life 1734/1734)
+[poe-re] pilot: #353 rarity 0 ignored by rule (157 cells, life 419/1734)
+[poe-re] aim hover xy=11462.0,15157.6 grid=1054,1394
+[poe-re] move travel from 983,1411 to 1054,1394
+[poe-re] pilot: #809 lost, rarity 0 at 178 cells, life 1734/1734
+[poe-re] pilot: #806 lost, rarity 0 at 178 cells, life 1734/1734
+[poe-re] pilot: #352 rarity 0 ignored by rule (160 cells, life 1290/1734)
+[poe-re] pilot: #807 rarity 0 missing from the fight list (189 cells, life 1734/1734)
+[poe-re] pilot: #805 rarity 0 missing from the fight list (192 cells, life 1734/1734)
+[poe-re] pilot: #808 rarity 0 missing from the fight list (191 cells, life 1061/1734)
+[poe-re] move travel ending went 66 of 73, blink not ready
+[poe-re] aim hover xy=12244.6,14940.2 grid=1126,1374
+[poe-re] move blink out of travel at 1055,1394 to 1126,1374
+[poe-re] pilot: #807 lost, rarity 0 at 206 cells, life 1734/1734
+[poe-re] pilot: #805 lost, rarity 0 at 210 cells, life 1734/1734
+[poe-re] pilot: #808 lost, rarity 0 at 233 cells, life 1061/1734
+[poe-re] pilot: #332 rarity 0 ignored by rule (129 cells, life 1734/1734)
+[poe-re] pilot: #333 rarity 0 ignored by rule (140 cells, life 1734/1734)
+[poe-re] pilot: #334 rarity 0 ignored by rule (144 cells, life 1734/1734)
+[poe-re] pilot: #335 rarity 0 ignored by rule (142 cells, life 1734/1734)
+[poe-re] pilot: #336 rarity 0 ignored by rule (153 cells, life 1734/1734)
+[poe-re] aim hover xy=12766.3,14744.6 grid=1174,1356
+[poe-re] move travel from 1103,1380 to 1174,1356
+[poe-re] pilot: #621 rarity 0 missing from the fight list (216 cells, life 1734/1734)
+[poe-re] pilot: #622 rarity 0 missing from the fight list (215 cells, life 1273/1734)
+[poe-re] pilot: #623 rarity 0 missing from the fight list (199 cells, life 1210/1734)
+[poe-re] pilot: #624 rarity 0 missing from the fight list (210 cells, life 1364/1734)
+[poe-re] pilot: #350 rarity 0 missing from the fight list (170 cells, life 1267/1734)
+[poe-re] pilot: #351 rarity 0 missing from the fight list (171 cells, life 1157/1734)
+[poe-re] pilot: #621 lost, rarity 0 at 242 cells, life 1734/1734
+[poe-re] pilot: #622 lost, rarity 0 at 241 cells, life 1273/1734
+[poe-re] pilot: #623 lost, rarity 0 at 226 cells, life 1210/1734
+[poe-re] pilot: #624 lost, rarity 0 at 236 cells, life 1364/1734
+[poe-re] pilot: #350 lost, rarity 0 at 184 cells, life 1267/1734
+[poe-re] pilot: #351 lost, rarity 0 at 184 cells, life 1157/1734
+[poe-re] pilot: #352 rarity 0 missing from the fight list (181 cells, life 1290/1734)
+[poe-re] move travel ending went 65 of 75, blink not ready
+[poe-re] pilot: #353 rarity 0 missing from the fight list (189 cells, life 419/1734)
+[poe-re] pilot: #352 lost, rarity 0 at 189 cells, life 1290/1734
+[poe-re] pilot: #353 lost, rarity 0 at 196 cells, life 419/1734
+[poe-re] pilot: #614 rarity 0 ignored by rule (159 cells, life 2056/2543)
+[poe-re] explore: stop 13/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 14/41 at 1202,1290: 32 points
+[poe-re] explore: to stop 14/41
+[poe-re] pilot: #310 rarity 0 ignored by rule (159 cells, life 2543/2543)
+[poe-re] aim hover xy=12592.4,14896.7 grid=1158,1370
+[poe-re] move travel from 1206,1340 to 1158,1370
+[poe-re] explore: walk grid changed (doors), keeping the tour
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 14/41 at 1202,1290: 32 points
+[poe-re] explore: to stop 14/41
+[poe-re] pilot: #310 rarity 0 missing from the fight list (175 cells, life 2543/2543)
+[poe-re] pilot: #310 lost, rarity 0 at 189 cells, life 2543/2543
+[poe-re] move travel ending went 50 of 57, blink not ready
+[poe-re] aim hover xy=12027.2,14548.9 grid=1106,1338
+[poe-re] move travel from 1158,1371 to 1106,1338
+[poe-re] pilot: #614 rarity 0 missing from the fight list (176 cells, life 2056/2543)
+[poe-re] pilot: #614 lost, rarity 0 at 190 cells, life 2056/2543
+[poe-re] pilot: #353 rarity 0 ignored by rule (160 cells, life 419/1734)
+[poe-re] pilot: #352 rarity 0 ignored by rule (150 cells, life 1290/1734)
+[poe-re] pilot: #350 rarity 0 ignored by rule (154 cells, life 1267/1734)
+[poe-re] pilot: #351 rarity 0 ignored by rule (155 cells, life 1157/1734)
+[poe-re] move travel ending went 52 of 62, blink ready
+[poe-re] aim hover xy=12114.1,13983.7 grid=1114,1286
+[poe-re] move blink out of travel at 1108,1339 to 1114,1286
+[poe-re] explore: stop 14/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 15/41 at 1458,1198: 46 points
+[poe-re] explore: to stop 15/41
+[poe-re] pilot: #309 rarity 0 ignored by rule (160 cells, life 2543/2543)
+[poe-re] pilot: #310 rarity 0 ignored by rule (152 cells, life 2543/2543)
+[poe-re] pilot: #313 rarity 0 ignored by rule (150 cells, life 2543/2543)
+[poe-re] pilot: #314 rarity 0 ignored by rule (156 cells, life 2543/2543)
+[poe-re] pilot: #574 rarity 0 ignored by rule (158 cells, life 4046/4046)
+[poe-re] aim hover xy=12701.1,13494.6 grid=1168,1241
+[poe-re] move travel from 1114,1296 to 1168,1241
+[poe-re] pilot: #311 rarity 0 ignored by rule (159 cells, life 2543/2543)
+[poe-re] pilot: #312 rarity 0 ignored by rule (158 cells, life 2543/2543)
+[poe-re] pilot: #567 rarity 0 ignored by rule (156 cells, life 4046/4046)
+[poe-re] pilot: #569 rarity 0 ignored by rule (159 cells, life 4046/4046)
+[poe-re] pilot: #571 rarity 0 ignored by rule (158 cells, life 4046/4046)
+[poe-re] flask: slot 4 used
+[poe-re] move travel ending went 71 of 77, blink not ready
+[poe-re] aim hover xy=13516.3,13375.0 grid=1243,1230
+[poe-re] move travel from 1169,1240 to 1243,1230
+[poe-re] pilot: #353 rarity 0 missing from the fight list (181 cells, life 419/1734)
+[poe-re] pilot: #351 rarity 0 missing from the fight list (185 cells, life 1157/1734)
+[poe-re] pilot: #353 lost, rarity 0 at 206 cells, life 419/1734
+[poe-re] pilot: #351 lost, rarity 0 at 209 cells, life 1157/1734
+[poe-re] pilot: #350 rarity 0 missing from the fight list (191 cells, life 1267/1734)
+[poe-re] pilot: #759 rarity 0 ignored by rule (158 cells, life 4046/4046)
+[poe-re] pilot: #761 rarity 0 ignored by rule (160 cells, life 4046/4046)
+[poe-re] pilot: #350 lost, rarity 0 at 217 cells, life 1267/1734
+[poe-re] pilot: #764 rarity 0 ignored by rule (156 cells, life 4046/4046)
+[poe-re] move travel ending went 68 of 75, blink not ready
+[poe-re] pilot: #352 rarity 0 missing from the fight list (204 cells, life 1290/1734)
+[poe-re] pilot: #762 rarity 0 ignored by rule (159 cells, life 4046/4046)
+[poe-re] aim hover xy=14320.7,13375.0 grid=1317,1230
+[poe-re] move travel from 1244,1230 to 1317,1230
+[poe-re] pilot: #571 rarity 0 missing from the fight list (190 cells, life 4046/4046)
+[poe-re] pilot: #765 rarity 0 ignored by rule (158 cells, life 4046/4046)
+[poe-re] pilot: #352 lost, rarity 0 at 216 cells, life 1290/1734
+[poe-re] pilot: #574 rarity 0 missing from the fight list (180 cells, life 4046/4046)
+[poe-re] pilot: #567 rarity 0 missing from the fight list (182 cells, life 4046/4046)
+[poe-re] pilot: #571 lost, rarity 0 at 200 cells, life 4046/4046
+[poe-re] pilot: #569 rarity 0 missing from the fight list (182 cells, life 4046/4046)
+[poe-re] pilot: #574 lost, rarity 0 at 194 cells, life 4046/4046
+[poe-re] pilot: #567 lost, rarity 0 at 196 cells, life 4046/4046
+[poe-re] pilot: #569 lost, rarity 0 at 201 cells, life 4046/4046
+[poe-re] move travel ending went 63 of 73, blink not ready
+[poe-re] aim hover xy=15190.2,13277.2 grid=1397,1221
+[poe-re] move travel from 1319,1230 to 1397,1221
+[poe-re] pilot: #336 rarity 0 missing from the fight list (178 cells, life 1734/1734)
+[poe-re] pilot: #762 rarity 0 missing from the fight list (165 cells, life 4046/4046)
+[poe-re] pilot: #336 lost, rarity 0 at 204 cells, life 1734/1734
+[poe-re] pilot: #762 lost, rarity 0 at 172 cells, life 4046/4046
+[poe-re] pilot: #312 rarity 0 missing from the fight list (200 cells, life 2543/2543)
+[poe-re] pilot: #765 rarity 0 missing from the fight list (179 cells, life 4046/4046)
+[poe-re] pilot: #544 rarity 0 ignored by rule (160 cells, life 4153/5202)
+[poe-re] pilot: #545 rarity 0 ignored by rule (159 cells, life 4631/5202)
+[poe-re] pilot: #332 rarity 0 missing from the fight list (205 cells, life 1734/1734)
+[poe-re] pilot: #333 rarity 0 missing from the fight list (211 cells, life 1734/1734)
+[poe-re] pilot: #309 rarity 0 missing from the fight list (209 cells, life 2543/2543)
+[poe-re] pilot: #311 rarity 0 missing from the fight list (204 cells, life 2543/2543)
+[poe-re] move travel ending went 72 of 79, blink ready
+[poe-re] aim hover xy=15853.3,13027.2 grid=1458,1198
+[poe-re] move blink out of travel at 1391,1222 to 1458,1198
+[poe-re] pilot: #312 lost, rarity 0 at 257 cells, life 2543/2543
+[poe-re] pilot: #765 lost, rarity 0 at 208 cells, life 4046/4046
+[poe-re] pilot: #334 rarity 0 missing from the fight list (243 cells, life 1734/1734)
+[poe-re] pilot: #335 rarity 0 missing from the fight list (242 cells, life 1734/1734)
+[poe-re] pilot: #310 rarity 0 missing from the fight list (234 cells, life 2543/2543)
+[poe-re] pilot: #332 lost, rarity 0 at 253 cells, life 1734/1734
+[poe-re] pilot: #333 lost, rarity 0 at 259 cells, life 1734/1734
+[poe-re] pilot: #309 lost, rarity 0 at 256 cells, life 2543/2543
+[poe-re] pilot: #311 lost, rarity 0 at 251 cells, life 2543/2543
+[poe-re] pilot: #313 rarity 0 missing from the fight list (230 cells, life 2543/2543)
+[poe-re] pilot: #759 rarity 0 missing from the fight list (191 cells, life 4046/4046)
+[poe-re] pilot: #334 lost, rarity 0 at 253 cells, life 1734/1734
+[poe-re] pilot: #335 lost, rarity 0 at 251 cells, life 1734/1734
+[poe-re] pilot: #310 lost, rarity 0 at 243 cells, life 2543/2543
+[poe-re] pilot: #764 rarity 0 missing from the fight list (188 cells, life 4046/4046)
+[poe-re] pilot: #314 rarity 0 missing from the fight list (218 cells, life 2543/2543)
+[poe-re] pilot: #761 rarity 0 missing from the fight list (186 cells, life 4046/4046)
+[poe-re] pilot: #313 lost, rarity 0 at 242 cells, life 2543/2543
+[poe-re] pilot: #759 lost, rarity 0 at 199 cells, life 4046/4046
+[poe-re] explore: stop 15/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 16/41 at 1394,1138: 11 points
+[poe-re] aim hover xy=15222.8,12440.2 grid=1400,1144
+[poe-re] move travel from 1452,1201 to 1400,1144
+[poe-re] explore: to stop 16/41
+[poe-re] pilot: #764 lost, rarity 0 at 194 cells, life 4046/4046
+[poe-re] pilot: #314 lost, rarity 0 at 229 cells, life 2543/2543
+[poe-re] pilot: #761 lost, rarity 0 at 192 cells, life 4046/4046
+[poe-re] explore: walk grid changed (doors), keeping the tour
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 16/41 at 1394,1138: 11 points
+[poe-re] explore: to stop 16/41
+[poe-re] pilot: #761 rarity 0 ignored by rule (157 cells, life 4046/4046)
+[poe-re] pilot: #759 rarity 0 ignored by rule (155 cells, life 4046/4046)
+[poe-re] pilot: #764 rarity 0 ignored by rule (153 cells, life 4046/4046)
+[poe-re] explore: stop 16/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 17/41 at 1234,1042: 27 points
+[poe-re] pilot: #760 rarity 0 ignored by rule (159 cells, life 4046/4046)
+[poe-re] pilot: #762 rarity 0 ignored by rule (147 cells, life 4046/4046)
+[poe-re] explore: to stop 17/41
+[poe-re] move travel ending went 67 of 77, blink not ready
+[poe-re] pilot: #765 rarity 0 ignored by rule (148 cells, life 4046/4046)
+[poe-re] aim hover xy=14548.9,12059.8 grid=1338,1109
+[poe-re] move travel from 1402,1143 to 1338,1109
+[poe-re] pilot: #544 rarity 0 missing from the fight list (196 cells, life 4153/5202)
+[poe-re] pilot: #545 rarity 0 missing from the fight list (187 cells, life 4631/5202)
+[poe-re] pilot: #763 rarity 0 ignored by rule (155 cells, life 4046/4046)
+[poe-re] pilot: #544 lost, rarity 0 at 212 cells, life 4153/5202
+[poe-re] pilot: #545 lost, rarity 0 at 204 cells, life 4631/5202
+[poe-re] move travel ending went 64 of 72, blink not ready
+[poe-re] pilot: #753 rarity 0 ignored by rule (156 cells, life 10092/10092)
+[poe-re] aim hover xy=13875.0,11625.0 grid=1276,1069
+[poe-re] move travel from 1337,1108 to 1276,1069
+[poe-re] pilot: #749 rarity 2 out of reach (158 cells, life 139154/139154)
+[poe-re] pilot: #752 rarity 0 ignored by rule (158 cells, life 10092/10092)
+[poe-re] pilot: #754 rarity 0 ignored by rule (156 cells, life 10092/10092)
+[poe-re] pilot: #314 rarity 0 ignored by rule (160 cells, life 2543/2543)
+[poe-re] pilot: #579 rarity 0 ignored by rule (156 cells, life 1849/1849)
+[poe-re] pilot: #751 rarity 0 ignored by rule (151 cells, life 9455/10092)
+[poe-re] pilot: #749 gave up before a hit: 58.9s expected at dps 2361, budget 19.5s, life 139154/139154
+[poe-re] pilot: #749 rarity 2 given up (105 cells, life 139154/139154)
+[poe-re] move travel ending went 67 of 72, blink not ready
+[poe-re] pilot: #667 rarity 2 out of reach (158 cells, life 35564/35564)
+[poe-re] pilot: #668 rarity 0 ignored by rule (156 cells, life 2741/3364)
+[poe-re] pilot: #670 rarity 0 ignored by rule (152 cells, life 3364/3364)
+[poe-re] pilot: #671 rarity 0 ignored by rule (151 cells, life 2835/3364)
+[poe-re] pilot: #851 rarity 0 ignored by rule (158 cells, life 599/1348)
+[poe-re] aim hover xy=13418.5,11331.5 grid=1234,1042
+[poe-re] move travel from 1275,1068 to 1234,1042
+[poe-re] pilot: #853 rarity 0 ignored by rule (155 cells, life 921/1348)
+[poe-re] pilot: #572 rarity 0 ignored by rule (156 cells, life 4046/4046)
+[poe-re] pilot: #314 rarity 0 missing from the fight list (166 cells, life 2543/2543)
+[poe-re] pilot: #388 rarity 0 ignored by rule (158 cells, life 2543/2543)
+[poe-re] pilot: #669 rarity 0 ignored by rule (156 cells, life 3364/3364)
+[poe-re] pilot: #849 rarity 0 ignored by rule (156 cells, life 776/1348)
+[poe-re] pilot: #575 rarity 0 ignored by rule (159 cells, life 4046/4046)
+[poe-re] pilot: #422 rarity 0 ignored by rule (155 cells, life 2543/2543)
+[poe-re] pilot: #854 rarity 0 ignored by rule (155 cells, life 535/1348)
+[poe-re] pilot: #314 lost, rarity 0 at 171 cells, life 2543/2543
+[poe-re] pilot: #424 rarity 0 ignored by rule (158 cells, life 2543/2543)
+[poe-re] pilot: #567 rarity 0 ignored by rule (154 cells, life 4046/4046)
+[poe-re] pilot: #568 rarity 0 ignored by rule (160 cells, life 3760/4046)
+[poe-re] pilot: #734 rarity 0 ignored by rule (154 cells, life 2057/2543)
+[poe-re] pilot: #421 rarity 0 ignored by rule (157 cells, life 2543/2543)
+[poe-re] pilot: #733 rarity 0 ignored by rule (154 cells, life 2543/2543)
+[poe-re] pilot: #391 rarity 0 ignored by rule (155 cells, life 2543/2543)
+[poe-re] pilot: #852 rarity 0 ignored by rule (155 cells, life 757/1348)
+[poe-re] explore: stop 17/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] pilot: #569 rarity 0 ignored by rule (154 cells, life 4046/4046)
+[poe-re] pilot: #570 rarity 0 ignored by rule (154 cells, life 4046/4046)
+[poe-re] pilot: #573 rarity 0 ignored by rule (158 cells, life 4046/4046)
+[poe-re] pilot: #731 rarity 0 ignored by rule (149 cells, life 2186/2543)
+[poe-re] pilot: #580 rarity 0 ignored by rule (49 cells, life 1849/1849)
+[poe-re] pilot: #730 rarity 0 ignored by rule (159 cells, life 2347/2543)
+[poe-re] explore: leg to stop 18/41 at 1170,946: 17 points
+[poe-re] move travel ending went 41 of 49, blink ready
+[poe-re] aim hover xy=13038.0,10712.0 grid=1199,985
+[poe-re] move blink out of travel at 1240,1046 to 1199,985
+[poe-re] explore: to stop 18/41
+[poe-re] pilot: #571 rarity 0 ignored by rule (155 cells, life 4046/4046)
+[poe-re] pilot: #732 rarity 0 ignored by rule (149 cells, life 2145/2543)
+[poe-re] pilot: #581 rarity 0 ignored by rule (45 cells, life 1849/1849)
+[poe-re] skill: VaalColdSnap used
+[poe-re] aim hover xy=13336.0,10788.5 grid=1226,992
+[poe-re] skill: Frostbite used
+[poe-re] aim hover xy=13336.0,10788.5 grid=1226,992
+[poe-re] pilot: #667 rarity 2 focus (93 cells, life 35564/35564)
+[poe-re] pilot: focus #667 rarity 2 at 93 cells, life 35564/35564
+[poe-re] pilot: #506 rarity 0 ignored by rule (146 cells, life 3587/3587)
+[poe-re] pilot: #389 rarity 0 ignored by rule (138 cells, life 2543/2543)
+[poe-re] pilot: #392 rarity 0 ignored by rule (160 cells, life 2543/2543)
+[poe-re] pilot: #504 rarity 0 ignored by rule (137 cells, life 3587/3587)
+[poe-re] pilot: #510 rarity 0 ignored by rule (127 cells, life 3587/3587)
+[poe-re] aim hover xy=12722.8,10288.0 grid=1170,946
+[poe-re] move travel from 1212,1006 to 1170,946
+[poe-re] pilot: #500 rarity 2 out of reach (158 cells, life 37923/37923)
+[poe-re] pilot: #508 rarity 0 ignored by rule (151 cells, life 3587/3587)
+[poe-re] pilot: #571 rarity 0 missing from the fight list (168 cells, life 4046/4046)
+[poe-re] pilot: #502 rarity 0 ignored by rule (154 cells, life 3587/3587)
+[poe-re] pilot: #569 rarity 0 missing from the fight list (174 cells, life 4046/4046)
+[poe-re] explore: stop 18/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] pilot: #573 rarity 0 missing from the fight list (166 cells, life 4046/4046)
+[poe-re] explore: leg to stop 19/41 at 977,1166: 39 points
+[poe-re] pilot: #571 lost, rarity 0 at 177 cells, life 4046/4046
+[poe-re] pilot: #390 rarity 0 ignored by rule (153 cells, life 2543/2543)
+[poe-re] explore: to stop 19/41
+[poe-re] move travel ending went 63 of 73, blink not ready
+[poe-re] pilot: #569 lost, rarity 0 at 186 cells, life 4046/4046
+[poe-re] pilot: #761 rarity 0 missing from the fight list (197 cells, life 3458/4046)
+[poe-re] pilot: #573 lost, rarity 0 at 175 cells, life 4046/4046
+[poe-re] pilot: #759 rarity 0 missing from the fight list (196 cells, life 2694/4046)
+[poe-re] pilot: #764 rarity 0 missing from the fight list (191 cells, life 3097/4046)
+[poe-re] pilot: #761 lost, rarity 0 at 204 cells, life 3458/4046
+[poe-re] pilot: #567 rarity 0 missing from the fight list (172 cells, life 4046/4046)
+[poe-re] pilot: #762 rarity 0 missing from the fight list (182 cells, life 3769/4046)
+[poe-re] pilot: #765 rarity 0 missing from the fight list (179 cells, life 3247/4046)
+[poe-re] pilot: #760 rarity 0 missing from the fight list (172 cells, life 2939/4046)
+[poe-re] pilot: #759 lost, rarity 0 at 189 cells, life 2694/4046
+[poe-re] pilot: #764 lost, rarity 0 at 185 cells, life 3097/4046
+[poe-re] pilot: #567 lost, rarity 0 at 166 cells, life 4046/4046
+[poe-re] pilot: #762 lost, rarity 0 at 176 cells, life 3769/4046
+[poe-re] pilot: #765 lost, rarity 0 at 173 cells, life 3247/4046
+[poe-re] pilot: #760 rarity 0 ignored by rule (157 cells, life 2939/4046)
+[poe-re] pilot: #567 rarity 0 ignored by rule (160 cells, life 4046/4046)
+[poe-re] pilot: stay · closing in (damage 2%/s)
+[poe-re] aim hover xy=13342.4,10309.8 grid=1227,948
+[poe-re] pilot: attack #667 with PowerSiphon, rarity 2 at 57 cells, life 35564/35564
+[poe-re] pilot: attack · PowerSiphon (damage 2%/s)
+[poe-re] pilot: #765 rarity 0 ignored by rule (159 cells, life 2876/4046)
+[poe-re] pilot: #762 rarity 0 ignored by rule (158 cells, life 3769/4046)
+[poe-re] pilot: #759 rarity 0 ignored by rule (160 cells, life 2173/4046)
+[poe-re] pilot: stay · closing in (damage 3%/s)
+[poe-re] pilot: #391 rarity 0 missing from the fight list (17 cells, life 2495/2543)
+[poe-re] pilot: #764 rarity 0 ignored by rule (160 cells, life 2673/4046)
+[poe-re] pilot: #575 rarity 0 missing from the fight list (166 cells, life 4046/4046)
+[poe-re] pilot: #668 rarity 0 missing from the fight list (30 cells, life 1117/3364)
+[poe-re] pilot: route · walking (damage 3%/s)
+[poe-re] pilot: #391 lost, rarity 0 at 23 cells, life 2495/2543
+[poe-re] pilot: stay · strafing (damage 3%/s)
+[poe-re] explore: walk grid changed (doors), keeping the tour
+[poe-re] explore: planning leg
+[poe-re] pilot: #670 rarity 0 missing from the fight list (36 cells, life 92/3364)
+[poe-re] pilot: #669 rarity 0 missing from the fight list (22 cells, life 287/3364)
+[poe-re] explore: leg to stop 19/41 at 977,1166: 39 points
+[poe-re] pilot: #575 lost, rarity 0 at 175 cells, life 4046/4046
+[poe-re] pilot: #668 lost, rarity 0 at 27 cells, life 1117/3364
+[poe-re] pilot: #389 rarity 0 missing from the fight list (30 cells, life 1274/2543)
+[poe-re] pilot: #670 lost, rarity 0 at 34 cells, life 92/3364
+[poe-re] pilot: #669 lost, rarity 0 at 17 cells, life 287/3364
+[poe-re] pilot: #567 rarity 0 missing from the fight list (173 cells, life 4046/4046)
+[poe-re] pilot: #389 lost, rarity 0 at 35 cells, life 1274/2543
+[poe-re] pilot: #764 rarity 0 missing from the fight list (170 cells, life 2673/4046)
+[poe-re] pilot: #671 rarity 0 missing from the fight list (37 cells, life 750/3364)
+[poe-re] pilot: #567 lost, rarity 0 at 181 cells, life 4046/4046
+[poe-re] pilot: #572 rarity 0 missing from the fight list (177 cells, life 4046/4046)
+[poe-re] pilot: #568 rarity 0 missing from the fight list (174 cells, life 3760/4046)
+[poe-re] pilot: #570 rarity 0 missing from the fight list (173 cells, life 4046/4046)
+[poe-re] pilot: #759 rarity 0 missing from the fight list (168 cells, life 2173/4046)
+[poe-re] aim hover xy=12722.8,10755.4 grid=1170,989
+[poe-re] move blink from 1183,940 to 1170,989
+[poe-re] pilot: route · blink (damage 2%/s)
+[poe-re] explore: to stop 19/41
+[poe-re] pilot: #671 lost, rarity 0 at 59 cells, life 750/3364
+[poe-re] pilot: #761 rarity 0 ignored by rule (153 cells, life 3524/4046)
+[poe-re] pilot: #764 rarity 0 ignored by rule (147 cells, life 2673/4046)
+[poe-re] pilot: #572 rarity 0 ignored by rule (136 cells, life 4046/4046)
+[poe-re] pilot: #568 rarity 0 ignored by rule (136 cells, life 3760/4046)
+[poe-re] pilot: #570 rarity 0 ignored by rule (143 cells, life 4046/4046)
+[poe-re] pilot: #571 rarity 0 ignored by rule (158 cells, life 4046/4046)
+[poe-re] pilot: #567 rarity 0 ignored by rule (143 cells, life 4046/4046)
+[poe-re] pilot: #759 rarity 0 ignored by rule (148 cells, life 2173/4046)
+[poe-re] pilot: #573 rarity 0 ignored by rule (153 cells, life 4046/4046)
+[poe-re] pilot: #574 rarity 0 ignored by rule (158 cells, life 4046/4046)
+[poe-re] pilot: stay · closing in (damage 2%/s)
+[poe-re] aim hover xy=13288.0,10385.9 grid=1222,955
+[poe-re] pilot: attack #667 with PowerSiphon, rarity 2 at 56 cells, life 18005/35564
+[poe-re] pilot: attack · PowerSiphon (damage 2%/s)
+[poe-re] pilot: #730 rarity 0 missing from the fight list (18 cells, life 11/2543)
+[poe-re] flask: slot 4 used
+[poe-re] pilot: #730 lost, rarity 0 at 18 cells, life 11/2543
+[poe-re] pilot: #422 rarity 0 missing from the fight list (5 cells, life 486/2543)
+[poe-re] pilot: #392 rarity 0 missing from the fight list (17 cells, life 621/2543)
+[poe-re] pilot: #571 rarity 0 missing from the fight list (161 cells, life 4046/4046)
+[poe-re] pilot: #574 rarity 0 missing from the fight list (161 cells, life 4046/4046)
+[poe-re] pilot: stay · closing in (damage 4%/s)
+[poe-re] pilot: #421 rarity 0 missing from the fight list (27 cells, life 2543/2543)
+[poe-re] pilot: #422 lost, rarity 0 at 6 cells, life 486/2543
+[poe-re] pilot: #392 lost, rarity 0 at 18 cells, life 621/2543
+[poe-re] pilot: #751 rarity 0 missing from the fight list (24 cells, life 649/10092)
+[poe-re] pilot: #571 lost, rarity 0 at 166 cells, life 4046/4046
+[poe-re] pilot: #574 lost, rarity 0 at 166 cells, life 4046/4046
+[poe-re] pilot: #734 rarity 0 missing from the fight list (42 cells, life 572/2543)
+[poe-re] pilot: #851 rarity 0 missing from the fight list (64 cells, life 536/1348)
+[poe-re] pilot: #421 lost, rarity 0 at 35 cells, life 2543/2543
+[poe-re] pilot: #751 lost, rarity 0 at 29 cells, life 649/10092
+[poe-re] pilot: #424 rarity 0 missing from the fight list (37 cells, life 371/2543)
+[poe-re] pilot: #752 rarity 0 missing from the fight list (32 cells, life 150/10092)
+[poe-re] pilot: #734 lost, rarity 0 at 48 cells, life 572/2543
+[poe-re] pilot: #851 lost, rarity 0 at 71 cells, life 536/1348
+[poe-re] pilot: #733 rarity 0 missing from the fight list (33 cells, life 454/2543)
+[poe-re] pilot: #424 lost, rarity 0 at 42 cells, life 371/2543
+[poe-re] pilot: #752 lost, rarity 0 at 40 cells, life 150/10092
+[poe-re] pilot: #573 rarity 0 missing from the fight list (172 cells, life 4046/4046)
+[poe-re] pilot: route · walking (damage 2%/s)
+[poe-re] pilot: stay · strafing (damage 2%/s)
+[poe-re] pilot: #849 rarity 0 missing from the fight list (72 cells, life 165/1348)
+[poe-re] pilot: #733 lost, rarity 0 at 37 cells, life 454/2543
+[poe-re] pilot: #1076 rarity 0 ignored by rule (41 cells, life 1927/1927)
+[poe-re] pilot: #1077 rarity 0 ignored by rule (48 cells, life 1927/1927)
+[poe-re] pilot: #1078 rarity 0 ignored by rule (30 cells, life 1927/1927)
+[poe-re] pilot: route · walking (damage 2%/s)
+[poe-re] pilot: stay · strafing (damage 2%/s)
+[poe-re] pilot: #573 lost, rarity 0 at 178 cells, life 4046/4046
+[poe-re] pilot: #667 rarity 2 missing from the fight list (37 cells, life 396/35564)
+[poe-re] pilot: #567 rarity 0 missing from the fight list (172 cells, life 4046/4046)
+[poe-re] pilot: route · walking (damage 2%/s)
+[poe-re] pilot: focus cleared
+[poe-re] pilot: #849 lost, rarity 0 at 70 cells, life 165/1348
+[poe-re] pilot: #570 rarity 0 missing from the fight list (164 cells, life 4046/4046)
+[poe-re] pilot: #667 killed, rarity 2 life 35564 in 2.1s, dps 6629
+[poe-re] pilot: #567 lost, rarity 0 at 162 cells, life 4046/4046
+[poe-re] pilot: #570 rarity 0 ignored by rule (158 cells, life 4046/4046)
+[poe-re] pilot: #853 rarity 0 missing from the fight list (55 cells, life 210/1348)
+[poe-re] pilot: #573 rarity 0 ignored by rule (156 cells, life 4046/4046)
+[poe-re] pilot: #754 rarity 0 missing from the fight list (49 cells, life 1116/10092)
+[poe-re] pilot: #732 rarity 0 missing from the fight list (36 cells, life 710/2543)
+[poe-re] pilot: #388 rarity 0 missing from the fight list (24 cells, life 697/2543)
+[poe-re] pilot: #853 lost, rarity 0 at 44 cells, life 210/1348
+[poe-re] pilot: #567 rarity 0 ignored by rule (155 cells, life 4046/4046)
+[poe-re] pilot: #569 rarity 0 ignored by rule (159 cells, life 4046/4046)
+[poe-re] pilot: #571 rarity 0 ignored by rule (155 cells, life 4046/4046)
+[poe-re] pilot: #575 rarity 0 ignored by rule (159 cells, life 4046/4046)
+[poe-re] pilot: #731 rarity 0 missing from the fight list (35 cells, life 1035/2543)
+[poe-re] pilot: #754 lost, rarity 0 at 53 cells, life 1116/10092
+[poe-re] pilot: #732 lost, rarity 0 at 29 cells, life 710/2543
+[poe-re] pilot: #388 lost, rarity 0 at 22 cells, life 697/2543
+[poe-re] pilot: #574 rarity 0 ignored by rule (157 cells, life 4046/4046)
+[poe-re] aim hover xy=12146.7,11309.8 grid=1117,1040
+[poe-re] move travel from 1170,986 to 1117,1040
+[poe-re] pilot: #731 lost, rarity 0 at 21 cells, life 1035/2543
+[poe-re] pilot: #423 rarity 0 ignored by rule (155 cells, life 2543/2543)
+[poe-re] pilot: #581 rarity 0 missing from the fight list (69 cells, life 239/1849)
+[poe-re] move travel ending went 67 of 76, blink ready
+[poe-re] aim hover xy=11635.9,11798.9 grid=1070,1085
+[poe-re] move blink out of travel at 1124,1035 to 1070,1085
+[poe-re] pilot: #500 rarity 2 missing from the fight list (206 cells, life 37923/37923)
+[poe-re] pilot: #581 lost, rarity 0 at 121 cells, life 239/1849
+[poe-re] pilot: #502 rarity 0 missing from the fight list (211 cells, life 3587/3587)
+[poe-re] pilot: #500 lost, rarity 2 at 246 cells, life 37923/37923
+[poe-re] aim hover xy=11190.2,12233.7 grid=1029,1125
+[poe-re] move travel from 1085,1071 to 1029,1125
+[poe-re] pilot: #502 lost, rarity 0 at 228 cells, life 3587/3587
+[poe-re] pilot: #761 rarity 0 missing from the fight list (202 cells, life 3524/4046)
+[poe-re] pilot: #764 rarity 0 missing from the fight list (192 cells, life 2673/4046)
+[poe-re] pilot: #506 rarity 0 missing from the fight list (188 cells, life 3587/3587)
+[poe-re] pilot: #854 rarity 0 missing from the fight list (62 cells, life 535/1348)
+[poe-re] pilot: #852 rarity 0 missing from the fight list (62 cells, life 757/1348)
+[poe-re] pilot: #504 rarity 0 missing from the fight list (206 cells, life 3587/3587)
+[poe-re] pilot: #510 rarity 0 missing from the fight list (208 cells, life 2886/3587)
+[poe-re] pilot: #508 rarity 0 missing from the fight list (211 cells, life 3587/3587)
+[poe-re] pilot: #759 rarity 0 missing from the fight list (188 cells, life 2173/4046)
+[poe-re] pilot: #766 rarity 0 ignored by rule (160 cells, life 5202/5202)
+[poe-re] pilot: #763 rarity 0 missing from the fight list (189 cells, life 3914/4046)
+[poe-re] pilot: #767 rarity 0 ignored by rule (155 cells, life 5202/5202)
+[poe-re] pilot: #761 lost, rarity 0 at 226 cells, life 3524/4046
+[poe-re] pilot: #764 lost, rarity 0 at 216 cells, life 2673/4046
+[poe-re] pilot: #506 lost, rarity 0 at 214 cells, life 3587/3587
+[poe-re] pilot: #854 lost, rarity 0 at 88 cells, life 535/1348
+[poe-re] pilot: #852 lost, rarity 0 at 88 cells, life 757/1348
+[poe-re] pilot: #504 lost, rarity 0 at 231 cells, life 3587/3587
+[poe-re] pilot: #510 lost, rarity 0 at 234 cells, life 2886/3587
+[poe-re] pilot: #508 lost, rarity 0 at 236 cells, life 3587/3587
+[poe-re] pilot: #759 lost, rarity 0 at 211 cells, life 2173/4046
+[poe-re] pilot: #760 rarity 0 missing from the fight list (196 cells, life 2939/4046)
+[poe-re] pilot: #390 rarity 0 missing from the fight list (168 cells, life 275/2543)
+[poe-re] pilot: #352 rarity 0 ignored by rule (159 cells, life 1290/1734)
+[poe-re] pilot: #350 rarity 0 ignored by rule (152 cells, life 1267/1734)
+[poe-re] pilot: #762 rarity 0 missing from the fight list (197 cells, life 3769/4046)
+[poe-re] pilot: #753 rarity 0 missing from the fight list (202 cells, life 8535/10092)
+[poe-re] pilot: #765 rarity 0 missing from the fight list (192 cells, life 2876/4046)
+[poe-re] pilot: #763 lost, rarity 0 at 214 cells, life 3914/4046
+[poe-re] pilot: #351 rarity 0 ignored by rule (151 cells, life 1157/1734)
+[poe-re] pilot: #768 rarity 0 ignored by rule (157 cells, life 5202/5202)
+[poe-re] pilot: #1078 rarity 0 missing from the fight list (200 cells, life 1927/1927)
+[poe-re] pilot: #760 lost, rarity 0 at 221 cells, life 2939/4046
+[poe-re] pilot: #390 lost, rarity 0 at 194 cells, life 275/2543
+[poe-re] pilot: #353 rarity 0 ignored by rule (157 cells, life 419/1734)
+[poe-re] move travel ending went 68 of 78, blink not ready
+[poe-re] pilot: #762 lost, rarity 0 at 226 cells, life 3769/4046
+[poe-re] pilot: #753 lost, rarity 0 at 232 cells, life 8535/10092
+[poe-re] pilot: #765 lost, rarity 0 at 220 cells, life 2876/4046
+[poe-re] pilot: #579 rarity 0 missing from the fight list (198 cells, life 14/1849)
+[poe-re] pilot: #580 rarity 0 missing from the fight list (206 cells, life 1849/1849)
+[poe-re] pilot: #1076 rarity 0 missing from the fight list (205 cells, life 1927/1927)
+[poe-re] aim hover xy=10679.3,12722.8 grid=982,1170
+[poe-re] move travel from 1027,1127 to 982,1170
+[poe-re] pilot: #1078 lost, rarity 0 at 223 cells, life 1927/1927
+[poe-re] pilot: #579 lost, rarity 0 at 208 cells, life 14/1849
+[poe-re] pilot: #580 lost, rarity 0 at 217 cells, life 1849/1849
+[poe-re] pilot: #1076 lost, rarity 0 at 215 cells, life 1927/1927
+[poe-re] pilot: #1077 rarity 0 missing from the fight list (194 cells, life 1927/1927)
+[poe-re] pilot: #749 lost, rarity 2 at 212 cells, life 131485/139154
+[poe-re] pilot: #1077 lost, rarity 0 at 211 cells, life 1927/1927
+[poe-re] explore: stop 19/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 20/41 at 882,1074: 18 points
+[poe-re] move travel ending went 59 of 62, blink not ready
+[poe-re] explore: to stop 20/41
+[poe-re] aim hover xy=10342.4,12070.7 grid=951,1110
+[poe-re] move travel from 986,1157 to 951,1110
+[poe-re] explore: walk grid changed (doors), keeping the tour
+[poe-re] explore: planning leg
+[poe-re] pilot: #645 rarity 0 ignored by rule (154 cells, life 1734/1734)
+[poe-re] pilot: #1077 rarity 0 ignored by rule (157 cells, life 1927/1927)
+[poe-re] explore: leg to stop 20/41 at 882,1074: 16 points
+[poe-re] explore: to stop 20/41
+[poe-re] pilot: #641 rarity 0 ignored by rule (159 cells, life 1734/1734)
+[poe-re] pilot: #643 rarity 0 ignored by rule (155 cells, life 1734/1734)
+[poe-re] pilot: #644 rarity 0 ignored by rule (159 cells, life 1734/1734)
+[poe-re] pilot: #646 rarity 0 ignored by rule (147 cells, life 1734/1734)
+[poe-re] pilot: #688 rarity 0 ignored by rule (159 cells, life 1348/1348)
+[poe-re] pilot: #693 rarity 0 ignored by rule (155 cells, life 1348/1348)
+[poe-re] pilot: #689 rarity 0 ignored by rule (149 cells, life 1348/1348)
+[poe-re] pilot: #695 rarity 0 ignored by rule (150 cells, life 1348/1348)
+[poe-re] pilot: #642 rarity 0 ignored by rule (156 cells, life 1734/1734)
+[poe-re] move travel ending went 51 of 59, blink ready
+[poe-re] aim hover xy=9657.6,11733.7 grid=888,1079
+[poe-re] move blink out of travel at 956,1116 to 888,1079
+[poe-re] pilot: #547 rarity 0 ignored by rule (157 cells, life 1734/1734)
+[poe-re] pilot: #692 rarity 0 ignored by rule (159 cells, life 1348/1348)
+[poe-re] pilot: #546 rarity 0 ignored by rule (145 cells, life 1734/1734)
+[poe-re] pilot: #548 rarity 0 ignored by rule (147 cells, life 1734/1734)
+[poe-re] pilot: #691 rarity 0 ignored by rule (129 cells, life 1348/1348)
+[poe-re] pilot: #694 rarity 0 ignored by rule (123 cells, life 1348/1348)
+[poe-re] pilot: #713 rarity 2 out of reach (152 cells, life 36289/36289)
+[poe-re] pilot: #714 rarity 0 ignored by rule (138 cells, life 4933/4933)
+[poe-re] pilot: #715 rarity 0 ignored by rule (143 cells, life 4933/4933)
+[poe-re] pilot: #716 rarity 0 ignored by rule (157 cells, life 4933/4933)
+[poe-re] pilot: #717 rarity 0 ignored by rule (138 cells, life 4933/4933)
+[poe-re] pilot: #352 rarity 0 missing from the fight list (221 cells, life 1290/1734)
+[poe-re] explore: stop 20/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] pilot: #352 lost, rarity 0 at 233 cells, life 1290/1734
+[poe-re] pilot: #569 rarity 0 missing from the fight list (205 cells, life 4046/4046)
+[poe-re] pilot: #572 rarity 0 missing from the fight list (203 cells, life 4046/4046)
+[poe-re] pilot: #568 rarity 0 missing from the fight list (202 cells, life 3589/4046)
+[poe-re] pilot: #570 rarity 0 missing from the fight list (186 cells, life 4046/4046)
+[poe-re] pilot: #571 rarity 0 missing from the fight list (197 cells, life 4046/4046)
+[poe-re] pilot: #575 rarity 0 missing from the fight list (184 cells, life 4046/4046)
+[poe-re] pilot: #350 rarity 0 missing from the fight list (181 cells, life 1267/1734)
+[poe-re] pilot: #567 rarity 0 missing from the fight list (195 cells, life 4046/4046)
+[poe-re] pilot: #573 rarity 0 missing from the fight list (185 cells, life 4046/4046)
+[poe-re] pilot: #353 rarity 0 missing from the fight list (199 cells, life 419/1734)
+[poe-re] pilot: #574 rarity 0 missing from the fight list (181 cells, life 4046/4046)
+[poe-re] pilot: #1077 rarity 0 missing from the fight list (199 cells, life 1927/1927)
+[poe-re] pilot: #590 rarity 0 ignored by rule (159 cells, life 1348/1348)
+[poe-re] explore: leg to stop 21/41 at 978,882: 28 points
+[poe-re] aim hover xy=10114.1,10983.7 grid=930,1010
+[poe-re] move travel from 898,1083 to 930,1010
+[poe-re] explore: to stop 21/41
+[poe-re] pilot: #351 rarity 0 missing from the fight list (178 cells, life 1157/1734)
+[poe-re] pilot: #569 lost, rarity 0 at 205 cells, life 4046/4046
+[poe-re] pilot: #572 lost, rarity 0 at 200 cells, life 4046/4046
+[poe-re] pilot: #568 lost, rarity 0 at 200 cells, life 3589/4046
+[poe-re] pilot: #570 lost, rarity 0 at 184 cells, life 4046/4046
+[poe-re] pilot: #571 lost, rarity 0 at 196 cells, life 4046/4046
+[poe-re] pilot: #575 lost, rarity 0 at 184 cells, life 4046/4046
+[poe-re] pilot: #350 lost, rarity 0 at 191 cells, life 1267/1734
+[poe-re] pilot: #567 lost, rarity 0 at 193 cells, life 4046/4046
+[poe-re] pilot: #573 lost, rarity 0 at 183 cells, life 4046/4046
+[poe-re] pilot: #353 lost, rarity 0 at 210 cells, life 419/1734
+[poe-re] pilot: #574 lost, rarity 0 at 181 cells, life 4046/4046
+[poe-re] pilot: #1077 lost, rarity 0 at 196 cells, life 1927/1927
+[poe-re] pilot: #584 rarity 0 ignored by rule (155 cells, life 4933/4933)
+[poe-re] pilot: #351 lost, rarity 0 at 191 cells, life 1157/1734
+[poe-re] pilot: #591 rarity 0 ignored by rule (149 cells, life 1348/1348)
+[poe-re] pilot: #629 rarity 0 ignored by rule (153 cells, life 1734/1734)
+[poe-re] pilot: #587 rarity 0 ignored by rule (159 cells, life 1348/1348)
+[poe-re] pilot: #592 rarity 0 ignored by rule (160 cells, life 1348/1348)
+[poe-re] pilot: #593 rarity 0 ignored by rule (152 cells, life 1348/1348)
+[poe-re] pilot: #628 rarity 0 ignored by rule (158 cells, life 1734/1734)
+[poe-re] pilot: #588 rarity 0 ignored by rule (148 cells, life 1348/1348)
+[poe-re] pilot: #626 rarity 0 ignored by rule (156 cells, life 1734/1734)
+[poe-re] pilot: #627 rarity 0 ignored by rule (160 cells, life 1734/1734)
+[poe-re] pilot: #546 rarity 0 missing from the fight list (194 cells, life 1734/1734)
+[poe-re] pilot: #548 rarity 0 missing from the fight list (201 cells, life 1734/1734)
+[poe-re] move travel ending went 72 of 80, blink not ready
+[poe-re] pilot: #547 rarity 0 missing from the fight list (196 cells, life 1734/1734)
+[poe-re] pilot: #713 rarity 2 missing from the fight list (192 cells, life 36289/36289)
+[poe-re] pilot: #716 rarity 0 missing from the fight list (194 cells, life 4933/4933)
+[poe-re] pilot: #625 rarity 0 ignored by rule (158 cells, life 1734/1734)
+[poe-re] pilot: #630 rarity 0 ignored by rule (157 cells, life 1734/1734)
+[poe-re] pilot: #381 rarity 0 ignored by rule (158 cells, life 2543/2543)
+[poe-re] aim hover xy=10418.5,10168.5 grid=958,935
+[poe-re] move travel from 929,1009 to 958,935
+[poe-re] pilot: #546 lost, rarity 0 at 217 cells, life 1734/1734
+[poe-re] pilot: #548 lost, rarity 0 at 224 cells, life 1734/1734
+[poe-re] pilot: #714 rarity 0 missing from the fight list (196 cells, life 4933/4933)
+[poe-re] pilot: #715 rarity 0 missing from the fight list (198 cells, life 4933/4933)
+[poe-re] pilot: #717 rarity 0 missing from the fight list (191 cells, life 4933/4933)
+[poe-re] pilot: #547 lost, rarity 0 at 211 cells, life 1734/1734
+[poe-re] pilot: #713 lost, rarity 2 at 205 cells, life 36289/36289
+[poe-re] pilot: #716 lost, rarity 0 at 207 cells, life 4933/4933
+[poe-re] pilot: #631 rarity 0 ignored by rule (157 cells, life 1734/1734)
+[poe-re] pilot: #714 lost, rarity 0 at 207 cells, life 4933/4933
+[poe-re] pilot: #715 lost, rarity 0 at 208 cells, life 4933/4933
+[poe-re] pilot: #717 lost, rarity 0 at 201 cells, life 4933/4933
+[poe-re] pilot: #378 rarity 0 ignored by rule (156 cells, life 2543/2543)
+[poe-re] pilot: #379 rarity 0 ignored by rule (156 cells, life 2543/2543)
+[poe-re] pilot: #380 rarity 0 ignored by rule (158 cells, life 2543/2543)
+[poe-re] pilot: #1078 rarity 0 ignored by rule (155 cells, life 1927/1927)
+[poe-re] pilot: #768 rarity 0 missing from the fight list (179 cells, life 5202/5202)
+[poe-re] pilot: #584 rarity 0 missing from the fight list (167 cells, life 4933/4933)
+[poe-re] pilot: #382 rarity 0 ignored by rule (159 cells, life 2543/2543)
+[poe-re] pilot: #768 lost, rarity 0 at 206 cells, life 5202/5202
+[poe-re] pilot: #584 lost, rarity 0 at 178 cells, life 4933/4933
+[poe-re] pilot: #348 rarity 0 ignored by rule (160 cells, life 1348/1348)
+[poe-re] pilot: #423 rarity 0 missing from the fight list (185 cells, life 2543/2543)
+[poe-re] pilot: #766 rarity 0 missing from the fight list (200 cells, life 5202/5202)
+[poe-re] move travel ending went 72 of 79, blink not ready
+[poe-re] aim hover xy=10635.9,9592.4 grid=978,882
+[poe-re] move travel from 958,934 to 978,882
+[poe-re] pilot: #767 rarity 0 missing from the fight list (198 cells, life 5202/5202)
+[poe-re] pilot: #423 lost, rarity 0 at 196 cells, life 2543/2543
+[poe-re] pilot: #766 lost, rarity 0 at 216 cells, life 5202/5202
+[poe-re] pilot: #679 rarity 0 ignored by rule (154 cells, life 1849/1849)
+[poe-re] pilot: #767 lost, rarity 0 at 209 cells, life 5202/5202
+[poe-re] pilot: #348 rarity 0 missing from the fight list (161 cells, life 1348/1348)
+[poe-re] pilot: #677 rarity 0 ignored by rule (158 cells, life 1849/1849)
+[poe-re] pilot: #678 rarity 0 ignored by rule (155 cells, life 1849/1849)
+[poe-re] pilot: #676 rarity 0 ignored by rule (155 cells, life 1849/1849)
+[poe-re] pilot: #682 rarity 0 ignored by rule (152 cells, life 1849/1849)
+[poe-re] flask: slot 3 used
+[poe-re] pilot: #348 lost, rarity 0 at 165 cells, life 1348/1348
+[poe-re] pilot: #447 rarity 0 ignored by rule (158 cells, life 5202/5202)
+[poe-re] pilot: #680 rarity 0 ignored by rule (153 cells, life 1849/1849)
+[poe-re] pilot: #681 rarity 0 ignored by rule (154 cells, life 1849/1849)
+[poe-re] explore: stop 21/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 22/41 at 1042,722: 24 points
+[poe-re] move travel ending went 46 of 56, blink not ready
+[poe-re] explore: to stop 22/41
+[poe-re] pilot: #694 rarity 0 missing from the fight list (190 cells, life 1348/1348)
+[poe-re] pilot: #448 rarity 0 ignored by rule (149 cells, life 5202/5202)
+[poe-re] aim hover xy=10951.1,8831.5 grid=1007,812
+[poe-re] move travel from 978,881 to 1007,812
+[poe-re] pilot: #695 rarity 0 missing from the fight list (191 cells, life 1348/1348)
+[poe-re] pilot: #693 rarity 0 missing from the fight list (195 cells, life 1348/1348)
+[poe-re] pilot: #691 rarity 0 missing from the fight list (190 cells, life 1348/1348)
+[poe-re] pilot: #694 lost, rarity 0 at 202 cells, life 1348/1348
+[poe-re] pilot: #689 rarity 0 missing from the fight list (189 cells, life 1348/1348)
+[poe-re] pilot: #692 rarity 0 missing from the fight list (192 cells, life 1348/1348)
+[poe-re] pilot: #695 lost, rarity 0 at 203 cells, life 1348/1348
+[poe-re] pilot: #693 lost, rarity 0 at 207 cells, life 1348/1348
+[poe-re] pilot: #691 lost, rarity 0 at 201 cells, life 1348/1348
+[poe-re] pilot: #625 rarity 0 missing from the fight list (171 cells, life 1734/1734)
+[poe-re] pilot: #688 rarity 0 missing from the fight list (186 cells, life 1348/1348)
+[poe-re] pilot: #629 rarity 0 missing from the fight list (168 cells, life 1734/1734)
+[poe-re] pilot: #689 lost, rarity 0 at 199 cells, life 1348/1348
+[poe-re] pilot: #692 lost, rarity 0 at 202 cells, life 1348/1348
+[poe-re] pilot: #479 rarity 0 ignored by rule (158 cells, life 4933/4933)
+[poe-re] pilot: #625 lost, rarity 0 at 182 cells, life 1734/1734
+[poe-re] pilot: #688 lost, rarity 0 at 204 cells, life 1348/1348
+[poe-re] pilot: #629 lost, rarity 0 at 180 cells, life 1734/1734
+[poe-re] pilot: #645 rarity 0 missing from the fight list (192 cells, life 1469/1734)
+[poe-re] pilot: #628 rarity 0 missing from the fight list (183 cells, life 1734/1734)
+[poe-re] pilot: #476 rarity 2 out of reach (154 cells, life 52157/52157)
+[poe-re] pilot: #631 rarity 0 missing from the fight list (184 cells, life 1734/1734)
+[poe-re] pilot: #644 rarity 0 missing from the fight list (201 cells, life 1734/1734)
+[poe-re] move travel ending went 65 of 75, blink ready
+[poe-re] aim hover xy=11201.1,8179.3 grid=1030,752
+[poe-re] move blink out of travel at 1003,821 to 1030,752
+[poe-re] pilot: #645 lost, rarity 0 at 217 cells, life 1469/1734
+[poe-re] pilot: #628 lost, rarity 0 at 202 cells, life 1734/1734
+[poe-re] pilot: #643 rarity 0 missing from the fight list (201 cells, life 1734/1734)
+[poe-re] pilot: #1078 rarity 0 missing from the fight list (205 cells, life 1927/1927)
+[poe-re] pilot: #626 rarity 0 missing from the fight list (191 cells, life 1734/1734)
+[poe-re] pilot: #478 rarity 0 ignored by rule (154 cells, life 4933/4933)
+[poe-re] pilot: #642 rarity 0 missing from the fight list (233 cells, life 1448/1734)
+[poe-re] pilot: #627 rarity 0 missing from the fight list (210 cells, life 1734/1734)
+[poe-re] pilot: #630 rarity 0 missing from the fight list (218 cells, life 1734/1734)
+[poe-re] pilot: #631 lost, rarity 0 at 222 cells, life 1734/1734
+[poe-re] pilot: #644 lost, rarity 0 at 256 cells, life 1734/1734
+[poe-re] pilot: #480 rarity 0 ignored by rule (150 cells, life 4933/4933)
+[poe-re] pilot: #641 rarity 0 missing from the fight list (222 cells, life 475/1734)
+[poe-re] pilot: #646 rarity 0 missing from the fight list (223 cells, life 1181/1734)
+[poe-re] pilot: #643 lost, rarity 0 at 248 cells, life 1734/1734
+[poe-re] pilot: #1078 lost, rarity 0 at 251 cells, life 1927/1927
+[poe-re] pilot: #626 lost, rarity 0 at 229 cells, life 1734/1734
+[poe-re] aim hover xy=11331.5,7853.3 grid=1042,722
+[poe-re] move travel from 1022,771 to 1042,722
+[poe-re] pilot: #642 lost, rarity 0 at 241 cells, life 1448/1734
+[poe-re] pilot: #627 lost, rarity 0 at 216 cells, life 1734/1734
+[poe-re] pilot: #630 lost, rarity 0 at 224 cells, life 1734/1734
+[poe-re] pilot: #641 lost, rarity 0 at 236 cells, life 475/1734
+[poe-re] pilot: #646 lost, rarity 0 at 237 cells, life 1181/1734
+[poe-re] pilot: #591 rarity 0 missing from the fight list (183 cells, life 677/1348)
+[poe-re] pilot: #590 rarity 0 missing from the fight list (186 cells, life 124/1348)
+[poe-re] pilot: #593 rarity 0 missing from the fight list (180 cells, life 254/1348)
+[poe-re] pilot: #337 rarity 2 focus (47 cells, life 37923/37923)
+[poe-re] pilot: focus #337 rarity 2 at 47 cells, life 37923/37923
+[poe-re] explore: stop 22/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] pilot: #591 lost, rarity 0 at 208 cells, life 677/1348
+[poe-re] pilot: #590 lost, rarity 0 at 211 cells, life 124/1348
+[poe-re] pilot: #593 lost, rarity 0 at 205 cells, life 254/1348
+[poe-re] pilot: #338 rarity 0 ignored by rule (45 cells, life 3587/3587)
+[poe-re] pilot: #339 rarity 0 ignored by rule (49 cells, life 3587/3587)
+[poe-re] explore: leg to stop 23/41 at 946,626: 18 points
+[poe-re] explore: to stop 23/41
+[poe-re] move travel ending went 43 of 53, blink not ready
+[poe-re] pilot: #587 rarity 0 missing from the fight list (199 cells, life 740/1348)
+[poe-re] pilot: #588 rarity 0 missing from the fight list (204 cells, life 1348/1348)
+[poe-re] skill: VaalColdSnap used
+[poe-re] aim hover xy=11418.5,7701.1 grid=1050,708
+[poe-re] skill: Frostbite used
+[poe-re] aim hover xy=11418.5,7701.1 grid=1050,708
+[poe-re] aim hover xy=11418.5,7701.1 grid=1050,708
+[poe-re] pilot: attack #337 with PowerSiphon, rarity 2 at 15 cells, life 37923/37923
+[poe-re] pilot: attack · PowerSiphon (damage 1%/s)
+[poe-re] pilot: #592 rarity 0 missing from the fight list (198 cells, life 1036/1348)
+[poe-re] pilot: #587 lost, rarity 0 at 209 cells, life 740/1348
+[poe-re] pilot: #588 lost, rarity 0 at 214 cells, life 1348/1348
+[poe-re] pilot: #592 lost, rarity 0 at 204 cells, life 1036/1348
+[poe-re] aim hover xy=10657.6,7092.4 grid=980,652
+[poe-re] move travel from 1034,709 to 980,652
+[poe-re] pilot: route · travel skill (damage 1%/s)
+[poe-re] pilot: #738 rarity 0 ignored by rule (54 cells, life 3364/3364)
+[poe-re] pilot: #736 rarity 0 ignored by rule (50 cells, life 3364/3364)
+[poe-re] pilot: #737 rarity 0 ignored by rule (54 cells, life 3364/3364)
+[poe-re] pilot: #476 rarity 2 wanted, another is focused (104 cells, life 52157/52157)
+[poe-re] pilot: #735 rarity 2 wanted, another is focused (53 cells, life 35564/35564)
+[poe-re] explore: walk grid changed (doors), keeping the tour
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 23/41 at 946,626: 10 points
+[poe-re] explore: to stop 23/41
+[poe-re] pilot: #378 rarity 0 missing from the fight list (177 cells, life 2543/2543)
+[poe-re] move travel ending went 70 of 79, blink not ready
+[poe-re] aim hover xy=11070.7,7429.3 grid=1018,683
+[poe-re] move blink from 978,650 to 1018,683
+[poe-re] pilot: stay · closing in (damage 1%/s)
+[poe-re] pilot: #378 lost, rarity 0 at 191 cells, life 2543/2543
+[poe-re] pilot: #379 rarity 0 missing from the fight list (188 cells, life 2543/2543)
+[poe-re] pilot: #382 rarity 0 missing from the fight list (178 cells, life 2543/2543)
+[poe-re] pilot: #381 rarity 0 missing from the fight list (187 cells, life 2543/2543)
+[poe-re] pilot: #379 rarity 0 ignored by rule (160 cells, life 2543/2543)
+[poe-re] pilot: #382 rarity 0 ignored by rule (155 cells, life 2543/2543)
+[poe-re] pilot: #381 rarity 0 ignored by rule (158 cells, life 2543/2543)
+[poe-re] aim hover xy=11418.5,7701.1 grid=1050,708
+[poe-re] pilot: attack #337 with PowerSiphon, rarity 2 at 41 cells, life 37716/37923
+[poe-re] pilot: attack · PowerSiphon (damage 1%/s)
+[poe-re] pilot: stay · strafing (damage 2%/s)
+[poe-re] explore: 55 cells off the leg, planning it again
+[poe-re] pilot: route · waiting for the route (damage 2%/s)
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 23/41 at 946,626: 13 points
+[poe-re] aim hover xy=10527.2,6940.2 grid=968,638
+[poe-re] move travel from 1034,674 to 968,638
+[poe-re] explore: to stop 23/41
+[poe-re] pilot: #338 rarity 0 missing from the fight list (41 cells, life 652/3587)
+[poe-re] pilot: #339 rarity 0 missing from the fight list (29 cells, life 203/3587)
+[poe-re] pilot: #338 lost, rarity 0 at 66 cells, life 652/3587
+[poe-re] pilot: #339 lost, rarity 0 at 54 cells, life 203/3587
+[poe-re] pilot: #378 rarity 0 ignored by rule (157 cells, life 2543/2543)
+[poe-re] move travel ending went 68 of 75, blink ready
+[poe-re] pilot: #337 rarity 2 out of reach (106 cells, life 17254/37923)
+[poe-re] pilot: #735 rarity 2 focus (10 cells, life 34628/35564)
+[poe-re] aim hover xy=10505.4,7048.9 grid=966,648
+[poe-re] pilot: attack #735 with PowerSiphon, rarity 2 at 10 cells, life 34628/35564
+[poe-re] pilot: attack · PowerSiphon (damage 2%/s)
+[poe-re] pilot: focus #735 rarity 2 at 10 cells, life 34628/35564
+[poe-re] explore: stop 23/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 24/41 at 754,594: 27 points
+[poe-re] pilot: #679 rarity 0 missing from the fight list (171 cells, life 1006/1849)
+[poe-re] pilot: #676 rarity 0 missing from the fight list (185 cells, life 1010/1849)
+[poe-re] pilot: #378 rarity 0 missing from the fight list (174 cells, life 2543/2543)
+[poe-re] pilot: #491 rarity 0 ignored by rule (155 cells, life 1348/1348)
+[poe-re] pilot: #738 rarity 0 missing from the fight list (51 cells, life 1531/3364)
+[poe-re] pilot: #378 rarity 0 ignored by rule (160 cells, life 2543/2543)
+[poe-re] aim hover xy=9548.9,6690.2 grid=878,615
+[poe-re] move blink from 956,632 to 878,615
+[poe-re] pilot: route · blink (damage 2%/s)
+[poe-re] explore: to stop 24/41
+[poe-re] pilot: attack · swinging (damage 3%/s)
+[poe-re] pilot: #679 lost, rarity 0 at 206 cells, life 1006/1849
+[poe-re] pilot: #676 lost, rarity 0 at 222 cells, life 1010/1849
+[poe-re] pilot: #443 rarity 2 out of reach (140 cells, life 26385/26385)
+[poe-re] pilot: #446 rarity 0 ignored by rule (132 cells, life 3587/3587)
+[poe-re] pilot: #444 rarity 0 ignored by rule (141 cells, life 3587/3587)
+[poe-re] pilot: #445 rarity 0 ignored by rule (150 cells, life 3587/3587)
+[poe-re] pilot: #495 rarity 0 ignored by rule (129 cells, life 1348/1348)
+[poe-re] pilot: #492 rarity 0 ignored by rule (136 cells, life 1348/1348)
+[poe-re] pilot: #493 rarity 0 ignored by rule (130 cells, life 1348/1348)
+[poe-re] pilot: #496 rarity 0 ignored by rule (133 cells, life 1348/1348)
+[poe-re] pilot: #738 lost, rarity 0 at 95 cells, life 1531/3364
+[poe-re] pilot: #678 rarity 0 missing from the fight list (200 cells, life 1849/1849)
+[poe-re] pilot: #677 rarity 0 missing from the fight list (194 cells, life 804/1849)
+[poe-re] pilot: stay · closing in (damage 4%/s)
+[poe-re] pilot: #678 lost, rarity 0 at 199 cells, life 1849/1849
+[poe-re] pilot: #379 rarity 0 missing from the fight list (174 cells, life 2543/2543)
+[poe-re] pilot: #382 rarity 0 missing from the fight list (172 cells, life 2543/2543)
+[poe-re] pilot: #380 rarity 0 missing from the fight list (171 cells, life 2543/2543)
+[poe-re] pilot: #381 rarity 0 missing from the fight list (177 cells, life 2543/2543)
+[poe-re] pilot: #682 rarity 0 missing from the fight list (189 cells, life 1276/1849)
+[poe-re] pilot: #447 rarity 0 missing from the fight list (162 cells, life 4446/5202)
+[poe-re] pilot: #680 rarity 0 missing from the fight list (188 cells, life 1726/1849)
+[poe-re] pilot: #681 rarity 0 missing from the fight list (189 cells, life 420/1849)
+[poe-re] pilot: #337 rarity 2 missing from the fight list (161 cells, life 11585/37923)
+[poe-re] pilot: #378 rarity 0 missing from the fight list (181 cells, life 2543/2543)
+[poe-re] pilot: #677 lost, rarity 0 at 189 cells, life 804/1849
+[poe-re] pilot: #380 rarity 0 ignored by rule (152 cells, life 2543/2543)
+[poe-re] pilot: #447 rarity 0 ignored by rule (157 cells, life 4446/5202)
+[poe-re] pilot: #337 rarity 2 out of reach (155 cells, life 1561/37923)
+[poe-re] pilot: #379 lost, rarity 0 at 165 cells, life 2543/2543
+[poe-re] pilot: #382 lost, rarity 0 at 163 cells, life 2543/2543
+[poe-re] pilot: #381 lost, rarity 0 at 168 cells, life 2543/2543
+[poe-re] pilot: #682 lost, rarity 0 at 178 cells, life 1276/1849
+[poe-re] pilot: #680 lost, rarity 0 at 177 cells, life 1726/1849
+[poe-re] pilot: #681 lost, rarity 0 at 179 cells, life 420/1849
+[poe-re] pilot: #378 rarity 0 ignored by rule (153 cells, life 2543/2543)
+[poe-re] pilot: #382 rarity 0 ignored by rule (159 cells, life 2543/2543)
+[poe-re] aim hover xy=9375.0,6646.7 grid=862,611
+[poe-re] move travel from 932,632 to 862,611
+[poe-re] pilot: route · travel skill (damage 2%/s)
+[poe-re] pilot: #379 rarity 0 ignored by rule (156 cells, life 2543/2543)
+[poe-re] pilot: #381 rarity 0 ignored by rule (159 cells, life 2543/2543)
+[poe-re] pilot: #736 rarity 0 missing from the fight list (37 cells, life 1704/3364)
+[poe-re] pilot: #737 rarity 0 missing from the fight list (35 cells, life 1712/3364)
+[poe-re] pilot: #677 rarity 0 ignored by rule (157 cells, life 804/1849)
+[poe-re] pilot: #680 rarity 0 ignored by rule (158 cells, life 1726/1849)
+[poe-re] pilot: #681 rarity 0 ignored by rule (154 cells, life 420/1849)
+[poe-re] pilot: #337 rarity 2 missing from the fight list (145 cells, life 1561/37923)
+[poe-re] pilot: #448 rarity 0 missing from the fight list (130 cells, life 399/5202)
+[poe-re] pilot: #736 lost, rarity 0 at 61 cells, life 1704/3364
+[poe-re] pilot: #737 lost, rarity 0 at 60 cells, life 1712/3364
+[poe-re] pilot: #479 rarity 0 missing from the fight list (117 cells, life 397/4933)
+[poe-re] pilot: #476 rarity 2 out of reach (108 cells, life 52157/52157)
+[poe-re] pilot: #337 lost, rarity 2 at 174 cells, life 1561/37923
+[poe-re] pilot: #448 lost, rarity 0 at 154 cells, life 399/5202
+[poe-re] pilot: #479 lost, rarity 0 at 142 cells, life 397/4933
+[poe-re] pilot: #379 rarity 0 missing from the fight list (192 cells, life 2543/2543)
+[poe-re] pilot: #382 rarity 0 missing from the fight list (191 cells, life 2543/2543)
+[poe-re] pilot: #381 rarity 0 missing from the fight list (197 cells, life 2543/2543)
+[poe-re] pilot: #677 rarity 0 missing from the fight list (199 cells, life 804/1849)
+[poe-re] pilot: #680 rarity 0 missing from the fight list (204 cells, life 1726/1849)
+[poe-re] pilot: #681 rarity 0 missing from the fight list (197 cells, life 420/1849)
+[poe-re] pilot: #497 rarity 0 ignored by rule (52 cells, life 1734/1734)
+[poe-re] pilot: #443 rarity 2 wanted, another is focused (103 cells, life 26385/26385)
+[poe-re] move travel ending went 66 of 73, blink not ready
+[poe-re] pilot: #379 lost, rarity 0 at 209 cells, life 2543/2543
+[poe-re] pilot: #382 lost, rarity 0 at 209 cells, life 2543/2543
+[poe-re] pilot: #381 lost, rarity 0 at 214 cells, life 2543/2543
+[poe-re] pilot: #677 lost, rarity 0 at 219 cells, life 804/1849
+[poe-re] pilot: #680 lost, rarity 0 at 225 cells, life 1726/1849
+[poe-re] pilot: #681 lost, rarity 0 at 217 cells, life 420/1849
+[poe-re] pilot: #380 rarity 0 missing from the fight list (198 cells, life 2543/2543)
+[poe-re] pilot: #447 rarity 0 missing from the fight list (200 cells, life 4446/5202)
+[poe-re] pilot: #498 rarity 0 ignored by rule (52 cells, life 1734/1734)
+[poe-re] pilot: stay · closing in (damage 2%/s)
+[poe-re] pilot: #378 rarity 0 missing from the fight list (191 cells, life 2543/2543)
+[poe-re] pilot: #380 lost, rarity 0 at 208 cells, life 2543/2543
+[poe-re] pilot: #447 lost, rarity 0 at 210 cells, life 4446/5202
+[poe-re] aim hover xy=9907.6,6831.5 grid=911,628
+[poe-re] move blink from 853,609 to 911,628
+[poe-re] pilot: #443 rarity 2 out of reach (118 cells, life 26385/26385)
+[poe-re] pilot: #378 rarity 0 ignored by rule (158 cells, life 2543/2543)
+[poe-re] aim hover xy=10309.8,6962.0 grid=948,640
+[poe-re] pilot: attack #735 with PowerSiphon, rarity 2 at 57 cells, life 7137/35564
+[poe-re] pilot: attack · PowerSiphon (damage 3%/s)
+[poe-re] pilot: stay · closing in (damage 4%/s)
+[poe-re] pilot: #681 rarity 0 ignored by rule (157 cells, life 420/1849)
+[poe-re] pilot: #735 rarity 2 missing from the fight list (46 cells, life 2618/35564)
+[poe-re] pilot: #447 rarity 0 ignored by rule (158 cells, life 4446/5202)
+[poe-re] explore: 42 cells off the leg, planning it again
+[poe-re] pilot: route · waiting for the route (damage 2%/s)
+[poe-re] pilot: focus cleared
+[poe-re] explore: planning leg
+[poe-re] pilot: #476 rarity 2 focus (106 cells, life 52157/52157)
+[poe-re] pilot: stay · closing in (damage 2%/s)
+[poe-re] pilot: focus #476 rarity 2 at 106 cells, life 52157/52157
+[poe-re] explore: leg to stop 24/41 at 754,594: 19 points
+[poe-re] pilot: #380 rarity 0 ignored by rule (159 cells, life 2543/2543)
+[poe-re] pilot: #735 killed, rarity 2 life 34628 in 2.2s, dps 9341
+[poe-re] pilot: #677 rarity 0 ignored by rule (156 cells, life 804/1849)
+[poe-re] explore: walk grid changed (doors), keeping the tour
+[poe-re] explore: leg to stop 24/41 at 754,594: 21 points
+[poe-re] pilot: #379 rarity 0 ignored by rule (157 cells, life 2543/2543)
+[poe-re] pilot: #382 rarity 0 ignored by rule (156 cells, life 2543/2543)
+[poe-re] pilot: #381 rarity 0 ignored by rule (157 cells, life 2543/2543)
+[poe-re] pilot: #680 rarity 0 ignored by rule (160 cells, life 1726/1849)
+[poe-re] pilot: #678 rarity 0 ignored by rule (160 cells, life 1849/1849)
+[poe-re] pilot: #496 rarity 0 missing from the fight list (174 cells, life 1348/1348)
+[poe-re] pilot: #492 rarity 0 missing from the fight list (174 cells, life 1348/1348)
+[poe-re] pilot: #496 lost, rarity 0 at 182 cells, life 1348/1348
+[poe-re] pilot: #676 rarity 0 ignored by rule (154 cells, life 1010/1849)
+[poe-re] pilot: #679 rarity 0 ignored by rule (158 cells, life 1006/1849)
+[poe-re] aim hover xy=10385.9,7788.0 grid=955,716
+[poe-re] pilot: attack #476 with PowerSiphon, rarity 2 at 58 cells, life 52157/52157
+[poe-re] pilot: attack · PowerSiphon (damage 2%/s)
+[poe-re] pilot: #492 lost, rarity 0 at 183 cells, life 1348/1348
+[poe-re] pilot: #495 rarity 0 missing from the fight list (171 cells, life 1348/1348)
+[poe-re] flask: slot 3 used
+[poe-re] pilot: #495 lost, rarity 0 at 171 cells, life 1348/1348
+[poe-re] skill: VaalColdSnap used
+[poe-re] aim hover xy=10290.5,7613.2 grid=946,699
+[poe-re] explore: 34 cells off the leg, planning it again
+[poe-re] pilot: route · waiting for the route (damage 3%/s)
+[poe-re] explore: leg to stop 24/41 at 754,594: 25 points
+[poe-re] pilot: attack · swinging (damage 2%/s)
+[poe-re] pilot: #480 rarity 0 missing from the fight list (24 cells, life 787/4933)
+[poe-re] aim hover xy=9548.9,6668.5 grid=878,613
+[poe-re] move travel from 928,667 to 878,613
+[poe-re] pilot: route · travel skill (damage 2%/s)
+[poe-re] explore: to stop 24/41
+[poe-re] pilot: #480 lost, rarity 0 at 38 cells, life 787/4933
+[poe-re] pilot: #492 rarity 0 ignored by rule (151 cells, life 1348/1348)
+[poe-re] pilot: #495 rarity 0 ignored by rule (157 cells, life 1348/1348)
+[poe-re] pilot: #496 rarity 0 ignored by rule (149 cells, life 1348/1348)
+[poe-re] pilot: #443 rarity 2 wanted, another is focused (105 cells, life 26385/26385)
+[poe-re] pilot: #678 rarity 0 missing from the fight list (199 cells, life 1849/1849)
+[poe-re] pilot: #676 rarity 0 missing from the fight list (200 cells, life 1010/1849)
+[poe-re] pilot: #679 rarity 0 missing from the fight list (211 cells, life 1006/1849)
+[poe-re] move travel ending went 67 of 74, blink ready
+[poe-re] aim hover xy=8831.5,6559.8 grid=812,603
+[poe-re] move blink out of travel at 883,618 to 812,603
+[poe-re] pilot: #379 rarity 0 missing from the fight list (191 cells, life 2543/2543)
+[poe-re] pilot: #382 rarity 0 missing from the fight list (197 cells, life 2543/2543)
+[poe-re] pilot: #381 rarity 0 missing from the fight list (190 cells, life 2543/2543)
+[poe-re] pilot: #680 rarity 0 missing from the fight list (202 cells, life 1726/1849)
+[poe-re] pilot: #476 rarity 2 out of reach (116 cells, life 32620/52157)
+[poe-re] pilot: #443 rarity 2 focus (53 cells, life 26385/26385)
+[poe-re] aim hover xy=8570.7,6755.4 grid=788,621
+[poe-re] pilot: attack #443 with PowerSiphon, rarity 2 at 53 cells, life 26385/26385
+[poe-re] pilot: attack · PowerSiphon (damage 2%/s)
+[poe-re] pilot: focus #443 rarity 2 at 53 cells, life 26385/26385
+[poe-re] pilot: #678 lost, rarity 0 at 239 cells, life 1849/1849
+[poe-re] pilot: #676 lost, rarity 0 at 240 cells, life 1010/1849
+[poe-re] pilot: #679 lost, rarity 0 at 252 cells, life 1006/1849
+[poe-re] pilot: #681 rarity 0 missing from the fight list (217 cells, life 420/1849)
+[poe-re] pilot: #677 rarity 0 missing from the fight list (223 cells, life 804/1849)
+[poe-re] pilot: #379 lost, rarity 0 at 229 cells, life 2543/2543
+[poe-re] pilot: #382 lost, rarity 0 at 233 cells, life 2543/2543
+[poe-re] pilot: #381 lost, rarity 0 at 225 cells, life 2543/2543
+[poe-re] pilot: #680 lost, rarity 0 at 242 cells, life 1726/1849
+[poe-re] pilot: #447 rarity 0 missing from the fight list (212 cells, life 4446/5202)
+[poe-re] pilot: #499 rarity 0 ignored by rule (59 cells, life 1734/1734)
+[poe-re] aim hover xy=8201.1,6462.0 grid=754,594
+[poe-re] move travel from 826,605 to 754,594
+[poe-re] pilot: route · travel skill (damage 2%/s)
+[poe-re] pilot: #681 lost, rarity 0 at 229 cells, life 420/1849
+[poe-re] pilot: #677 lost, rarity 0 at 235 cells, life 804/1849
+[poe-re] pilot: #380 rarity 0 missing from the fight list (193 cells, life 2543/2543)
+[poe-re] pilot: #478 rarity 0 missing from the fight list (180 cells, life 1801/4933)
+[poe-re] pilot: #378 rarity 0 missing from the fight list (167 cells, life 454/2543)
+[poe-re] pilot: #447 lost, rarity 0 at 230 cells, life 4446/5202
+[poe-re] pilot: #788 rarity 0 ignored by rule (158 cells, life 2543/2543)
+[poe-re] pilot: #497 rarity 0 missing from the fight list (43 cells, life 734/1734)
+[poe-re] pilot: #498 rarity 0 missing from the fight list (57 cells, life 1315/1734)
+[poe-re] pilot: #791 rarity 0 ignored by rule (159 cells, life 2543/2543)
+[poe-re] pilot: #380 lost, rarity 0 at 218 cells, life 2543/2543
+[poe-re] pilot: #478 lost, rarity 0 at 205 cells, life 1801/4933
+[poe-re] pilot: #378 lost, rarity 0 at 193 cells, life 454/2543
+[poe-re] pilot: #661 rarity 0 ignored by rule (154 cells, life 1849/1849)
+[poe-re] pilot: #789 rarity 0 ignored by rule (158 cells, life 2543/2543)
+[poe-re] pilot: #790 rarity 0 ignored by rule (153 cells, life 2543/2543)
+[poe-re] pilot: #497 lost, rarity 0 at 71 cells, life 734/1734
+[poe-re] pilot: #498 lost, rarity 0 at 83 cells, life 1315/1734
+[poe-re] pilot: #658 rarity 0 ignored by rule (152 cells, life 1849/1849)
+[poe-re] pilot: #660 rarity 0 ignored by rule (157 cells, life 1849/1849)
+[poe-re] pilot: #444 rarity 0 missing from the fight list (52 cells, life 1068/3587)
+[poe-re] pilot: #445 rarity 0 missing from the fight list (50 cells, life 249/3587)
+[poe-re] pilot: #659 rarity 0 ignored by rule (153 cells, life 1849/1849)
+[poe-re] pilot: #453 rarity 0 ignored by rule (158 cells, life 1348/1348)
+[poe-re] pilot: #662 rarity 0 ignored by rule (152 cells, life 1849/1849)
+[poe-re] explore: stop 24/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 25/41 at 754,498: 13 points
+[poe-re] move travel ending went 66 of 73, blink not ready
+[poe-re] explore: to stop 25/41
+[poe-re] pilot: #452 rarity 0 ignored by rule (159 cells, life 1348/1348)
+[poe-re] pilot: #787 rarity 0 ignored by rule (151 cells, life 2543/2543)
+[poe-re] pilot: #449 rarity 0 ignored by rule (159 cells, life 1348/1348)
+[poe-re] pilot: #657 rarity 0 ignored by rule (153 cells, life 1849/1849)
+[poe-re] pilot: #792 rarity 0 ignored by rule (158 cells, life 2543/2543)
+[poe-re] pilot: stay · closing in (damage 1%/s)
+[poe-re] pilot: #444 lost, rarity 0 at 70 cells, life 1068/3587
+[poe-re] pilot: #445 lost, rarity 0 at 68 cells, life 249/3587
+[poe-re] pilot: #446 rarity 0 missing from the fight list (55 cells, life 228/3587)
+[poe-re] pilot: #476 rarity 2 missing from the fight list (199 cells, life 27256/52157)
+[poe-re] pilot: #461 rarity 1 out of reach (156 cells, life 9398/9398)
+[poe-re] pilot: #446 lost, rarity 0 at 53 cells, life 228/3587
+[poe-re] pilot: #476 lost, rarity 2 at 197 cells, life 27256/52157
+[poe-re] aim hover xy=8646.7,6766.3 grid=795,622
+[poe-re] pilot: attack #443 with PowerSiphon, rarity 2 at 43 cells, life 20892/26385
+[poe-re] pilot: attack · PowerSiphon (damage 1%/s)
+[poe-re] pilot: #452 rarity 0 missing from the fight list (171 cells, life 1348/1348)
+[poe-re] pilot: #461 rarity 1 missing from the fight list (170 cells, life 9398/9398)
+[poe-re] pilot: #449 rarity 0 missing from the fight list (170 cells, life 1348/1348)
+[poe-re] pilot: #657 rarity 0 missing from the fight list (166 cells, life 1849/1849)
+[poe-re] pilot: #452 lost, rarity 0 at 171 cells, life 1348/1348
+[poe-re] pilot: #461 lost, rarity 1 at 170 cells, life 9398/9398
+[poe-re] pilot: #449 lost, rarity 0 at 170 cells, life 1348/1348
+[poe-re] pilot: stay · strafing (damage 2%/s)
+[poe-re] pilot: #657 lost, rarity 0 at 167 cells, life 1849/1849
+[poe-re] skill: Frostbite used
+[poe-re] aim hover xy=8625.0,6733.7 grid=793,619
+[poe-re] aim hover xy=8244.6,5603.3 grid=758,515
+[poe-re] move travel from 775,587 to 758,515
+[poe-re] pilot: route · travel skill (damage 2%/s)
+[poe-re] pilot: #659 rarity 0 missing from the fight list (162 cells, life 1849/1849)
+[poe-re] pilot: #453 rarity 0 missing from the fight list (157 cells, life 1348/1348)
+[poe-re] pilot: #461 rarity 1 out of reach (152 cells, life 9398/9398)
+[poe-re] pilot: #659 lost, rarity 0 at 173 cells, life 1849/1849
+[poe-re] pilot: #453 lost, rarity 0 at 155 cells, life 1348/1348
+[poe-re] pilot: #464 rarity 1 out of reach (156 cells, life 9398/9398)
+[poe-re] pilot: #460 rarity 1 out of reach (157 cells, life 9398/9398)
+[poe-re] move travel ending went 66 of 74, blink ready
+[poe-re] pilot: #662 rarity 0 missing from the fight list (174 cells, life 1849/1849)
+[poe-re] pilot: #443 rarity 2 out of reach (109 cells, life 1274/26385)
+[poe-re] pilot: #462 rarity 1 out of reach (157 cells, life 9398/9398)
+[poe-re] pilot: #463 rarity 1 out of reach (155 cells, life 9398/9398)
+[poe-re] pilot: focus cleared
+[poe-re] explore: walk grid changed (doors), keeping the tour
+[poe-re] explore: stop 25/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 26/41 at 594,370: 30 points
+[poe-re] explore: to stop 26/41
+[poe-re] pilot: #662 lost, rarity 0 at 180 cells, life 1849/1849
+[poe-re] pilot: #658 rarity 0 missing from the fight list (175 cells, life 1849/1849)
+[poe-re] pilot: #660 rarity 0 missing from the fight list (172 cells, life 1849/1849)
+[poe-re] pilot: #661 rarity 0 missing from the fight list (162 cells, life 1849/1849)
+[poe-re] pilot: #658 lost, rarity 0 at 167 cells, life 1849/1849
+[poe-re] pilot: #660 lost, rarity 0 at 163 cells, life 1849/1849
+[poe-re] pilot: #443 rarity 2 missing from the fight list (124 cells, life 1274/26385)
+[poe-re] pilot: #465 rarity 1 out of reach (156 cells, life 9398/9398)
+[poe-re] pilot: #661 rarity 0 ignored by rule (159 cells, life 1849/1849)
+[poe-re] pilot: #443 lost, rarity 2 at 124 cells, life 1274/26385
+[poe-re] pilot: #790 rarity 0 missing from the fight list (20 cells, life 759/2543)
+[poe-re] pilot: #790 lost, rarity 0 at 20 cells, life 759/2543
+[poe-re] pilot: #788 rarity 0 missing from the fight list (35 cells, life 45/2543)
+[poe-re] pilot: #791 rarity 0 missing from the fight list (32 cells, life 45/2543)
+[poe-re] pilot: #788 lost, rarity 0 at 35 cells, life 45/2543
+[poe-re] pilot: #791 lost, rarity 0 at 32 cells, life 45/2543
+[poe-re] pilot: #789 rarity 0 missing from the fight list (35 cells, life 759/2543)
+[poe-re] pilot: #787 rarity 0 missing from the fight list (22 cells, life 759/2543)
+[poe-re] pilot: #661 rarity 0 missing from the fight list (159 cells, life 1849/1849)
+[poe-re] pilot: #789 lost, rarity 0 at 35 cells, life 759/2543
+[poe-re] pilot: #787 lost, rarity 0 at 22 cells, life 759/2543
+[poe-re] pilot: #792 rarity 0 missing from the fight list (37 cells, life 45/2543)
+[poe-re] pilot: #661 lost, rarity 0 at 159 cells, life 1849/1849
+[poe-re] pilot: #792 lost, rarity 0 at 37 cells, life 45/2543
+[poe-re] pilot: #661 rarity 0 ignored by rule (159 cells, life 1849/1849)
+[poe-re] explore: stuck 1/3 on stop 26/41 (stuck)
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 26/41 at 594,370: 29 points
+[poe-re] explore: to stop 26/41 · retry 1
+[poe-re] pilot: #499 rarity 0 missing from the fight list (110 cells, life 358/1734)
+[poe-re] pilot: #658 rarity 0 ignored by rule (160 cells, life 1849/1849)
+[poe-re] aim hover xy=7320.7,5114.1 grid=673,470
+[poe-re] move blink from 738,506 to 673,470
+[poe-re] pilot: #660 rarity 0 ignored by rule (160 cells, life 1849/1849)
+[poe-re] pilot: #460 rarity 1 wanted, another is focused (89 cells, life 9398/9398)
+[poe-re] pilot: #461 rarity 1 focus (71 cells, life 9398/9398)
+[poe-re] pilot: #464 rarity 1 wanted, another is focused (78 cells, life 9398/9398)
+[poe-re] pilot: #462 rarity 1 wanted, another is focused (96 cells, life 9398/9398)
+[poe-re] pilot: #463 rarity 1 wanted, another is focused (81 cells, life 9398/9398)
+[poe-re] pilot: focus #461 rarity 1 at 71 cells, life 9398/9398
+[poe-re] pilot: #499 lost, rarity 0 at 153 cells, life 358/1734
+[poe-re] pilot: #491 rarity 0 missing from the fight list (157 cells, life 981/1348)
+[poe-re] pilot: #452 rarity 0 ignored by rule (144 cells, life 1348/1348)
+[poe-re] pilot: #451 rarity 0 ignored by rule (157 cells, life 1348/1348)
+[poe-re] pilot: #453 rarity 0 ignored by rule (144 cells, life 1348/1348)
+[poe-re] pilot: #454 rarity 0 ignored by rule (153 cells, life 1348/1348)
+[poe-re] pilot: #662 rarity 0 ignored by rule (156 cells, life 1849/1849)
+[poe-re] pilot: #657 rarity 0 ignored by rule (160 cells, life 1849/1849)
+[poe-re] aim hover xy=6853.3,4853.3 grid=630,446
+[poe-re] move travel from 697,483 to 630,446
+[poe-re] pilot: #465 rarity 1 wanted, another is focused (104 cells, life 9398/9398)
+[poe-re] pilot: #491 lost, rarity 0 at 168 cells, life 981/1348
+[poe-re] pilot: #374 rarity 0 ignored by rule (160 cells, life 2543/2543)
+[poe-re] pilot: #377 rarity 0 ignored by rule (155 cells, life 2543/2543)
+[poe-re] pilot: #493 rarity 0 missing from the fight list (171 cells, life 614/1348)
+[poe-re] pilot: #375 rarity 0 ignored by rule (157 cells, life 2543/2543)
+[poe-re] pilot: #449 rarity 0 ignored by rule (159 cells, life 1348/1348)
+[poe-re] pilot: #450 rarity 0 ignored by rule (156 cells, life 1348/1348)
+[poe-re] flask: slot 3 used
+[poe-re] pilot: #493 lost, rarity 0 at 195 cells, life 614/1348
+[poe-re] pilot: #376 rarity 0 ignored by rule (154 cells, life 2543/2543)
+[poe-re] pilot: #657 rarity 0 missing from the fight list (170 cells, life 1849/1849)
+[poe-re] pilot: #740 rarity 0 ignored by rule (150 cells, life 10092/10092)
+[poe-re] pilot: #492 rarity 0 missing from the fight list (177 cells, life 536/1348)
+[poe-re] pilot: #673 rarity 0 ignored by rule (151 cells, life 5202/5202)
+[poe-re] pilot: #672 rarity 0 ignored by rule (152 cells, life 5202/5202)
+[poe-re] pilot: #675 rarity 0 ignored by rule (150 cells, life 5202/5202)
+[poe-re] move travel ending went 69 of 77, blink not ready
+[poe-re] aim hover xy=7005.4,5298.9 grid=644,487
+[poe-re] pilot: attack #461 with PowerSiphon, rarity 1 at 45 cells, life 9398/9398
+[poe-re] pilot: attack · PowerSiphon (damage 1%/s)
+[poe-re] pilot: #657 lost, rarity 0 at 184 cells, life 1849/1849
+[poe-re] pilot: #658 rarity 0 missing from the fight list (179 cells, life 1849/1849)
+[poe-re] pilot: #662 rarity 0 missing from the fight list (174 cells, life 1849/1849)
+[poe-re] pilot: #739 rarity 2 out of reach (154 cells, life 74233/74233)
+[poe-re] pilot: #674 rarity 0 ignored by rule (157 cells, life 5202/5202)
+[poe-re] pilot: #741 rarity 0 ignored by rule (155 cells, life 10092/10092)
+[poe-re] pilot: #492 lost, rarity 0 at 196 cells, life 536/1348
+[poe-re] pilot: #495 rarity 0 missing from the fight list (198 cells, life 259/1348)
+[poe-re] pilot: #496 rarity 0 missing from the fight list (192 cells, life 275/1348)
+[poe-re] pilot: #658 lost, rarity 0 at 187 cells, life 1849/1849
+[poe-re] pilot: #662 lost, rarity 0 at 182 cells, life 1849/1849
+[poe-re] pilot: #661 rarity 0 missing from the fight list (179 cells, life 1849/1849)
+[poe-re] pilot: stay · closing in (damage 1%/s)
+[poe-re] pilot: attack · swinging (damage 1%/s)
+[poe-re] pilot: #495 lost, rarity 0 at 209 cells, life 259/1348
+[poe-re] pilot: #496 lost, rarity 0 at 203 cells, life 275/1348
+[poe-re] pilot: #660 rarity 0 missing from the fight list (176 cells, life 1849/1849)
+[poe-re] pilot: #661 lost, rarity 0 at 183 cells, life 1849/1849
+[poe-re] pilot: #451 rarity 0 missing from the fight list (170 cells, life 1348/1348)
+[poe-re] pilot: #449 rarity 0 missing from the fight list (167 cells, life 1348/1348)
+[poe-re] pilot: #660 lost, rarity 0 at 176 cells, life 1849/1849
+[poe-re] pilot: stay · closing in (damage 2%/s)
+[poe-re] pilot: #451 lost, rarity 0 at 166 cells, life 1348/1348
+[poe-re] pilot: #449 lost, rarity 0 at 164 cells, life 1348/1348
+[poe-re] pilot: #449 rarity 0 ignored by rule (156 cells, life 1348/1348)
+[poe-re] pilot: #451 rarity 0 ignored by rule (158 cells, life 1348/1348)
+[poe-re] pilot: #660 rarity 0 ignored by rule (158 cells, life 1849/1849)
+[poe-re] pilot: #463 rarity 1 missing from the fight list (9 cells, life 2350/9398)
+[poe-re] pilot: #463 lost, rarity 1 at 17 cells, life 2350/9398
+[poe-re] pilot: #661 rarity 0 ignored by rule (156 cells, life 1849/1849)
+[poe-re] pilot: #662 rarity 0 ignored by rule (158 cells, life 1849/1849)
+[poe-re] pilot: #658 rarity 0 ignored by rule (159 cells, life 1849/1849)
+[poe-re] explore: 24 cells off the leg, planning it again
+[poe-re] pilot: route · waiting for the route (damage 2%/s)
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 26/41 at 594,370: 13 points
+[poe-re] aim hover xy=6462.0,4288.0 grid=594,394
+[poe-re] move travel from 613,469 to 594,394
+[poe-re] explore: to stop 26/41 · retry 1
+[poe-re] pilot: #657 rarity 0 ignored by rule (159 cells, life 1849/1849)
+[poe-re] pilot: #464 rarity 1 missing from the fight list (18 cells, life 851/9398)
+[poe-re] explore: walk grid changed (doors), keeping the tour
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 26/41 at 594,370: 12 points
+[poe-re] pilot: #462 rarity 1 missing from the fight list (18 cells, life 292/9398)
+[poe-re] explore: to stop 26/41 · retry 1
+[poe-re] pilot: #464 lost, rarity 1 at 40 cells, life 851/9398
+[poe-re] pilot: #462 lost, rarity 1 at 45 cells, life 292/9398
+[poe-re] pilot: #658 rarity 0 missing from the fight list (205 cells, life 1849/1849)
+[poe-re] pilot: #657 rarity 0 missing from the fight list (209 cells, life 1849/1849)
+[poe-re] pilot: #460 rarity 1 missing from the fight list (64 cells, life 2070/9398)
+[poe-re] pilot: #661 rarity 0 missing from the fight list (211 cells, life 1849/1849)
+[poe-re] pilot: #660 rarity 0 missing from the fight list (206 cells, life 1849/1849)
+[poe-re] pilot: #662 rarity 0 missing from the fight list (211 cells, life 1849/1849)
+[poe-re] move travel ending went 69 of 77, blink not ready
+[poe-re] pilot: #451 rarity 0 missing from the fight list (202 cells, life 1348/1348)
+[poe-re] pilot: #658 lost, rarity 0 at 232 cells, life 1849/1849
+[poe-re] pilot: #657 lost, rarity 0 at 236 cells, life 1849/1849
+[poe-re] pilot: #452 rarity 0 missing from the fight list (192 cells, life 1348/1348)
+[poe-re] pilot: #454 rarity 0 missing from the fight list (189 cells, life 1348/1348)
+[poe-re] pilot: stay · closing in (damage 2%/s)
+[poe-re] pilot: #453 rarity 0 missing from the fight list (195 cells, life 1348/1348)
+[poe-re] pilot: #449 rarity 0 missing from the fight list (196 cells, life 1348/1348)
+[poe-re] explore: stop 26/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] pilot: #460 lost, rarity 1 at 82 cells, life 2070/9398
+[poe-re] pilot: #661 lost, rarity 0 at 229 cells, life 1849/1849
+[poe-re] pilot: #660 lost, rarity 0 at 224 cells, life 1849/1849
+[poe-re] pilot: #662 lost, rarity 0 at 229 cells, life 1849/1849
+[poe-re] explore: leg to stop 27/41 at 466,306: 19 points
+[poe-re] pilot: #451 lost, rarity 0 at 217 cells, life 1348/1348
+[poe-re] pilot: #450 rarity 0 missing from the fight list (192 cells, life 1348/1348)
+[poe-re] aim hover xy=6831.5,4712.0 grid=628,433
+[poe-re] move blink from 594,383 to 628,433
+[poe-re] pilot: #452 lost, rarity 0 at 202 cells, life 1348/1348
+[poe-re] pilot: #454 lost, rarity 0 at 199 cells, life 1348/1348
+[poe-re] pilot: #453 lost, rarity 0 at 200 cells, life 1348/1348
+[poe-re] pilot: #449 lost, rarity 0 at 201 cells, life 1348/1348
+[poe-re] pilot: #450 lost, rarity 0 at 177 cells, life 1348/1348
+[poe-re] pilot: #465 rarity 1 missing from the fight list (66 cells, life 1995/9398)
+[poe-re] pilot: #374 rarity 0 missing from the fight list (49 cells, life 974/2543)
+[poe-re] pilot: #465 lost, rarity 1 at 54 cells, life 1995/9398
+[poe-re] pilot: #374 lost, rarity 0 at 39 cells, life 974/2543
+[poe-re] pilot: #450 rarity 0 ignored by rule (158 cells, life 1348/1348)
+[poe-re] pilot: #454 rarity 0 ignored by rule (157 cells, life 1348/1348)
+[poe-re] aim hover xy=7070.7,5081.5 grid=650,467
+[poe-re] pilot: attack #461 with PowerSiphon, rarity 1 at 56 cells, life 451/9398
+[poe-re] pilot: attack · PowerSiphon (damage 1%/s)
+[poe-re] pilot: #452 rarity 0 ignored by rule (158 cells, life 1348/1348)
+[poe-re] pilot: #453 rarity 0 ignored by rule (159 cells, life 1348/1348)
+[poe-re] pilot: stay · closing in (damage 2%/s)
+[poe-re] pilot: #461 rarity 1 missing from the fight list (52 cells, life 451/9398)
+[poe-re] explore: 44 cells off the leg, planning it again
+[poe-re] pilot: route · waiting for the route (damage 2%/s)
+[poe-re] pilot: focus cleared
+[poe-re] explore: leg to stop 27/41 at 466,306: 26 points
+[poe-re] aim hover xy=6081.5,4179.3 grid=559,384
+[poe-re] move travel from 617,431 to 559,384
+[poe-re] explore: to stop 27/41
+[poe-re] pilot: #449 rarity 0 ignored by rule (157 cells, life 1348/1348)
+[poe-re] pilot: #461 killed, rarity 1 life 9398 in 2.9s, dps 7520
+[poe-re] pilot: #377 rarity 0 missing from the fight list (66 cells, life 1997/2543)
+[poe-re] pilot: #452 rarity 0 missing from the fight list (189 cells, life 1348/1348)
+[poe-re] pilot: #453 rarity 0 missing from the fight list (188 cells, life 1348/1348)
+[poe-re] pilot: #449 rarity 0 missing from the fight list (189 cells, life 1348/1348)
+[poe-re] pilot: #377 lost, rarity 0 at 86 cells, life 1997/2543
+[poe-re] pilot: #375 rarity 0 missing from the fight list (69 cells, life 983/2543)
+[poe-re] pilot: #450 rarity 0 missing from the fight list (193 cells, life 1348/1348)
+[poe-re] pilot: #454 rarity 0 missing from the fight list (191 cells, life 1348/1348)
+[poe-re] move travel ending went 65 of 75, blink not ready
+[poe-re] aim hover xy=5472.8,3668.5 grid=503,337
+[poe-re] move travel from 561,386 to 503,337
+[poe-re] pilot: #452 lost, rarity 0 at 204 cells, life 1348/1348
+[poe-re] pilot: #453 lost, rarity 0 at 203 cells, life 1348/1348
+[poe-re] pilot: #449 lost, rarity 0 at 204 cells, life 1348/1348
+[poe-re] pilot: #604 rarity 0 ignored by rule (54 cells, life 1734/1734)
+[poe-re] pilot: #375 lost, rarity 0 at 78 cells, life 983/2543
+[poe-re] pilot: #450 lost, rarity 0 at 201 cells, life 1348/1348
+[poe-re] pilot: #454 lost, rarity 0 at 200 cells, life 1348/1348
+[poe-re] pilot: #605 rarity 0 ignored by rule (54 cells, life 1734/1734)
+[poe-re] pilot: #376 rarity 0 missing from the fight list (109 cells, life 933/2543)
+[poe-re] pilot: #603 rarity 0 ignored by rule (46 cells, life 1734/1734)
+[poe-re] pilot: #606 rarity 0 ignored by rule (45 cells, life 1734/1734)
+[poe-re] pilot: #376 lost, rarity 0 at 133 cells, life 933/2543
+[poe-re] pilot: #784 rarity 0 ignored by rule (158 cells, life 2543/2543)
+[poe-re] pilot: #786 rarity 0 ignored by rule (156 cells, life 2543/2543)
+[poe-re] move travel ending went 67 of 76, blink not ready
+[poe-re] pilot: #785 rarity 0 ignored by rule (153 cells, life 2543/2543)
+[poe-re] explore: stop 27/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 28/41 at 498,434: 22 points
+[poe-re] aim hover xy=5940.2,3940.2 grid=546,362
+[poe-re] move travel from 483,320 to 546,362
+[poe-re] explore: to stop 28/41
+[poe-re] move travel ending went 67 of 76, blink ready
+[poe-re] aim hover xy=5853.3,4538.0 grid=538,417
+[poe-re] move blink out of travel at 539,357 to 538,417
+[poe-re] pilot: #784 rarity 0 missing from the fight list (196 cells, life 2543/2543)
+[poe-re] pilot: #785 rarity 0 missing from the fight list (209 cells, life 2543/2543)
+[poe-re] pilot: #739 rarity 2 focus (86 cells, life 74233/74233)
+[poe-re] pilot: focus #739 rarity 2 at 86 cells, life 74233/74233
+[poe-re] pilot: #786 rarity 0 missing from the fight list (187 cells, life 2543/2543)
+[poe-re] pilot: #784 lost, rarity 0 at 199 cells, life 2543/2543
+[poe-re] pilot: #785 lost, rarity 0 at 212 cells, life 2543/2543
+[poe-re] pilot: #786 lost, rarity 0 at 187 cells, life 2543/2543
+[poe-re] pilot: #795 rarity 0 ignored by rule (153 cells, life 1849/1849)
+[poe-re] pilot: #796 rarity 0 ignored by rule (157 cells, life 1849/1849)
+[poe-re] pilot: #794 rarity 0 ignored by rule (156 cells, life 1849/1849)
+[poe-re] pilot: #793 rarity 0 ignored by rule (159 cells, life 1849/1849)
+[poe-re] aim hover xy=5255.4,5038.0 grid=483,463
+[poe-re] pilot: attack #739 with PowerSiphon, rarity 2 at 58 cells, life 74233/74233
+[poe-re] pilot: attack · PowerSiphon (damage 1%/s)
+[poe-re] flask: slot 4 used
+[poe-re] explore: walk grid changed (doors), keeping the tour
+[poe-re] explore: planning leg
+[poe-re] pilot: #605 rarity 0 missing from the fight list (89 cells, life 23/1734)
+[poe-re] explore: leg to stop 28/41 at 498,434: 4 points
+[poe-re] pilot: #604 rarity 0 missing from the fight list (83 cells, life 8/1734)
+[poe-re] pilot: route · walking (damage 2%/s)
+[poe-re] explore: to stop 28/41
+[poe-re] pilot: #605 lost, rarity 0 at 90 cells, life 23/1734
+[poe-re] pilot: #604 lost, rarity 0 at 87 cells, life 8/1734
+[poe-re] pilot: #673 rarity 0 missing from the fight list (13 cells, life 1212/5202)
+[poe-re] pilot: #672 rarity 0 missing from the fight list (16 cells, life 1750/5202)
+[poe-re] explore: stop 28/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 29/41 at 338,434: 22 points
+[poe-re] aim hover xy=4766.3,4885.9 grid=438,449
+[poe-re] move travel from 509,430 to 438,449
+[poe-re] skill: VaalColdSnap used
+[poe-re] aim hover xy=5300.4,4992.1 grid=488,459
+[poe-re] skill: Frostbite used
+[poe-re] aim hover xy=5300.4,4992.1 grid=488,459
+[poe-re] explore: to stop 29/41
+[poe-re] pilot: #798 rarity 0 ignored by rule (151 cells, life 1849/1849)
+[poe-re] pilot: #797 rarity 0 ignored by rule (159 cells, life 1849/1849)
+[poe-re] pilot: #673 lost, rarity 0 at 25 cells, life 1212/5202
+[poe-re] pilot: #672 lost, rarity 0 at 7 cells, life 1750/5202
+[poe-re] pilot: #786 rarity 0 ignored by rule (154 cells, life 2543/2543)
+[poe-re] pilot: #675 rarity 0 missing from the fight list (21 cells, life 286/5202)
+[poe-re] pilot: #674 rarity 0 missing from the fight list (7 cells, life 975/5202)
+[poe-re] pilot: #529 rarity 0 ignored by rule (54 cells, life 1849/1849)
+[poe-re] pilot: #784 rarity 0 ignored by rule (155 cells, life 2543/2543)
+[poe-re] pilot: #675 lost, rarity 0 at 51 cells, life 286/5202
+[poe-re] pilot: #674 lost, rarity 0 at 40 cells, life 975/5202
+[poe-re] move travel ending went 64 of 73, blink not ready
+[poe-re] pilot: #603 rarity 0 missing from the fight list (128 cells, life 2/1734)
+[poe-re] pilot: #530 rarity 0 ignored by rule (57 cells, life 1849/1849)
+[poe-re] pilot: #528 rarity 0 ignored by rule (48 cells, life 1849/1849)
+[poe-re] pilot: #785 rarity 0 ignored by rule (159 cells, life 2543/2543)
+[poe-re] pilot: stay · closing in (damage 2%/s)
+[poe-re] pilot: #323 rarity 0 ignored by rule (53 cells, life 1849/1849)
+[poe-re] pilot: #531 rarity 0 ignored by rule (54 cells, life 1849/1849)
+[poe-re] pilot: #532 rarity 0 ignored by rule (56 cells, life 1849/1849)
+[poe-re] pilot: #802 rarity 0 ignored by rule (57 cells, life 1734/1734)
+[poe-re] pilot: #603 lost, rarity 0 at 133 cells, life 2/1734
+[poe-re] pilot: #320 rarity 0 ignored by rule (57 cells, life 1849/1849)
+[poe-re] pilot: #801 rarity 0 ignored by rule (53 cells, life 1734/1734)
+[poe-re] pilot: #606 rarity 0 missing from the fight list (128 cells, life 14/1734)
+[poe-re] aim hover xy=5298.9,4951.1 grid=487,455
+[poe-re] pilot: attack #739 with PowerSiphon, rarity 2 at 56 cells, life 60951/74233
+[poe-re] pilot: attack · PowerSiphon (damage 2%/s)
+[poe-re] pilot: #321 rarity 0 ignored by rule (64 cells, life 1849/1849)
+[poe-re] pilot: #606 lost, rarity 0 at 124 cells, life 14/1734
+[poe-re] pilot: #785 rarity 0 missing from the fight list (161 cells, life 2543/2543)
+[poe-re] pilot: stay · strafing (damage 4%/s)
+[poe-re] pilot: #785 lost, rarity 0 at 168 cells, life 2543/2543
+[poe-re] pilot: #529 rarity 0 missing from the fight list (23 cells, life 1674/1849)
+[poe-re] pilot: #317 rarity 0 ignored by rule (158 cells, life 1849/1849)
+[poe-re] pilot: #529 lost, rarity 0 at 16 cells, life 1674/1849
+[poe-re] pilot: #318 rarity 0 ignored by rule (155 cells, life 1849/1849)
+[poe-re] pilot: #315 rarity 0 ignored by rule (158 cells, life 1849/1849)
+[poe-re] explore: 34 cells off the leg, planning it again
+[poe-re] pilot: route · waiting for the route (damage 2%/s)
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 29/41 at 338,434: 16 points
+[poe-re] pilot: #784 rarity 0 missing from the fight list (179 cells, life 2543/2543)
+[poe-re] pilot: #449 rarity 0 ignored by rule (158 cells, life 1348/1348)
+[poe-re] pilot: #450 rarity 0 ignored by rule (156 cells, life 1348/1348)
+[poe-re] aim hover xy=4179.3,4929.3 grid=384,453
+[poe-re] move blink from 455,483 to 384,453
+[poe-re] explore: to stop 29/41
+[poe-re] pilot: #784 rarity 0 ignored by rule (148 cells, life 2543/2543)
+[poe-re] pilot: stay · closing in (damage 2%/s)
+[poe-re] pilot: #322 rarity 0 ignored by rule (55 cells, life 1849/1849)
+[poe-re] pilot: #319 rarity 0 ignored by rule (49 cells, life 1849/1849)
+[poe-re] pilot: #324 rarity 0 ignored by rule (53 cells, life 1849/1849)
+[poe-re] pilot: #800 rarity 0 ignored by rule (54 cells, life 1734/1734)
+[poe-re] pilot: #532 rarity 0 missing from the fight list (41 cells, life 55/1849)
+[poe-re] pilot: #799 rarity 0 ignored by rule (55 cells, life 1734/1734)
+[poe-re] pilot: #785 rarity 0 ignored by rule (159 cells, life 2543/2543)
+[poe-re] pilot: #449 rarity 0 missing from the fight list (202 cells, life 1348/1348)
+[poe-re] pilot: #317 rarity 0 missing from the fight list (172 cells, life 1849/1849)
+[poe-re] pilot: #318 rarity 0 missing from the fight list (178 cells, life 1849/1849)
+[poe-re] pilot: #315 rarity 0 missing from the fight list (188 cells, life 1849/1849)
+[poe-re] pilot: #450 rarity 0 missing from the fight list (201 cells, life 1348/1348)
+[poe-re] aim hover xy=5168.5,4962.0 grid=475,456
+[poe-re] pilot: attack #739 with PowerSiphon, rarity 2 at 57 cells, life 24938/74233
+[poe-re] pilot: attack · PowerSiphon (damage 2%/s)
+[poe-re] pilot: #532 lost, rarity 0 at 42 cells, life 55/1849
+[poe-re] pilot: #740 rarity 0 missing from the fight list (60 cells, life 740/10092)
+[poe-re] pilot: #449 lost, rarity 0 at 196 cells, life 1348/1348
+[poe-re] pilot: #317 lost, rarity 0 at 169 cells, life 1849/1849
+[poe-re] pilot: #318 lost, rarity 0 at 175 cells, life 1849/1849
+[poe-re] pilot: #315 lost, rarity 0 at 186 cells, life 1849/1849
+[poe-re] pilot: #450 lost, rarity 0 at 195 cells, life 1348/1348
+[poe-re] pilot: #740 lost, rarity 0 at 60 cells, life 740/10092
+[poe-re] pilot: #530 rarity 0 missing from the fight list (39 cells, life 161/1849)
+[poe-re] pilot: #785 rarity 0 missing from the fight list (163 cells, life 2543/2543)
+[poe-re] pilot: #741 rarity 0 missing from the fight list (25 cells, life 2441/10092)
+[poe-re] pilot: stay · closing in (damage 3%/s)
+[poe-re] pilot: #530 lost, rarity 0 at 39 cells, life 161/1849
+[poe-re] pilot: #785 lost, rarity 0 at 164 cells, life 2543/2543
+[poe-re] pilot: #793 rarity 0 missing from the fight list (48 cells, life 320/1849)
+[poe-re] pilot: #528 rarity 0 missing from the fight list (28 cells, life 1049/1849)
+[poe-re] pilot: #741 lost, rarity 0 at 17 cells, life 2441/10092
+[poe-re] pilot: #802 rarity 0 missing from the fight list (54 cells, life 909/1734)
+[poe-re] pilot: #801 rarity 0 missing from the fight list (43 cells, life 1734/1734)
+[poe-re] pilot: #793 lost, rarity 0 at 50 cells, life 320/1849
+[poe-re] pilot: #528 lost, rarity 0 at 37 cells, life 1049/1849
+[poe-re] pilot: #795 rarity 0 missing from the fight list (56 cells, life 320/1849)
+[poe-re] pilot: #796 rarity 0 missing from the fight list (58 cells, life 171/1849)
+[poe-re] pilot: #323 rarity 0 missing from the fight list (53 cells, life 531/1849)
+[poe-re] pilot: #802 lost, rarity 0 at 61 cells, life 909/1734
+[poe-re] pilot: #801 lost, rarity 0 at 50 cells, life 1734/1734
+[poe-re] pilot: #795 lost, rarity 0 at 46 cells, life 320/1849
+[poe-re] pilot: #796 lost, rarity 0 at 47 cells, life 171/1849
+[poe-re] pilot: #323 lost, rarity 0 at 59 cells, life 531/1849
+[poe-re] pilot: #531 rarity 0 missing from the fight list (42 cells, life 65/1849)
+[poe-re] pilot: #317 rarity 0 ignored by rule (158 cells, life 1849/1849)
+[poe-re] pilot: #784 rarity 0 missing from the fight list (168 cells, life 2543/2543)
+[poe-re] pilot: #318 rarity 0 ignored by rule (155 cells, life 1849/1849)
+[poe-re] pilot: #531 lost, rarity 0 at 44 cells, life 65/1849
+[poe-re] pilot: #784 lost, rarity 0 at 179 cells, life 2543/2543
+[poe-re] pilot: #800 rarity 0 missing from the fight list (91 cells, life 245/1734)
+[poe-re] pilot: #739 rarity 2 missing from the fight list (42 cells, life 2061/74233)
+[poe-re] pilot: #450 rarity 0 ignored by rule (158 cells, life 1348/1348)
+[poe-re] pilot: #454 rarity 0 ignored by rule (160 cells, life 1348/1348)
+[poe-re] aim hover xy=4179.3,4929.3 grid=384,453
+[poe-re] move travel from 454,489 to 384,453
+[poe-re] pilot: route · travel skill (damage 1%/s)
+[poe-re] pilot: focus cleared
+[poe-re] pilot: #800 lost, rarity 0 at 94 cells, life 245/1734
+[poe-re] pilot: #739 killed, rarity 2 life 74233 in 3.9s, dps 10985
+[poe-re] pilot: #784 rarity 0 ignored by rule (151 cells, life 2543/2543)
+[poe-re] pilot: #450 rarity 0 missing from the fight list (200 cells, life 1348/1348)
+[poe-re] pilot: #454 rarity 0 missing from the fight list (202 cells, life 1348/1348)
+[poe-re] pilot: #785 rarity 0 ignored by rule (150 cells, life 2543/2543)
+[poe-re] pilot: #450 lost, rarity 0 at 227 cells, life 1348/1348
+[poe-re] pilot: #454 lost, rarity 0 at 229 cells, life 1348/1348
+[poe-re] pilot: #798 rarity 0 missing from the fight list (61 cells, life 210/1849)
+[poe-re] pilot: #799 rarity 0 missing from the fight list (34 cells, life 77/1734)
+[poe-re] pilot: #318 rarity 0 missing from the fight list (195 cells, life 1849/1849)
+[poe-re] move travel ending went 70 of 79, blink not ready
+[poe-re] aim hover xy=3679.3,4722.8 grid=338,434
+[poe-re] move blink from 385,454 to 338,434
+[poe-re] pilot: #317 rarity 0 missing from the fight list (199 cells, life 1849/1849)
+[poe-re] pilot: #321 rarity 0 missing from the fight list (26 cells, life 210/1849)
+[poe-re] explore: stop 29/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 30/41 at 338,498: 8 points
+[poe-re] pilot: #798 lost, rarity 0 at 106 cells, life 210/1849
+[poe-re] pilot: #799 lost, rarity 0 at 18 cells, life 77/1734
+[poe-re] pilot: #318 lost, rarity 0 at 238 cells, life 1849/1849
+[poe-re] explore: to stop 30/41
+[poe-re] pilot: #317 lost, rarity 0 at 236 cells, life 1849/1849
+[poe-re] pilot: #321 lost, rarity 0 at 61 cells, life 210/1849
+[poe-re] aim hover xy=3679.3,5418.5 grid=338,498
+[poe-re] move travel from 342,440 to 338,498
+[poe-re] explore: stop 30/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 31/41 at 306,754: 35 points
+[poe-re] pilot: #797 rarity 0 missing from the fight list (98 cells, life 1030/1849)
+[poe-re] explore: to stop 31/41
+[poe-re] move travel ending went 50 of 58, blink not ready
+[poe-re] aim hover xy=3559.8,6288.0 grid=327,578
+[poe-re] move travel from 337,501 to 327,578
+[poe-re] pilot: #797 lost, rarity 0 at 96 cells, life 1030/1849
+[poe-re] pilot: #785 rarity 0 missing from the fight list (185 cells, life 2543/2543)
+[poe-re] pilot: #785 lost, rarity 0 at 200 cells, life 2543/2543
+[poe-re] pilot: #786 rarity 0 missing from the fight list (197 cells, life 2543/2543)
+[poe-re] move travel ending went 72 of 78, blink not ready
+[poe-re] pilot: #786 lost, rarity 0 at 223 cells, life 2543/2543
+[poe-re] aim hover xy=3451.1,7157.6 grid=317,658
+[poe-re] move travel from 327,580 to 317,658
+[poe-re] pilot: #784 rarity 0 missing from the fight list (199 cells, life 2543/2543)
+[poe-re] pilot: #784 lost, rarity 0 at 213 cells, life 2543/2543
+[poe-re] explore: stop 31/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] pilot: #320 rarity 0 missing from the fight list (143 cells, life 620/1849)
+[poe-re] pilot: #324 rarity 0 missing from the fight list (130 cells, life 620/1849)
+[poe-re] explore: leg to stop 32/41 at 433,816: 29 points
+[poe-re] explore: to stop 32/41
+[poe-re] pilot: #794 rarity 0 missing from the fight list (181 cells, life 1849/1849)
+[poe-re] pilot: #826 rarity 0 ignored by rule (156 cells, life 2543/2543)
+[poe-re] pilot: #319 rarity 0 missing from the fight list (150 cells, life 520/1849)
+[poe-re] pilot: #320 lost, rarity 0 at 164 cells, life 620/1849
+[poe-re] pilot: #324 lost, rarity 0 at 150 cells, life 620/1849
+[poe-re] pilot: #794 lost, rarity 0 at 197 cells, life 1849/1849
+[poe-re] explore: 25 cells off the leg, planning it again
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 32/41 at 433,816: 26 points
+[poe-re] pilot: #319 lost, rarity 0 at 174 cells, life 520/1849
+[poe-re] pilot: #827 rarity 0 ignored by rule (157 cells, life 2543/2543)
+[poe-re] explore: to stop 32/41
+[poe-re] move travel ending went 72 of 79, blink not ready
+[poe-re] pilot: #825 rarity 0 ignored by rule (156 cells, life 2543/2543)
+[poe-re] aim hover xy=3766.3,7896.7 grid=346,726
+[poe-re] move travel from 317,659 to 346,726
+[poe-re] pilot: #322 rarity 0 missing from the fight list (190 cells, life 1342/1849)
+[poe-re] pilot: #322 lost, rarity 0 at 196 cells, life 1342/1849
+[poe-re] pilot: #778 rarity 0 ignored by rule (160 cells, life 1348/1348)
+[poe-re] pilot: #781 rarity 0 ignored by rule (159 cells, life 1348/1348)
+[poe-re] pilot: #783 rarity 0 ignored by rule (153 cells, life 1348/1348)
+[poe-re] move travel ending went 63 of 73, blink ready
+[poe-re] aim hover xy=4266.3,8418.5 grid=392,774
+[poe-re] move blink out of travel at 342,717 to 392,774
+[poe-re] pilot: #519 rarity 0 ignored by rule (53 cells, life 1849/1849)
+[poe-re] pilot: #520 rarity 0 ignored by rule (49 cells, life 1849/1849)
+[poe-re] pilot: #775 rarity 0 ignored by rule (159 cells, life 1348/1348)
+[poe-re] pilot: #776 rarity 0 ignored by rule (158 cells, life 1348/1348)
+[poe-re] flask: slot 3 used
+[poe-re] pilot: #521 rarity 0 ignored by rule (40 cells, life 1849/1849)
+[poe-re] pilot: #522 rarity 0 ignored by rule (36 cells, life 1849/1849)
+[poe-re] pilot: #780 rarity 0 ignored by rule (139 cells, life 1348/1348)
+[poe-re] pilot: #523 rarity 0 ignored by rule (41 cells, life 1849/1849)
+[poe-re] pilot: #683 rarity 2 out of reach (148 cells, life 74840/74840)
+[poe-re] pilot: #684 rarity 0 ignored by rule (123 cells, life 4933/4933)
+[poe-re] pilot: #685 rarity 0 ignored by rule (147 cells, life 4933/4933)
+[poe-re] pilot: #687 rarity 0 ignored by rule (148 cells, life 4933/4933)
+[poe-re] pilot: #774 rarity 0 ignored by rule (125 cells, life 1348/1348)
+[poe-re] pilot: #779 rarity 0 ignored by rule (135 cells, life 1348/1348)
+[poe-re] pilot: #686 rarity 0 ignored by rule (157 cells, life 4933/4933)
+[poe-re] aim hover xy=4646.7,8809.8 grid=427,810
+[poe-re] move travel from 375,756 to 427,810
+[poe-re] pilot: #702 rarity 0 ignored by rule (150 cells, life 1849/1849)
+[poe-re] pilot: #683 rarity 2 focus (104 cells, life 74840/74840)
+[poe-re] pilot: focus #683 rarity 2 at 104 cells, life 74840/74840
+[poe-re] pilot: #700 rarity 0 ignored by rule (155 cells, life 1849/1849)
+[poe-re] pilot: #703 rarity 0 ignored by rule (154 cells, life 1849/1849)
+[poe-re] pilot: #704 rarity 0 ignored by rule (151 cells, life 1849/1849)
+[poe-re] pilot: #345 rarity 0 ignored by rule (157 cells, life 1734/1734)
+[poe-re] pilot: #342 rarity 0 ignored by rule (157 cells, life 1734/1734)
+[poe-re] move travel ending went 68 of 75, blink not ready
+[poe-re] explore: stop 32/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 33/41 at 466,690: 21 points
+[poe-re] pilot: #343 rarity 0 ignored by rule (158 cells, life 1734/1734)
+[poe-re] pilot: #699 rarity 0 ignored by rule (149 cells, life 1849/1849)
+[poe-re] pilot: #701 rarity 0 ignored by rule (150 cells, life 1849/1849)
+[poe-re] aim hover xy=4483.7,7994.6 grid=412,735
+[poe-re] move travel from 428,811 to 412,735
+[poe-re] explore: to stop 33/41
+[poe-re] pilot: #344 rarity 0 ignored by rule (158 cells, life 1734/1734)
+[poe-re] pilot: #315 rarity 0 ignored by rule (153 cells, life 1849/1849)
+[poe-re] pilot: #317 rarity 0 ignored by rule (153 cells, life 1849/1849)
+[poe-re] pilot: #316 rarity 0 ignored by rule (151 cells, life 1849/1849)
+[poe-re] pilot: #318 rarity 0 ignored by rule (158 cells, life 1849/1849)
+[poe-re] pilot: #683 rarity 2 out of reach (108 cells, life 74840/74840)
+[poe-re] pilot: focus cleared
+[poe-re] pilot: #342 rarity 0 missing from the fight list (168 cells, life 1734/1734)
+[poe-re] pilot: #699 rarity 0 missing from the fight list (186 cells, life 1849/1849)
+[poe-re] move travel ending went 70 of 78, blink not ready
+[poe-re] pilot: #700 rarity 0 missing from the fight list (185 cells, life 1849/1849)
+[poe-re] pilot: #704 rarity 0 missing from the fight list (181 cells, life 1849/1849)
+[poe-re] pilot: #343 rarity 0 missing from the fight list (167 cells, life 1734/1734)
+[poe-re] pilot: #701 rarity 0 missing from the fight list (189 cells, life 1849/1849)
+[poe-re] pilot: #344 rarity 0 missing from the fight list (170 cells, life 1734/1734)
+[poe-re] pilot: #342 lost, rarity 0 at 174 cells, life 1734/1734
+[poe-re] pilot: #699 lost, rarity 0 at 199 cells, life 1849/1849
+[poe-re] pilot: #700 lost, rarity 0 at 191 cells, life 1849/1849
+[poe-re] pilot: #704 lost, rarity 0 at 187 cells, life 1849/1849
+[poe-re] pilot: #343 lost, rarity 0 at 169 cells, life 1734/1734
+[poe-re] pilot: #701 lost, rarity 0 at 195 cells, life 1849/1849
+[poe-re] pilot: #344 lost, rarity 0 at 172 cells, life 1734/1734
+[poe-re] pilot: #345 rarity 0 missing from the fight list (171 cells, life 1734/1734)
+[poe-re] pilot: #703 rarity 0 missing from the fight list (183 cells, life 1849/1849)
+[poe-re] pilot: #702 rarity 0 missing from the fight list (171 cells, life 1849/1849)
+[poe-re] pilot: #345 lost, rarity 0 at 175 cells, life 1734/1734
+[poe-re] pilot: #703 lost, rarity 0 at 190 cells, life 1849/1849
+[poe-re] pilot: #702 lost, rarity 0 at 178 cells, life 1849/1849
+[poe-re] aim hover xy=4983.7,7418.5 grid=458,682
+[poe-re] move travel from 414,702 to 458,682
+[poe-re] pilot: #344 rarity 0 ignored by rule (159 cells, life 1734/1734)
+[poe-re] pilot: #345 rarity 0 ignored by rule (157 cells, life 1734/1734)
+[poe-re] move travel ending went 42 of 48, blink not ready
+[poe-re] pilot: #450 rarity 0 ignored by rule (155 cells, life 1348/1348)
+[poe-re] pilot: #341 rarity 0 ignored by rule (156 cells, life 1734/1734)
+[poe-re] pilot: #343 rarity 0 ignored by rule (156 cells, life 1734/1734)
+[poe-re] pilot: #453 rarity 0 ignored by rule (158 cells, life 1348/1348)
+[poe-re] explore: stop 33/41 seen on the way
+[poe-re] explore: stop 34/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 35/41 at 754,722: 37 points
+[poe-re] aim hover xy=5820.7,7527.2 grid=535,692
+[poe-re] move blink from 462,680 to 535,692
+[poe-re] explore: to stop 35/41
+[poe-re] pilot: #342 rarity 0 ignored by rule (158 cells, life 1734/1734)
+[poe-re] pilot: #449 rarity 0 ignored by rule (159 cells, life 1348/1348)
+[poe-re] pilot: #454 rarity 0 ignored by rule (159 cells, life 1348/1348)
+[poe-re] pilot: #657 rarity 0 ignored by rule (149 cells, life 1849/1849)
+[poe-re] pilot: #704 rarity 0 ignored by rule (159 cells, life 1849/1849)
+[poe-re] pilot: #658 rarity 0 ignored by rule (143 cells, life 1849/1849)
+[poe-re] pilot: #340 rarity 0 ignored by rule (129 cells, life 1734/1734)
+[poe-re] pilot: #451 rarity 0 ignored by rule (138 cells, life 1348/1348)
+[poe-re] pilot: #661 rarity 0 ignored by rule (157 cells, life 1849/1849)
+[poe-re] pilot: #452 rarity 0 ignored by rule (138 cells, life 1348/1348)
+[poe-re] pilot: #659 rarity 0 ignored by rule (138 cells, life 1849/1849)
+[poe-re] pilot: #660 rarity 0 ignored by rule (153 cells, life 1849/1849)
+[poe-re] pilot: #662 rarity 0 ignored by rule (135 cells, life 1849/1849)
+[poe-re] pilot: #702 rarity 0 ignored by rule (154 cells, life 1849/1849)
+[poe-re] pilot: #703 rarity 0 ignored by rule (154 cells, life 1849/1849)
+[poe-re] pilot: #701 rarity 0 ignored by rule (160 cells, life 1849/1849)
+[poe-re] aim hover xy=6353.3,7603.3 grid=584,699
+[poe-re] move travel from 510,688 to 584,699
+[poe-re] pilot: #700 rarity 0 ignored by rule (158 cells, life 1849/1849)
+[poe-re] pilot: #519 rarity 0 missing from the fight list (192 cells, life 1324/1849)
+[poe-re] pilot: #520 rarity 0 missing from the fight list (208 cells, life 1500/1849)
+[poe-re] pilot: #521 rarity 0 missing from the fight list (194 cells, life 1849/1849)
+[poe-re] pilot: #522 rarity 0 missing from the fight list (197 cells, life 1345/1849)
+[poe-re] pilot: #523 rarity 0 missing from the fight list (190 cells, life 1849/1849)
+[poe-re] pilot: #699 rarity 0 ignored by rule (160 cells, life 1849/1849)
+[poe-re] pilot: #600 rarity 0 ignored by rule (156 cells, life 1849/1849)
+[poe-re] pilot: #599 rarity 0 ignored by rule (156 cells, life 1849/1849)
+[poe-re] pilot: #601 rarity 0 ignored by rule (153 cells, life 1849/1849)
+[poe-re] pilot: #519 lost, rarity 0 at 214 cells, life 1324/1849
+[poe-re] pilot: #520 lost, rarity 0 at 231 cells, life 1500/1849
+[poe-re] pilot: #521 lost, rarity 0 at 215 cells, life 1849/1849
+[poe-re] pilot: #522 lost, rarity 0 at 218 cells, life 1345/1849
+[poe-re] pilot: #523 lost, rarity 0 at 210 cells, life 1849/1849
+[poe-re] pilot: #598 rarity 0 ignored by rule (157 cells, life 1849/1849)
+[poe-re] pilot: #825 rarity 0 missing from the fight list (196 cells, life 2180/2543)
+[poe-re] pilot: #602 rarity 0 ignored by rule (153 cells, life 1849/1849)
+[poe-re] move travel ending went 66 of 75, blink not ready
+[poe-re] pilot: #826 rarity 0 missing from the fight list (202 cells, life 1386/2543)
+[poe-re] pilot: #827 rarity 0 missing from the fight list (192 cells, life 876/2543)
+[poe-re] aim hover xy=7233.7,7722.8 grid=665,710
+[poe-re] move travel from 586,699 to 665,710
+[poe-re] pilot: #825 lost, rarity 0 at 214 cells, life 2180/2543
+[poe-re] pilot: #826 lost, rarity 0 at 214 cells, life 1386/2543
+[poe-re] pilot: #827 lost, rarity 0 at 201 cells, life 876/2543
+[poe-re] pilot: #684 rarity 0 missing from the fight list (178 cells, life 4933/4933)
+[poe-re] pilot: #685 rarity 0 missing from the fight list (175 cells, life 4933/4933)
+[poe-re] pilot: #684 lost, rarity 0 at 194 cells, life 4933/4933
+[poe-re] pilot: #774 rarity 0 missing from the fight list (180 cells, life 1348/1348)
+[poe-re] pilot: #685 lost, rarity 0 at 196 cells, life 4933/4933
+[poe-re] pilot: #778 rarity 0 missing from the fight list (190 cells, life 1348/1348)
+[poe-re] pilot: #683 rarity 2 missing from the fight list (187 cells, life 74840/74840)
+[poe-re] pilot: #774 lost, rarity 0 at 202 cells, life 1348/1348
+[poe-re] pilot: #780 rarity 0 missing from the fight list (191 cells, life 1348/1348)
+[poe-re] pilot: #778 lost, rarity 0 at 213 cells, life 1348/1348
+[poe-re] pilot: #683 lost, rarity 2 at 209 cells, life 74840/74840
+[poe-re] pilot: #781 rarity 0 missing from the fight list (202 cells, life 1348/1348)
+[poe-re] pilot: #783 rarity 0 missing from the fight list (195 cells, life 1348/1348)
+[poe-re] pilot: #686 rarity 0 missing from the fight list (188 cells, life 4933/4933)
+[poe-re] move travel ending went 74 of 80, blink not ready
+[poe-re] pilot: #780 lost, rarity 0 at 212 cells, life 1348/1348
+[poe-re] pilot: #775 rarity 0 missing from the fight list (202 cells, life 1348/1348)
+[poe-re] pilot: #776 rarity 0 missing from the fight list (195 cells, life 1348/1348)
+[poe-re] aim hover xy=8027.2,7831.5 grid=738,720
+[poe-re] move travel from 666,710 to 738,720
+[poe-re] pilot: #781 lost, rarity 0 at 216 cells, life 1348/1348
+[poe-re] pilot: #783 lost, rarity 0 at 209 cells, life 1348/1348
+[poe-re] pilot: #686 lost, rarity 0 at 201 cells, life 4933/4933
+[poe-re] pilot: #687 rarity 0 missing from the fight list (191 cells, life 4933/4933)
+[poe-re] pilot: #779 rarity 0 missing from the fight list (190 cells, life 1348/1348)
+[poe-re] pilot: #699 rarity 0 missing from the fight list (175 cells, life 1849/1849)
+[poe-re] pilot: #555 rarity 0 ignored by rule (57 cells, life 1849/1849)
+[poe-re] pilot: #775 lost, rarity 0 at 212 cells, life 1348/1348
+[poe-re] pilot: #776 lost, rarity 0 at 205 cells, life 1348/1348
+[poe-re] pilot: #315 rarity 0 missing from the fight list (169 cells, life 1849/1849)
+[poe-re] pilot: #316 rarity 0 missing from the fight list (179 cells, life 1849/1849)
+[poe-re] pilot: #318 rarity 0 missing from the fight list (192 cells, life 1849/1849)
+[poe-re] pilot: #687 lost, rarity 0 at 202 cells, life 4933/4933
+[poe-re] pilot: #779 lost, rarity 0 at 200 cells, life 1348/1348
+[poe-re] pilot: #699 lost, rarity 0 at 181 cells, life 1849/1849
+[poe-re] explore: stop 35/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 36/41 at 690,881: 21 points
+[poe-re] pilot: #700 rarity 0 missing from the fight list (170 cells, life 1849/1849)
+[poe-re] pilot: #704 rarity 0 missing from the fight list (170 cells, life 1849/1849)
+[poe-re] pilot: #317 rarity 0 missing from the fight list (179 cells, life 1849/1849)
+[poe-re] pilot: #454 rarity 0 missing from the fight list (175 cells, life 1348/1348)
+[poe-re] explore: to stop 36/41
+[poe-re] pilot: #315 lost, rarity 0 at 185 cells, life 1849/1849
+[poe-re] pilot: #316 lost, rarity 0 at 195 cells, life 1849/1849
+[poe-re] pilot: #318 lost, rarity 0 at 208 cells, life 1849/1849
+[poe-re] pilot: #556 rarity 0 ignored by rule (55 cells, life 1849/1849)
+[poe-re] pilot: #558 rarity 0 ignored by rule (55 cells, life 1849/1849)
+[poe-re] pilot: #453 rarity 0 missing from the fight list (176 cells, life 1348/1348)
+[poe-re] pilot: #557 rarity 0 ignored by rule (56 cells, life 1849/1849)
+[poe-re] pilot: #559 rarity 0 ignored by rule (51 cells, life 1849/1849)
+[poe-re] pilot: #700 lost, rarity 0 at 186 cells, life 1849/1849
+[poe-re] pilot: #704 lost, rarity 0 at 187 cells, life 1849/1849
+[poe-re] pilot: #317 lost, rarity 0 at 204 cells, life 1849/1849
+[poe-re] pilot: #454 lost, rarity 0 at 193 cells, life 1348/1348
+[poe-re] pilot: #452 rarity 0 missing from the fight list (185 cells, life 1348/1348)
+[poe-re] pilot: #703 rarity 0 missing from the fight list (183 cells, life 1849/1849)
+[poe-re] pilot: #701 rarity 0 missing from the fight list (180 cells, life 1849/1849)
+[poe-re] explore: 27 cells off the leg, planning it again
+[poe-re] explore: planning leg
+[poe-re] pilot: #554 rarity 0 ignored by rule (46 cells, life 1849/1849)
+[poe-re] pilot: #803 rarity 0 ignored by rule (156 cells, life 5202/5202)
+[poe-re] explore: leg to stop 36/41 at 690,881: 21 points
+[poe-re] explore: to stop 36/41
+[poe-re] pilot: #453 lost, rarity 0 at 199 cells, life 1348/1348
+[poe-re] pilot: #449 rarity 0 missing from the fight list (194 cells, life 1348/1348)
+[poe-re] pilot: #451 rarity 0 missing from the fight list (193 cells, life 1348/1348)
+[poe-re] pilot: #702 rarity 0 missing from the fight list (193 cells, life 1849/1849)
+[poe-re] pilot: #346 rarity 0 ignored by rule (157 cells, life 1348/1348)
+[poe-re] pilot: #399 rarity 0 ignored by rule (159 cells, life 1849/1849)
+[poe-re] pilot: #804 rarity 0 ignored by rule (156 cells, life 5202/5202)
+[poe-re] move travel ending went 66 of 73, blink not ready
+[poe-re] aim hover xy=7668.5,8603.3 grid=705,791
+[poe-re] move travel from 739,720 to 705,791
+[poe-re] pilot: #452 lost, rarity 0 at 204 cells, life 1348/1348
+[poe-re] pilot: #703 lost, rarity 0 at 201 cells, life 1849/1849
+[poe-re] pilot: #701 lost, rarity 0 at 198 cells, life 1849/1849
+[poe-re] pilot: #450 rarity 0 missing from the fight list (193 cells, life 1348/1348)
+[poe-re] pilot: #449 lost, rarity 0 at 203 cells, life 1348/1348
+[poe-re] pilot: #451 lost, rarity 0 at 202 cells, life 1348/1348
+[poe-re] pilot: #702 lost, rarity 0 at 193 cells, life 1849/1849
+[poe-re] pilot: #404 rarity 0 ignored by rule (160 cells, life 1849/1849)
+[poe-re] pilot: #349 rarity 0 ignored by rule (158 cells, life 1348/1348)
+[poe-re] pilot: #400 rarity 0 ignored by rule (159 cells, life 1849/1849)
+[poe-re] pilot: #401 rarity 0 ignored by rule (155 cells, life 1849/1849)
+[poe-re] pilot: #345 rarity 0 missing from the fight list (167 cells, life 1734/1734)
+[poe-re] pilot: #450 lost, rarity 0 at 196 cells, life 1348/1348
+[poe-re] pilot: #347 rarity 0 ignored by rule (156 cells, life 1348/1348)
+[poe-re] pilot: #403 rarity 0 ignored by rule (157 cells, life 1849/1849)
+[poe-re] pilot: #345 lost, rarity 0 at 158 cells, life 1734/1734
+[poe-re] pilot: #402 rarity 0 ignored by rule (151 cells, life 1849/1849)
+[poe-re] pilot: #348 rarity 0 ignored by rule (155 cells, life 1348/1348)
+[poe-re] pilot: #345 rarity 0 ignored by rule (153 cells, life 1734/1734)
+[poe-re] pilot: #702 rarity 0 ignored by rule (156 cells, life 1849/1849)
+[poe-re] pilot: #535 rarity 0 ignored by rule (95 cells, life 1734/1734)
+[poe-re] pilot: #704 rarity 0 ignored by rule (157 cells, life 1849/1849)
+[poe-re] pilot: #629 rarity 0 ignored by rule (159 cells, life 1734/1734)
+[poe-re] pilot: #700 rarity 0 ignored by rule (152 cells, life 1849/1849)
+[poe-re] pilot: #701 rarity 0 ignored by rule (152 cells, life 1849/1849)
+[poe-re] pilot: #703 rarity 0 ignored by rule (155 cells, life 1849/1849)
+[poe-re] pilot: #631 rarity 0 ignored by rule (156 cells, life 1734/1734)
+[poe-re] pilot: #699 rarity 0 ignored by rule (155 cells, life 1849/1849)
+[poe-re] move travel ending went 70 of 79, blink ready
+[poe-re] aim hover xy=7548.9,9320.7 grid=694,857
+[poe-re] move blink out of travel at 709,783 to 694,857
+[poe-re] pilot: #662 rarity 0 missing from the fight list (180 cells, life 1849/1849)
+[poe-re] pilot: #585 rarity 0 ignored by rule (147 cells, life 4933/4933)
+[poe-re] pilot: #625 rarity 0 ignored by rule (143 cells, life 1734/1734)
+[poe-re] pilot: #627 rarity 0 ignored by rule (154 cells, life 1734/1734)
+[poe-re] pilot: #628 rarity 0 ignored by rule (154 cells, life 1734/1734)
+[poe-re] pilot: #698 rarity 0 ignored by rule (14 cells, life 1027/1734)
+[poe-re] pilot: #533 rarity 0 ignored by rule (101 cells, life 1734/1734)
+[poe-re] pilot: #582 rarity 2 out of reach (158 cells, life 36289/36289)
+[poe-re] pilot: #626 rarity 0 ignored by rule (159 cells, life 1734/1734)
+[poe-re] pilot: #696 rarity 0 ignored by rule (39 cells, life 1734/1734)
+[poe-re] pilot: #697 rarity 0 ignored by rule (30 cells, life 1734/1734)
+[poe-re] pilot: #662 lost, rarity 0 at 217 cells, life 1849/1849
+[poe-re] pilot: #748 rarity 0 ignored by rule (159 cells, life 1849/1849)
+[poe-re] pilot: #660 rarity 0 missing from the fight list (207 cells, life 1849/1849)
+[poe-re] flask: slot 3 used
+[poe-re] pilot: #657 rarity 0 missing from the fight list (199 cells, life 1849/1849)
+[poe-re] pilot: #658 rarity 0 missing from the fight list (207 cells, life 1849/1849)
+[poe-re] pilot: #661 rarity 0 missing from the fight list (192 cells, life 1849/1849)
+[poe-re] pilot: #659 rarity 0 missing from the fight list (192 cells, life 1849/1849)
+[poe-re] pilot: #534 rarity 0 ignored by rule (114 cells, life 1734/1734)
+[poe-re] pilot: #586 rarity 0 ignored by rule (157 cells, life 4933/4933)
+[poe-re] pilot: #583 rarity 0 ignored by rule (155 cells, life 4933/4933)
+[poe-re] pilot: #660 lost, rarity 0 at 216 cells, life 1849/1849
+[poe-re] pilot: #584 rarity 0 ignored by rule (159 cells, life 4933/4933)
+[poe-re] pilot: #657 lost, rarity 0 at 209 cells, life 1849/1849
+[poe-re] pilot: #658 lost, rarity 0 at 216 cells, life 1849/1849
+[poe-re] pilot: #661 lost, rarity 0 at 201 cells, life 1849/1849
+[poe-re] pilot: #659 lost, rarity 0 at 201 cells, life 1849/1849
+[poe-re] pilot: #558 rarity 0 missing from the fight list (179 cells, life 1849/1849)
+[poe-re] pilot: #557 rarity 0 missing from the fight list (183 cells, life 1849/1849)
+[poe-re] pilot: #746 rarity 0 ignored by rule (159 cells, life 1849/1849)
+[poe-re] pilot: #630 rarity 0 ignored by rule (159 cells, life 1734/1734)
+[poe-re] pilot: #745 rarity 0 ignored by rule (158 cells, life 1849/1849)
+[poe-re] pilot: #554 rarity 0 missing from the fight list (178 cells, life 1849/1849)
+[poe-re] pilot: #648 rarity 1 focus (60 cells, life 10022/10022)
+[poe-re] pilot: focus #648 rarity 1 at 60 cells, life 10022/10022
+[poe-re] pilot: #556 rarity 0 missing from the fight list (177 cells, life 1386/1849)
+[poe-re] pilot: #555 rarity 0 missing from the fight list (176 cells, life 789/1849)
+[poe-re] pilot: #559 rarity 0 missing from the fight list (178 cells, life 1849/1849)
+[poe-re] pilot: #558 lost, rarity 0 at 190 cells, life 1849/1849
+[poe-re] pilot: #557 lost, rarity 0 at 194 cells, life 1849/1849
+[poe-re] pilot: #742 rarity 0 ignored by rule (156 cells, life 1849/1849)
+[poe-re] pilot: #743 rarity 0 ignored by rule (158 cells, life 1849/1849)
+[poe-re] aim hover xy=6896.7,9494.6 grid=634,873
+[poe-re] pilot: attack #648 with PowerSiphon, rarity 1 at 58 cells, life 10022/10022
+[poe-re] pilot: attack · PowerSiphon (damage 1%/s)
+[poe-re] explore: stop 36/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] pilot: #554 lost, rarity 0 at 189 cells, life 1849/1849
+[poe-re] pilot: #744 rarity 0 ignored by rule (157 cells, life 1849/1849)
+[poe-re] explore: leg to stop 37/41 at 722,1042: 22 points
+[poe-re] pilot: #556 lost, rarity 0 at 188 cells, life 1386/1849
+[poe-re] pilot: #555 lost, rarity 0 at 187 cells, life 789/1849
+[poe-re] pilot: #559 lost, rarity 0 at 188 cells, life 1849/1849
+[poe-re] pilot: #341 rarity 0 missing from the fight list (170 cells, life 1734/1734)
+[poe-re] pilot: #344 rarity 0 missing from the fight list (161 cells, life 1734/1734)
+[poe-re] aim hover xy=7657.6,10266.3 grid=704,944
+[poe-re] move travel from 691,873 to 704,944
+[poe-re] pilot: route · travel skill (damage 2%/s)
+[poe-re] explore: to stop 37/41
+[poe-re] pilot: #341 lost, rarity 0 at 170 cells, life 1734/1734
+[poe-re] pilot: #399 rarity 0 missing from the fight list (29 cells, life 1849/1849)
+[poe-re] pilot: #401 rarity 0 missing from the fight list (24 cells, life 1849/1849)
+[poe-re] pilot: #403 rarity 0 missing from the fight list (5 cells, life 1849/1849)
+[poe-re] pilot: #696 rarity 0 missing from the fight list (25 cells, life 1734/1734)
+[poe-re] pilot: #697 rarity 0 missing from the fight list (27 cells, life 1734/1734)
+[poe-re] pilot: #747 rarity 0 ignored by rule (151 cells, life 1849/1849)
+[poe-re] pilot: #344 lost, rarity 0 at 181 cells, life 1734/1734
+[poe-re] pilot: #648 rarity 1 wanted, another is focused (65 cells, life 10022/10022)
+[poe-re] pilot: #582 rarity 2 focus (104 cells, life 36289/36289)
+[poe-re] pilot: focus #582 rarity 2 at 104 cells, life 36289/36289
+[poe-re] pilot: #404 rarity 0 missing from the fight list (18 cells, life 1849/1849)
+[poe-re] pilot: #400 rarity 0 missing from the fight list (39 cells, life 1770/1849)
+[poe-re] pilot: #399 lost, rarity 0 at 43 cells, life 1849/1849
+[poe-re] pilot: #401 lost, rarity 0 at 40 cells, life 1849/1849
+[poe-re] pilot: #403 lost, rarity 0 at 26 cells, life 1849/1849
+[poe-re] pilot: #696 lost, rarity 0 at 49 cells, life 1734/1734
+[poe-re] pilot: #697 lost, rarity 0 at 53 cells, life 1734/1734
+[poe-re] pilot: #467 rarity 0 ignored by rule (53 cells, life 1849/1849)
+[poe-re] pilot: #404 lost, rarity 0 at 34 cells, life 1849/1849
+[poe-re] pilot: #400 lost, rarity 0 at 53 cells, life 1770/1849
+[poe-re] pilot: #345 rarity 0 missing from the fight list (201 cells, life 1734/1734)
+[poe-re] pilot: #535 rarity 0 missing from the fight list (188 cells, life 1734/1734)
+[poe-re] pilot: #342 rarity 0 missing from the fight list (208 cells, life 1734/1734)
+[poe-re] pilot: #343 rarity 0 missing from the fight list (198 cells, life 1734/1734)
+[poe-re] pilot: #468 rarity 0 ignored by rule (49 cells, life 1849/1849)
+[poe-re] pilot: #340 rarity 0 missing from the fight list (208 cells, life 1734/1734)
+[poe-re] pilot: #534 rarity 0 missing from the fight list (189 cells, life 1734/1734)
+[poe-re] move travel ending went 64 of 72, blink not ready
+[poe-re] aim hover xy=7798.9,11059.8 grid=717,1017
+[poe-re] move travel from 704,944 to 717,1017
+[poe-re] pilot: #345 lost, rarity 0 at 222 cells, life 1734/1734
+[poe-re] pilot: #466 rarity 0 ignored by rule (48 cells, life 1849/1849)
+[poe-re] pilot: #691 rarity 0 ignored by rule (155 cells, life 1348/1348)
+[poe-re] pilot: #694 rarity 0 ignored by rule (157 cells, life 1348/1348)
+[poe-re] pilot: #654 rarity 0 ignored by rule (156 cells, life 5202/5202)
+[poe-re] pilot: #599 rarity 0 missing from the fight list (190 cells, life 1487/1849)
+[poe-re] pilot: #533 rarity 0 missing from the fight list (194 cells, life 1734/1734)
+[poe-re] pilot: #600 rarity 0 missing from the fight list (187 cells, life 1487/1849)
+[poe-re] pilot: #702 rarity 0 missing from the fight list (180 cells, life 1849/1849)
+[poe-re] pilot: #703 rarity 0 missing from the fight list (187 cells, life 1849/1849)
+[poe-re] pilot: #535 lost, rarity 0 at 202 cells, life 1734/1734
+[poe-re] pilot: #342 lost, rarity 0 at 223 cells, life 1734/1734
+[poe-re] pilot: #343 lost, rarity 0 at 212 cells, life 1734/1734
+[poe-re] pilot: #340 lost, rarity 0 at 222 cells, life 1734/1734
+[poe-re] pilot: #534 lost, rarity 0 at 202 cells, life 1734/1734
+[poe-re] pilot: #689 rarity 0 ignored by rule (160 cells, life 1348/1348)
+[poe-re] pilot: #653 rarity 0 ignored by rule (159 cells, life 5202/5202)
+[poe-re] pilot: #648 rarity 1 out of reach (107 cells, life 10022/10022)
+[poe-re] pilot: #402 rarity 0 missing from the fight list (72 cells, life 49/1849)
+[poe-re] pilot: #598 rarity 0 missing from the fight list (185 cells, life 1582/1849)
+[poe-re] pilot: #601 rarity 0 missing from the fight list (192 cells, life 1429/1849)
+[poe-re] pilot: #704 rarity 0 missing from the fight list (177 cells, life 1849/1849)
+[poe-re] pilot: #701 rarity 0 missing from the fight list (177 cells, life 1849/1849)
+[poe-re] pilot: #699 rarity 0 missing from the fight list (180 cells, life 1849/1849)
+[poe-re] pilot: #599 lost, rarity 0 at 203 cells, life 1487/1849
+[poe-re] pilot: #533 lost, rarity 0 at 207 cells, life 1734/1734
+[poe-re] pilot: #600 lost, rarity 0 at 201 cells, life 1487/1849
+[poe-re] pilot: #702 lost, rarity 0 at 188 cells, life 1849/1849
+[poe-re] pilot: #703 lost, rarity 0 at 197 cells, life 1849/1849
+[poe-re] pilot: #804 rarity 0 missing from the fight list (173 cells, life 5202/5202)
+[poe-re] pilot: #716 rarity 0 ignored by rule (159 cells, life 4933/4933)
+[poe-re] pilot: #692 rarity 0 ignored by rule (159 cells, life 1348/1348)
+[poe-re] pilot: #655 rarity 0 ignored by rule (158 cells, life 5202/5202)
+[poe-re] pilot: #656 rarity 0 ignored by rule (160 cells, life 5202/5202)
+[poe-re] pilot: #402 lost, rarity 0 at 88 cells, life 49/1849
+[poe-re] pilot: #598 lost, rarity 0 at 203 cells, life 1582/1849
+[poe-re] pilot: #601 lost, rarity 0 at 210 cells, life 1429/1849
+[poe-re] pilot: #704 lost, rarity 0 at 193 cells, life 1849/1849
+[poe-re] pilot: #701 lost, rarity 0 at 192 cells, life 1849/1849
+[poe-re] pilot: #699 lost, rarity 0 at 194 cells, life 1849/1849
+[poe-re] pilot: #803 rarity 0 missing from the fight list (179 cells, life 5202/5202)
+[poe-re] pilot: #693 rarity 0 ignored by rule (160 cells, life 1348/1348)
+[poe-re] pilot: #700 rarity 0 missing from the fight list (182 cells, life 1849/1849)
+[poe-re] pilot: #695 rarity 0 ignored by rule (154 cells, life 1348/1348)
+[poe-re] pilot: #713 rarity 2 out of reach (154 cells, life 36289/36289)
+[poe-re] pilot: #718 rarity 0 ignored by rule (149 cells, life 4933/4933)
+[poe-re] pilot: #804 lost, rarity 0 at 187 cells, life 5202/5202
+[poe-re] pilot: #717 rarity 0 ignored by rule (153 cells, life 4933/4933)
+[poe-re] pilot: #715 rarity 0 ignored by rule (159 cells, life 4933/4933)
+[poe-re] pilot: #803 lost, rarity 0 at 196 cells, life 5202/5202
+[poe-re] pilot: #700 lost, rarity 0 at 204 cells, life 1849/1849
+[poe-re] pilot: #714 rarity 0 ignored by rule (153 cells, life 4933/4933)
+[poe-re] move travel ending went 65 of 74, blink ready
+[poe-re] pilot: #602 rarity 0 missing from the fight list (209 cells, life 735/1849)
+[poe-re] pilot: #698 rarity 0 missing from the fight list (163 cells, life 610/1734)
+[poe-re] pilot: stay · closing in (damage 2%/s)
+[poe-re] explore: stop 37/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] pilot: #630 rarity 0 missing from the fight list (176 cells, life 1734/1734)
+[poe-re] aim hover xy=8103.3,10548.9 grid=745,970
+[poe-re] pilot: attack #582 with PowerSiphon, rarity 2 at 56 cells, life 36289/36289
+[poe-re] pilot: attack · PowerSiphon (damage 2%/s)
+[poe-re] explore: leg to stop 38/41 at 626,1042: 12 points
+[poe-re] pilot: #713 rarity 2 wanted, another is focused (106 cells, life 36289/36289)
+[poe-re] pilot: #602 lost, rarity 0 at 223 cells, life 735/1849
+[poe-re] pilot: #698 lost, rarity 0 at 177 cells, life 610/1734
+[poe-re] pilot: #348 rarity 0 missing from the fight list (179 cells, life 1348/1348)
+[poe-re] pilot: #631 rarity 0 missing from the fight list (173 cells, life 1734/1734)
+[poe-re] pilot: #630 lost, rarity 0 at 183 cells, life 1734/1734
+[poe-re] pilot: #547 rarity 0 ignored by rule (160 cells, life 1734/1734)
+[poe-re] pilot: #688 rarity 0 ignored by rule (160 cells, life 1348/1348)
+[poe-re] pilot: stay · closing in (damage 2%/s)
+[poe-re] pilot: #349 rarity 0 missing from the fight list (176 cells, life 1348/1348)
+[poe-re] pilot: #648 rarity 1 missing from the fight list (184 cells, life 10022/10022)
+[poe-re] pilot: #626 rarity 0 missing from the fight list (170 cells, life 1734/1734)
+[poe-re] pilot: #744 rarity 0 missing from the fight list (171 cells, life 1849/1849)
+[poe-re] pilot: #546 rarity 0 ignored by rule (154 cells, life 1734/1734)
+[poe-re] pilot: attack · swinging (damage 2%/s)
+[poe-re] pilot: #348 lost, rarity 0 at 188 cells, life 1348/1348
+[poe-re] pilot: #631 lost, rarity 0 at 181 cells, life 1734/1734
+[poe-re] pilot: #347 rarity 0 missing from the fight list (174 cells, life 1348/1348)
+[poe-re] pilot: #627 rarity 0 missing from the fight list (172 cells, life 1734/1734)
+[poe-re] pilot: #349 lost, rarity 0 at 178 cells, life 1348/1348
+[poe-re] pilot: #648 lost, rarity 1 at 186 cells, life 10022/10022
+[poe-re] pilot: #626 lost, rarity 0 at 172 cells, life 1734/1734
+[poe-re] pilot: #744 lost, rarity 0 at 172 cells, life 1849/1849
+[poe-re] pilot: #346 rarity 0 missing from the fight list (169 cells, life 1348/1348)
+[poe-re] pilot: #625 rarity 0 missing from the fight list (168 cells, life 1734/1734)
+[poe-re] pilot: #628 rarity 0 missing from the fight list (165 cells, life 1734/1734)
+[poe-re] pilot: stay · strafing (damage 2%/s)
+[poe-re] skill: VaalColdSnap used
+[poe-re] aim hover xy=7929.3,10864.1 grid=729,999
+[poe-re] skill: Frostbite used
+[poe-re] aim hover xy=7929.3,10864.1 grid=729,999
+[poe-re] pilot: #347 lost, rarity 0 at 172 cells, life 1348/1348
+[poe-re] pilot: #627 lost, rarity 0 at 170 cells, life 1734/1734
+[poe-re] pilot: attack · swinging (damage 2%/s)
+[poe-re] pilot: #625 lost, rarity 0 at 164 cells, life 1734/1734
+[poe-re] pilot: #628 lost, rarity 0 at 160 cells, life 1734/1734
+[poe-re] pilot: #346 rarity 0 ignored by rule (159 cells, life 1348/1348)
+[poe-re] pilot: #548 rarity 0 ignored by rule (160 cells, life 1734/1734)
+[poe-re] pilot: #745 rarity 0 missing from the fight list (164 cells, life 1849/1849)
+[poe-re] pilot: #468 rarity 0 missing from the fight list (60 cells, life 1219/1849)
+[poe-re] pilot: #745 lost, rarity 0 at 164 cells, life 1849/1849
+[poe-re] pilot: #466 rarity 0 missing from the fight list (46 cells, life 1114/1849)
+[poe-re] pilot: #349 rarity 0 ignored by rule (160 cells, life 1348/1348)
+[poe-re] pilot: #468 lost, rarity 0 at 60 cells, life 1219/1849
+[poe-re] pilot: #648 rarity 1 out of reach (159 cells, life 10022/10022)
+[poe-re] pilot: stay · in range (damage 2%/s)
+[poe-re] pilot: #466 lost, rarity 0 at 46 cells, life 1114/1849
+[poe-re] aim hover xy=7929.3,10864.1 grid=729,999
+[poe-re] pilot: attack #582 with PowerSiphon, rarity 2 at 37 cells, life 27874/36289
+[poe-re] pilot: attack · PowerSiphon (damage 2%/s)
+[poe-re] pilot: #547 rarity 0 missing from the fight list (159 cells, life 1734/1734)
+[poe-re] pilot: stay · strafing (damage 4%/s)
+[poe-re] pilot: #586 rarity 0 missing from the fight list (56 cells, life 1323/4933)
+[poe-re] pilot: #628 rarity 0 ignored by rule (158 cells, life 1734/1734)
+[poe-re] aim hover xy=7081.5,11255.4 grid=651,1035
+[poe-re] move blink from 727,1036 to 651,1035
+[poe-re] pilot: route · blink (damage 4%/s)
+[poe-re] explore: to stop 38/41
+[poe-re] pilot: #584 rarity 0 missing from the fight list (63 cells, life 1325/4933)
+[poe-re] pilot: #718 rarity 0 missing from the fight list (30 cells, life 4933/4933)
+[poe-re] pilot: #347 rarity 0 ignored by rule (157 cells, life 1348/1348)
+[poe-re] pilot: #547 rarity 0 ignored by rule (160 cells, life 1734/1734)
+[poe-re] pilot: stay · closing in (damage 4%/s)
+[poe-re] pilot: #586 lost, rarity 0 at 56 cells, life 1323/4933
+[poe-re] pilot: #620 rarity 0 ignored by rule (58 cells, life 3364/3364)
+[poe-re] pilot: #619 rarity 0 ignored by rule (41 cells, life 3364/3364)
+[poe-re] pilot: #744 rarity 0 ignored by rule (135 cells, life 1849/1849)
+[poe-re] pilot: #745 rarity 0 ignored by rule (134 cells, life 1849/1849)
+[poe-re] pilot: #862 rarity 0 ignored by rule (157 cells, life 1348/1348)
+[poe-re] pilot: #616 rarity 2 wanted, another is focused (51 cells, life 46385/46385)
+[poe-re] pilot: #584 lost, rarity 0 at 65 cells, life 1325/4933
+[poe-re] pilot: #718 lost, rarity 0 at 53 cells, life 4933/4933
+[poe-re] pilot: #693 rarity 0 missing from the fight list (160 cells, life 1348/1348)
+[poe-re] pilot: #695 rarity 0 missing from the fight list (172 cells, life 1348/1348)
+[poe-re] pilot: #628 rarity 0 missing from the fight list (174 cells, life 1734/1734)
+[poe-re] pilot: #688 rarity 0 missing from the fight list (183 cells, life 1348/1348)
+[poe-re] pilot: #546 rarity 0 missing from the fight list (171 cells, life 1734/1734)
+[poe-re] pilot: #548 rarity 0 missing from the fight list (168 cells, life 1734/1734)
+[poe-re] pilot: #347 rarity 0 missing from the fight list (164 cells, life 1348/1348)
+[poe-re] pilot: #547 rarity 0 missing from the fight list (181 cells, life 1734/1734)
+[poe-re] pilot: #347 rarity 0 ignored by rule (159 cells, life 1348/1348)
+[poe-re] pilot: #693 rarity 0 ignored by rule (157 cells, life 1348/1348)
+[poe-re] pilot: #695 lost, rarity 0 at 163 cells, life 1348/1348
+[poe-re] pilot: #628 lost, rarity 0 at 170 cells, life 1734/1734
+[poe-re] pilot: #688 lost, rarity 0 at 175 cells, life 1348/1348
+[poe-re] pilot: #546 lost, rarity 0 at 163 cells, life 1734/1734
+[poe-re] pilot: #548 lost, rarity 0 at 159 cells, life 1734/1734
+[poe-re] pilot: #716 rarity 0 missing from the fight list (34 cells, life 649/4933)
+[poe-re] pilot: #628 rarity 0 ignored by rule (159 cells, life 1734/1734)
+[poe-re] pilot: #862 rarity 0 missing from the fight list (169 cells, life 1348/1348)
+[poe-re] pilot: #547 lost, rarity 0 at 171 cells, life 1734/1734
+[poe-re] pilot: #346 rarity 0 missing from the fight list (150 cells, life 365/1348)
+[poe-re] pilot: #546 rarity 0 ignored by rule (155 cells, life 1734/1734)
+[poe-re] pilot: #548 rarity 0 ignored by rule (157 cells, life 1734/1734)
+[poe-re] pilot: #695 rarity 0 ignored by rule (158 cells, life 1348/1348)
+[poe-re] pilot: #716 lost, rarity 0 at 24 cells, life 649/4933
+[poe-re] pilot: #862 lost, rarity 0 at 171 cells, life 1348/1348
+[poe-re] pilot: #467 rarity 0 missing from the fight list (75 cells, life 396/1849)
+[poe-re] pilot: #715 rarity 0 missing from the fight list (21 cells, life 1708/4933)
+[poe-re] pilot: #346 lost, rarity 0 at 152 cells, life 365/1348
+[poe-re] pilot: #713 rarity 2 missing from the fight list (18 cells, life 2838/36289)
+[poe-re] pilot: #717 rarity 0 missing from the fight list (21 cells, life 1360/4933)
+[poe-re] pilot: #547 rarity 0 ignored by rule (160 cells, life 1734/1734)
+[poe-re] pilot: #688 rarity 0 ignored by rule (158 cells, life 1348/1348)
+[poe-re] aim hover xy=7929.3,10864.1 grid=729,999
+[poe-re] pilot: attack #582 with PowerSiphon, rarity 2 at 42 cells, life 26726/36289
+[poe-re] pilot: attack · PowerSiphon (damage 2%/s)
+[poe-re] pilot: #467 lost, rarity 0 at 79 cells, life 396/1849
+[poe-re] pilot: #715 lost, rarity 0 at 15 cells, life 1708/4933
+[poe-re] pilot: #745 rarity 0 missing from the fight list (170 cells, life 1849/1849)
+[poe-re] pilot: #713 lost, rarity 2 at 18 cells, life 2838/36289
+[poe-re] pilot: #717 lost, rarity 0 at 21 cells, life 1360/4933
+[poe-re] pilot: #745 lost, rarity 0 at 170 cells, life 1849/1849
+[poe-re] pilot: #742 rarity 0 missing from the fight list (161 cells, life 1849/1849)
+[poe-re] pilot: #714 rarity 0 missing from the fight list (15 cells, life 803/4933)
+[poe-re] pilot: stay · strafing (damage 4%/s)
+[poe-re] pilot: #742 lost, rarity 0 at 165 cells, life 1849/1849
+[poe-re] explore: 24 cells off the leg, planning it again
+[poe-re] pilot: route · waiting for the route (damage 4%/s)
+[poe-re] explore: planning leg
+[poe-re] pilot: #714 lost, rarity 0 at 11 cells, life 803/4933
+[poe-re] explore: leg to stop 38/41 at 626,1042: 14 points
+[poe-re] aim hover xy=7168.5,11320.7 grid=659,1041
+[poe-re] move travel from 735,1038 to 659,1041
+[poe-re] explore: to stop 38/41
+[poe-re] pilot: #626 rarity 0 ignored by rule (159 cells, life 1734/1734)
+[poe-re] pilot: #744 rarity 0 missing from the fight list (163 cells, life 1849/1849)
+[poe-re] pilot: #744 rarity 0 ignored by rule (154 cells, life 1849/1849)
+[poe-re] pilot: #742 rarity 0 ignored by rule (148 cells, life 1849/1849)
+[poe-re] pilot: #745 rarity 0 ignored by rule (153 cells, life 1849/1849)
+[poe-re] pilot: #862 rarity 0 ignored by rule (156 cells, life 1348/1348)
+[poe-re] pilot: #628 rarity 0 missing from the fight list (192 cells, life 1734/1734)
+[poe-re] pilot: #547 rarity 0 missing from the fight list (185 cells, life 1734/1734)
+[poe-re] pilot: #626 rarity 0 missing from the fight list (198 cells, life 1734/1734)
+[poe-re] pilot: #688 rarity 0 missing from the fight list (209 cells, life 1348/1348)
+[poe-re] move travel ending went 69 of 76, blink ready
+[poe-re] aim hover xy=6809.8,11331.5 grid=626,1042
+[poe-re] move blink out of travel at 666,1041 to 626,1042
+[poe-re] pilot: #628 lost, rarity 0 at 207 cells, life 1734/1734
+[poe-re] pilot: #547 lost, rarity 0 at 197 cells, life 1734/1734
+[poe-re] pilot: #626 lost, rarity 0 at 213 cells, life 1734/1734
+[poe-re] pilot: #693 rarity 0 missing from the fight list (199 cells, life 1348/1348)
+[poe-re] pilot: #695 rarity 0 missing from the fight list (206 cells, life 1348/1348)
+[poe-re] explore: stop 38/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] pilot: #618 rarity 0 ignored by rule (24 cells, life 2778/3364)
+[poe-re] pilot: #475 rarity 0 ignored by rule (156 cells, life 1348/1348)
+[poe-re] pilot: #473 rarity 0 ignored by rule (157 cells, life 1348/1348)
+[poe-re] pilot: #582 rarity 2 out of reach (112 cells, life 6526/36289)
+[poe-re] pilot: #470 rarity 0 ignored by rule (153 cells, life 1348/1348)
+[poe-re] pilot: #471 rarity 0 ignored by rule (147 cells, life 1348/1348)
+[poe-re] pilot: #616 rarity 2 focus (38 cells, life 43629/46385)
+[poe-re] pilot: stay · in range (damage 2%/s)
+[poe-re] pilot: focus #616 rarity 2 at 38 cells, life 43629/46385
+[poe-re] explore: leg to stop 39/41 at 625,1230: 24 points
+[poe-re] aim hover xy=7212.0,11429.3 grid=663,1051
+[poe-re] pilot: attack #616 with PowerSiphon, rarity 2 at 38 cells, life 43629/46385
+[poe-re] pilot: attack · PowerSiphon (damage 2%/s)
+[poe-re] pilot: #688 lost, rarity 0 at 253 cells, life 1348/1348
+[poe-re] pilot: #349 rarity 0 missing from the fight list (196 cells, life 1348/1348)
+[poe-re] pilot: #689 rarity 0 missing from the fight list (227 cells, life 1348/1348)
+[poe-re] pilot: #691 rarity 0 missing from the fight list (218 cells, life 1348/1348)
+[poe-re] pilot: #692 rarity 0 missing from the fight list (215 cells, life 1348/1348)
+[poe-re] pilot: #694 rarity 0 missing from the fight list (224 cells, life 1348/1348)
+[poe-re] pilot: #546 rarity 0 missing from the fight list (209 cells, life 1734/1734)
+[poe-re] pilot: #548 rarity 0 missing from the fight list (205 cells, life 1734/1734)
+[poe-re] pilot: #693 lost, rarity 0 at 233 cells, life 1348/1348
+[poe-re] pilot: #695 lost, rarity 0 at 241 cells, life 1348/1348
+[poe-re] pilot: #347 rarity 0 missing from the fight list (194 cells, life 1348/1348)
+[poe-re] pilot: #629 rarity 0 missing from the fight list (166 cells, life 1734/1734)
+[poe-re] pilot: #619 rarity 0 missing from the fight list (43 cells, life 510/3364)
+[poe-re] pilot: #349 lost, rarity 0 at 196 cells, life 1348/1348
+[poe-re] pilot: #689 lost, rarity 0 at 227 cells, life 1348/1348
+[poe-re] pilot: #691 lost, rarity 0 at 218 cells, life 1348/1348
+[poe-re] pilot: #692 lost, rarity 0 at 215 cells, life 1348/1348
+[poe-re] pilot: #694 lost, rarity 0 at 224 cells, life 1348/1348
+[poe-re] pilot: #546 lost, rarity 0 at 209 cells, life 1734/1734
+[poe-re] pilot: #548 lost, rarity 0 at 205 cells, life 1734/1734
+[poe-re] flask: slot 3 used
+[poe-re] pilot: #347 lost, rarity 0 at 194 cells, life 1348/1348
+[poe-re] pilot: #620 rarity 0 missing from the fight list (23 cells, life 45/3364)
+[poe-re] pilot: #629 lost, rarity 0 at 166 cells, life 1734/1734
+[poe-re] pilot: #619 lost, rarity 0 at 43 cells, life 510/3364
+[poe-re] pilot: #620 lost, rarity 0 at 23 cells, life 45/3364
+[poe-re] aim hover xy=6918.5,12135.9 grid=636,1116
+[poe-re] move travel from 626,1042 to 636,1116
+[poe-re] pilot: route · travel skill (damage 3%/s)
+[poe-re] skill: VaalColdSnap used
+[poe-re] aim hover xy=7100.7,11406.4 grid=653,1050
+[poe-re] explore: to stop 39/41
+[poe-re] pilot: #618 rarity 0 missing from the fight list (21 cells, life 259/3364)
+[poe-re] pilot: #855 rarity 0 ignored by rule (158 cells, life 1348/1348)
+[poe-re] pilot: #582 rarity 2 missing from the fight list (113 cells, life 1069/36289)
+[poe-re] pilot: #857 rarity 0 ignored by rule (158 cells, life 1348/1348)
+[poe-re] pilot: #858 rarity 0 ignored by rule (157 cells, life 1348/1348)
+[poe-re] pilot: #856 rarity 0 ignored by rule (148 cells, life 1348/1348)
+[poe-re] pilot: #863 rarity 0 ignored by rule (153 cells, life 1348/1348)
+[poe-re] pilot: #469 rarity 0 ignored by rule (154 cells, life 1348/1348)
+[poe-re] pilot: #474 rarity 0 ignored by rule (152 cells, life 1348/1348)
+[poe-re] pilot: #859 rarity 0 ignored by rule (148 cells, life 1348/1348)
+[poe-re] pilot: #860 rarity 0 ignored by rule (151 cells, life 1348/1348)
+[poe-re] pilot: #618 lost, rarity 0 at 20 cells, life 259/3364
+[poe-re] pilot: #582 lost, rarity 2 at 124 cells, life 1069/36289
+[poe-re] pilot: #472 rarity 0 ignored by rule (152 cells, life 1348/1348)
+[poe-re] pilot: #744 rarity 0 missing from the fight list (110 cells, life 1118/1849)
+[poe-re] pilot: #742 rarity 0 missing from the fight list (132 cells, life 298/1849)
+[poe-re] pilot: #743 rarity 0 missing from the fight list (125 cells, life 142/1849)
+[poe-re] pilot: #747 rarity 0 missing from the fight list (123 cells, life 342/1849)
+[poe-re] pilot: #744 lost, rarity 0 at 137 cells, life 1118/1849
+[poe-re] pilot: #481 rarity 0 ignored by rule (158 cells, life 1849/1849)
+[poe-re] move travel ending went 69 of 75, blink not ready
+[poe-re] pilot: stay · closing in (damage 2%/s)
+[poe-re] pilot: #742 lost, rarity 0 at 152 cells, life 298/1849
+[poe-re] pilot: #743 lost, rarity 0 at 145 cells, life 142/1849
+[poe-re] pilot: #747 lost, rarity 0 at 143 cells, life 342/1849
+[poe-re] pilot: #648 rarity 1 missing from the fight list (186 cells, life 10022/10022)
+[poe-re] pilot: #585 rarity 0 missing from the fight list (189 cells, life 2523/4933)
+[poe-re] pilot: #482 rarity 0 ignored by rule (156 cells, life 1849/1849)
+[poe-re] pilot: #486 rarity 0 ignored by rule (160 cells, life 1849/1849)
+[poe-re] pilot: #484 rarity 0 ignored by rule (159 cells, life 1849/1849)
+[poe-re] pilot: #485 rarity 0 ignored by rule (160 cells, life 1849/1849)
+[poe-re] pilot: #816 rarity 0 ignored by rule (56 cells, life 1849/1849)
+[poe-re] pilot: #648 lost, rarity 1 at 189 cells, life 10022/10022
+[poe-re] pilot: #585 lost, rarity 0 at 192 cells, life 2523/4933
+[poe-re] pilot: #748 rarity 0 missing from the fight list (172 cells, life 1849/1849)
+[poe-re] pilot: #583 rarity 0 missing from the fight list (178 cells, life 2305/4933)
+[poe-re] pilot: #748 rarity 0 ignored by rule (160 cells, life 1849/1849)
+[poe-re] pilot: #583 lost, rarity 0 at 168 cells, life 2305/4933
+[poe-re] pilot: #745 rarity 0 missing from the fight list (152 cells, life 432/1849)
+[poe-re] pilot: #648 rarity 1 out of reach (157 cells, life 10022/10022)
+[poe-re] pilot: #486 rarity 0 missing from the fight list (177 cells, life 1849/1849)
+[poe-re] pilot: #484 rarity 0 missing from the fight list (175 cells, life 1849/1849)
+[poe-re] pilot: #485 rarity 0 missing from the fight list (176 cells, life 1849/1849)
+[poe-re] pilot: #585 rarity 0 ignored by rule (160 cells, life 2523/4933)
+[poe-re] aim hover xy=7038.0,11396.7 grid=647,1048
+[poe-re] pilot: attack #616 with PowerSiphon, rarity 2 at 56 cells, life 8490/46385
+[poe-re] pilot: attack · PowerSiphon (damage 1%/s)
+[poe-re] pilot: #745 lost, rarity 0 at 144 cells, life 432/1849
+[poe-re] pilot: #583 rarity 0 ignored by rule (159 cells, life 2305/4933)
+[poe-re] pilot: #482 rarity 0 missing from the fight list (168 cells, life 1849/1849)
+[poe-re] pilot: #486 lost, rarity 0 at 179 cells, life 1849/1849
+[poe-re] pilot: #484 lost, rarity 0 at 178 cells, life 1849/1849
+[poe-re] pilot: #485 lost, rarity 0 at 178 cells, life 1849/1849
+[poe-re] pilot: #481 rarity 0 missing from the fight list (163 cells, life 1849/1849)
+[poe-re] pilot: stay · closing in (damage 2%/s)
+[poe-re] pilot: #482 lost, rarity 0 at 168 cells, life 1849/1849
+[poe-re] pilot: #748 rarity 0 missing from the fight list (142 cells, life 932/1849)
+[poe-re] pilot: #746 rarity 0 missing from the fight list (122 cells, life 720/1849)
+[poe-re] pilot: #481 lost, rarity 0 at 168 cells, life 1849/1849
+[poe-re] pilot: #748 lost, rarity 0 at 135 cells, life 932/1849
+[poe-re] pilot: #746 lost, rarity 0 at 114 cells, life 720/1849
+[poe-re] pilot: #616 rarity 2 missing from the fight list (39 cells, life 2684/46385)
+[poe-re] explore: 25 cells off the leg, planning it again
+[poe-re] pilot: route · waiting for the route (damage 1%/s)
+[poe-re] pilot: focus cleared
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 39/41 at 625,1230: 18 points
+[poe-re] aim hover xy=7027.2,12679.3 grid=646,1166
+[poe-re] move blink from 649,1092 to 646,1166
+[poe-re] explore: to stop 39/41
+[poe-re] pilot: #548 rarity 0 ignored by rule (160 cells, life 1734/1734)
+[poe-re] pilot: #616 killed, rarity 2 life 43629 in 2.1s, dps 14008
+[poe-re] pilot: #482 rarity 0 ignored by rule (140 cells, life 1849/1849)
+[poe-re] pilot: #481 rarity 0 ignored by rule (130 cells, life 1849/1849)
+[poe-re] pilot: #486 rarity 0 ignored by rule (146 cells, life 1849/1849)
+[poe-re] pilot: #483 rarity 0 ignored by rule (141 cells, life 1849/1849)
+[poe-re] pilot: #484 rarity 0 ignored by rule (144 cells, life 1849/1849)
+[poe-re] pilot: #485 rarity 0 ignored by rule (145 cells, life 1849/1849)
+[poe-re] pilot: #546 rarity 0 ignored by rule (155 cells, life 1734/1734)
+[poe-re] aim hover xy=6940.2,13114.1 grid=638,1206
+[poe-re] move travel from 648,1142 to 638,1206
+[poe-re] pilot: #585 rarity 0 missing from the fight list (164 cells, life 511/4933)
+[poe-re] pilot: #547 rarity 0 ignored by rule (160 cells, life 1734/1734)
+[poe-re] pilot: #648 rarity 1 missing from the fight list (211 cells, life 10022/10022)
+[poe-re] pilot: #815 rarity 0 ignored by rule (58 cells, life 1849/1849)
+[poe-re] pilot: #585 lost, rarity 0 at 192 cells, life 511/4933
+[poe-re] pilot: #583 rarity 0 missing from the fight list (176 cells, life 1135/4933)
+[poe-re] pilot: #814 rarity 0 ignored by rule (52 cells, life 1849/1849)
+[poe-re] pilot: #361 rarity 0 ignored by rule (160 cells, life 1734/1734)
+[poe-re] pilot: #363 rarity 0 ignored by rule (154 cells, life 1734/1734)
+[poe-re] pilot: #364 rarity 0 ignored by rule (157 cells, life 1734/1734)
+[poe-re] pilot: #648 lost, rarity 1 at 239 cells, life 10022/10022
+[poe-re] pilot: #365 rarity 0 ignored by rule (148 cells, life 1734/1734)
+[poe-re] pilot: #360 rarity 0 ignored by rule (154 cells, life 1734/1734)
+[poe-re] pilot: #362 rarity 0 ignored by rule (156 cells, life 1734/1734)
+[poe-re] move travel ending went 58 of 65, blink not ready
+[poe-re] explore: stop 39/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] pilot: #583 lost, rarity 0 at 203 cells, life 1135/4933
+[poe-re] explore: leg to stop 40/41 at 722,1266: 14 points
+[poe-re] pilot: #548 rarity 0 missing from the fight list (167 cells, life 1734/1734)
+[poe-re] pilot: #546 rarity 0 missing from the fight list (172 cells, life 1734/1734)
+[poe-re] pilot: #547 rarity 0 missing from the fight list (169 cells, life 1734/1734)
+[poe-re] explore: to stop 40/41
+[poe-re] pilot: #548 lost, rarity 0 at 167 cells, life 1734/1734
+[poe-re] pilot: #546 lost, rarity 0 at 172 cells, life 1734/1734
+[poe-re] pilot: #547 lost, rarity 0 at 169 cells, life 1734/1734
+[poe-re] aim hover xy=7679.3,13505.4 grid=706,1242
+[poe-re] move travel from 639,1209 to 706,1242
+[poe-re] pilot: #654 rarity 0 missing from the fight list (165 cells, life 3156/5202)
+[poe-re] pilot: #548 rarity 0 ignored by rule (160 cells, life 1734/1734)
+[poe-re] pilot: #546 rarity 0 ignored by rule (155 cells, life 1734/1734)
+[poe-re] pilot: #547 rarity 0 ignored by rule (149 cells, life 1734/1734)
+[poe-re] pilot: #654 lost, rarity 0 at 174 cells, life 3156/5202
+[poe-re] pilot: #875 rarity 0 ignored by rule (160 cells, life 1849/1849)
+[poe-re] pilot: #655 rarity 0 missing from the fight list (153 cells, life 434/5202)
+[poe-re] move travel ending went 66 of 75, blink not ready
+[poe-re] pilot: #878 rarity 0 ignored by rule (153 cells, life 1849/1849)
+[poe-re] pilot: #876 rarity 0 ignored by rule (148 cells, life 1849/1849)
+[poe-re] pilot: #655 lost, rarity 0 at 161 cells, life 434/5202
+[poe-re] pilot: #656 rarity 0 missing from the fight list (172 cells, life 4691/5202)
+[poe-re] pilot: #472 rarity 0 missing from the fight list (167 cells, life 1348/1348)
+[poe-re] pilot: #469 rarity 0 missing from the fight list (177 cells, life 1348/1348)
+[poe-re] pilot: #656 lost, rarity 0 at 178 cells, life 4691/5202
+[poe-re] pilot: #472 lost, rarity 0 at 174 cells, life 1348/1348
+[poe-re] pilot: #469 lost, rarity 0 at 184 cells, life 1348/1348
+[poe-re] explore: stop 40/41 seen on the way
+[poe-re] explore: planning leg
+[poe-re] explore: leg to stop 41/41 at 742,1422: 23 points
+[poe-re] pilot: #877 rarity 0 ignored by rule (155 cells, life 1849/1849)
+[poe-re] aim hover xy=8201.1,14157.6 grid=754,1302
+[poe-re] move travel from 719,1260 to 754,1302
+[poe-re] explore: to stop 41/41
+[poe-re] pilot: #475 rarity 0 missing from the fight list (174 cells, life 1348/1348)
+[poe-re] pilot: #471 rarity 0 missing from the fight list (177 cells, life 1348/1348)
+[poe-re] pilot: #475 lost, rarity 0 at 206 cells, life 1348/1348
+[poe-re] pilot: #471 lost, rarity 0 at 208 cells, life 1348/1348
+[poe-re] pilot: #473 rarity 0 missing from the fight list (197 cells, life 1348/1348)
+[poe-re] pilot: #470 rarity 0 missing from the fight list (195 cells, life 1348/1348)
+[poe-re] pilot: #474 rarity 0 missing from the fight list (196 cells, life 1348/1348)
+[poe-re] move travel ending went 48 of 55, blink not ready
+[poe-re] pilot: #653 rarity 0 missing from the fight list (199 cells, life 4437/5202)
+[poe-re] pilot: #473 lost, rarity 0 at 213 cells, life 1348/1348
+[poe-re] pilot: #470 lost, rarity 0 at 210 cells, life 1348/1348
+[poe-re] pilot: #474 lost, rarity 0 at 211 cells, life 1348/1348
+[poe-re] aim hover xy=8070.7,15027.2 grid=742,1382
+[poe-re] move blink from 754,1308 to 742,1382
+[poe-re] pilot: #862 rarity 0 missing from the fight list (190 cells, life 615/1348)
+[poe-re] explore: stop 41/41 seen on the way
+[poe-re] explore: floor opened by doors
+[poe-re] explore: planning route
+[poe-re] pilot: #857 rarity 0 missing from the fight list (199 cells, life 379/1348)
+[poe-re] pilot: #860 rarity 0 missing from the fight list (173 cells, life 266/1348)
+[poe-re] pilot: #816 rarity 0 missing from the fight list (216 cells, life 1037/1849)
+[poe-re] pilot: #547 rarity 0 missing from the fight list (216 cells, life 1734/1734)
+[poe-re] pilot: #653 lost, rarity 0 at 245 cells, life 4437/5202
+[poe-re] explore: explored
+[poe-re] explore: explored
+[poe-re] pilot: off (damage 1%/s)
+[poe-re] pilot: #862 lost, rarity 0 at 228 cells, life 615/1348
+[poe-re] pilot: #857 lost, rarity 0 at 210 cells, life 379/1348
+[poe-re] pilot: #860 lost, rarity 0 at 184 cells, life 266/1348
+[poe-re] pilot: #816 lost, rarity 0 at 228 cells, life 1037/1849
+[poe-re] pilot: #547 lost, rarity 0 at 227 cells, life 1734/1734
+[poe-re] pilot: #856 lost, rarity 0 at 208 cells, life 525/1348
+[poe-re] pilot: #548 lost, rarity 0 at 228 cells, life 1734/1734
+[poe-re] pilot: #546 lost, rarity 0 at 230 cells, life 1734/1734
+[poe-re] pilot: #855 lost, rarity 0 at 212 cells, life 587/1348
+[poe-re] pilot: #863 lost, rarity 0 at 214 cells, life 189/1348
+[poe-re] pilot: #858 lost, rarity 0 at 210 cells, life 310/1348
+[poe-re] pilot: #859 lost, rarity 0 at 214 cells, life 229/1348
+[poe-re] pilot: #814 lost, rarity 0 at 191 cells, life 1476/1849
+[poe-re] pilot: #815 lost, rarity 0 at 193 cells, life 1849/1849
+[poe-re] pilot: #481 lost, rarity 0 at 185 cells, life 1585/1849
+[poe-re] flask: slot 4 used
+[poe-re] pilot: #486 lost, rarity 0 at 167 cells, life 1849/1849
+[poe-re] pilot: #363 lost, rarity 0 at 113 cells, life 108/1734
+[poe-re] pilot: #878 lost, rarity 0 at 44 cells, life 137/1849
+[poe-re] pilot: #877 lost, rarity 0 at 33 cells, life 270/1849
+[poe-re] pilot: #875 lost, rarity 0 at 45 cells, life 403/1849
+[poe-re] pilot: #361 lost, rarity 0 at 30 cells, life 159/1734
+[poe-re] pilot: #362 lost, rarity 0 at 25 cells, life 34/1734
+[poe-re] pilot: #364 lost, rarity 0 at 15 cells, life 70/1734
+[poe-re] flask: slot 4 used
+[poe-re] pilot: #360 lost, rarity 0 at 65 cells, life 45/1734
+[poe-re] pilot: #365 lost, rarity 0 at 131 cells, life 91/1734
+[poe-re] pilot: #876 lost, rarity 0 at 200 cells, life 1849/1849
+[poe-re] pilot: #485 lost, rarity 0 at 203 cells, life 1283/1849
+[poe-re] pilot: #483 lost, rarity 0 at 206 cells, life 1849/1849
+[poe-re] pilot: #484 lost, rarity 0 at 207 cells, life 1377/1849
+[poe-re] pilot: #482 lost, rarity 0 at 212 cells, life 1387/1849
+[poe-re] pilot: #486 lost, rarity 0 at 208 cells, life 1849/1849
+[poe-re] pilot: #547 lost, rarity 0 at 182 cells, life 1734/1734
+[poe-re] pilot: #469 lost, rarity 0 at 179 cells, life 1348/1348
+[poe-re] pilot: #481 lost, rarity 0 at 190 cells, life 686/1849
+[poe-re] pilot: #472 lost, rarity 0 at 175 cells, life 1348/1348
+[poe-re] pilot: #815 lost, rarity 0 at 174 cells, life 1448/1849
+[poe-re] pilot: #546 lost, rarity 0 at 174 cells, life 1734/1734
+[poe-re] pilot: #814 lost, rarity 0 at 167 cells, life 838/1849
+[poe-re] pilot: #654 lost, rarity 0 at 17 cells, life 3156/5202
+[poe-re] pilot: #470 lost, rarity 0 at 187 cells, life 1348/1348
+[poe-re] pilot: #858 lost, rarity 0 at 170 cells, life 310/1348
+[poe-re] pilot: #471 lost, rarity 0 at 179 cells, life 1348/1348
+[poe-re] pilot: #474 lost, rarity 0 at 174 cells, life 1348/1348
+[poe-re] pilot: #656 lost, rarity 0 at 95 cells, life 766/5202
+[poe-re] pilot: #648 lost, rarity 1 at 47 cells, life 1719/10022
+[poe-re] pilot: #473 lost, rarity 0 at 172 cells, life 1348/1348
+[poe-re] pilot: #475 lost, rarity 0 at 174 cells, life 1348/1348
+[poe-re] pilot: #474 lost, rarity 0 at 182 cells, life 1348/1348
+[poe-re] pilot: #475 lost, rarity 0 at 179 cells, life 1348/1348
+[poe-re] pilot: #473 lost, rarity 0 at 184 cells, life 1348/1348
+[poe-re] pilot: #858 lost, rarity 0 at 191 cells, life 310/1348
+[poe-re] pilot: #859 lost, rarity 0 at 197 cells, life 229/1348
+[poe-re] pilot: #863 lost, rarity 0 at 203 cells, life 185/1348
+[poe-re] flask: slot 3 used
+[poe-re] pilot: #856 lost, rarity 0 at 247 cells, life 525/1348
+[poe-re] pilot: #855 lost, rarity 0 at 246 cells, life 587/1348
+[poe-re] pilot: #814 lost, rarity 0 at 243 cells, life 838/1849
+[poe-re] pilot: #857 lost, rarity 0 at 246 cells, life 379/1348
+[poe-re] pilot: #862 lost, rarity 0 at 245 cells, life 615/1348
+[poe-re] pilot: #546 lost, rarity 0 at 244 cells, life 1734/1734
+[poe-re] pilot: #548 lost, rarity 0 at 248 cells, life 1734/1734
+[poe-re] pilot: #816 lost, rarity 0 at 229 cells, life 462/1849
+[poe-re] pilot: #653 lost, rarity 0 at 256 cells, life 4432/5202
+[poe-re] pilot: #547 lost, rarity 0 at 253 cells, life 1734/1734
+[poe-re] pilot: #804 lost, rarity 0 at 11 cells, life 1141/5202
+[poe-re] pilot: #629 lost, rarity 0 at 71 cells, life 1606/1734
+[poe-re] pilot: #627 lost, rarity 0 at 69 cells, life 803/1734
+[poe-re] pilot: #625 lost, rarity 0 at 60 cells, life 1331/1734
+[poe-re] pilot: #631 lost, rarity 0 at 65 cells, life 1734/1734
+[poe-re] pilot: #626 lost, rarity 0 at 53 cells, life 1506/1734
+[poe-re] pilot: #628 lost, rarity 0 at 55 cells, life 1016/1734
+[poe-re] pilot: #630 lost, rarity 0 at 69 cells, life 95/1734
+[poe-re] pilot: #644 lost, rarity 0 at 188 cells, life 1734/1734
+[poe-re] pilot: #803 lost, rarity 0 at 28 cells, life 1466/5202
+[poe-re] pilot: #694 lost, rarity 0 at 200 cells, life 1348/1348
+[poe-re] pilot: #688 lost, rarity 0 at 202 cells, life 1348/1348
+[poe-re] pilot: #645 lost, rarity 0 at 202 cells, life 1469/1734
+[poe-re] pilot: #646 lost, rarity 0 at 205 cells, life 1143/1734
+[poe-re] pilot: #691 lost, rarity 0 at 195 cells, life 1348/1348
+[poe-re] pilot: #692 lost, rarity 0 at 192 cells, life 1348/1348
+[poe-re] pilot: #642 lost, rarity 0 at 198 cells, life 1448/1734
+[poe-re] pilot: #641 lost, rarity 0 at 197 cells, life 437/1734
+[poe-re] pilot: #693 lost, rarity 0 at 193 cells, life 1348/1348
+[poe-re] pilot: #689 lost, rarity 0 at 193 cells, life 1348/1348
+[poe-re] pilot: #643 lost, rarity 0 at 197 cells, life 1734/1734
+[poe-re] pilot: #695 lost, rarity 0 at 194 cells, life 1348/1348
+[poe-re] pilot: #588 lost, rarity 0 at 195 cells, life 1348/1348
+[poe-re] pilot: #591 lost, rarity 0 at 183 cells, life 677/1348
+[poe-re] pilot: #587 lost, rarity 0 at 195 cells, life 740/1348
+[poe-re] pilot: #592 lost, rarity 0 at 205 cells, life 1036/1348
+[poe-re] pilot: #347 lost, rarity 0 at 166 cells, life 8/1348
+[poe-re] pilot: #348 lost, rarity 0 at 233 cells, life 1348/1348
+[poe-re] pilot: #1078 lost, rarity 0 at 212 cells, life 1927/1927
+[poe-re] pilot: #557 lost, rarity 0 at 196 cells, life 1393/1849
+[poe-re] pilot: #559 lost, rarity 0 at 203 cells, life 1849/1849
+[poe-re] pilot: #556 lost, rarity 0 at 202 cells, life 1239/1849
+[poe-re] pilot: #554 lost, rarity 0 at 196 cells, life 1849/1849
+[poe-re] pilot: #555 lost, rarity 0 at 191 cells, life 789/1849
+[poe-re] pilot: #558 lost, rarity 0 at 190 cells, life 1332/1849
+[poe-re] skill: VaalColdSnap used
+[poe-re] aim hover xy=5413.6,8292.2 grid=498,762
+[poe-re] skill: Frostbite used
+[poe-re] aim hover xy=5413.6,8292.2 grid=498,762
+[poe-re] pilot: #601 lost, rarity 0 at 173 cells, life 1410/1849
+[poe-re] pilot: #450 lost, rarity 0 at 157 cells, life 1348/1348
+[poe-re] pilot: #598 lost, rarity 0 at 169 cells, life 841/1849
+[poe-re] pilot: #602 lost, rarity 0 at 173 cells, life 241/1849
+[poe-re] pilot: #599 lost, rarity 0 at 167 cells, life 1000/1849
+[poe-re] pilot: #779 lost, rarity 0 at 27 cells, life 1348/1348
+[poe-re] pilot: #686 lost, rarity 0 at 15 cells, life 3506/4933
+[poe-re] pilot: #776 lost, rarity 0 at 15 cells, life 1348/1348
+[poe-re] pilot: #783 lost, rarity 0 at 26 cells, life 1282/1348
+[poe-re] pilot: #781 lost, rarity 0 at 21 cells, life 1348/1348
+[poe-re] pilot: #775 lost, rarity 0 at 23 cells, life 1348/1348
+[poe-re] pilot: #598 lost, rarity 0 at 168 cells, life 812/1849
+[poe-re] pilot: #449 lost, rarity 0 at 184 cells, life 1348/1348
+[poe-re] pilot: #451 lost, rarity 0 at 184 cells, life 1348/1348
+[poe-re] pilot: #780 lost, rarity 0 at 8 cells, life 208/1348
+[poe-re] pilot: #660 lost, rarity 0 at 178 cells, life 1849/1849
+[poe-re] pilot: #685 lost, rarity 0 at 9 cells, life 626/4933
+[poe-re] pilot: #684 lost, rarity 0 at 23 cells, life 1972/4933
+[poe-re] pilot: #778 lost, rarity 0 at 21 cells, life 842/1348
+[poe-re] pilot: #774 lost, rarity 0 at 21 cells, life 344/1348
+[poe-re] pilot: #317 lost, rarity 0 at 65 cells, life 1316/1849
+[poe-re] flask: slot 4 used
+[poe-re] pilot: #600 lost, rarity 0 at 139 cells, life 1/1849
+[poe-re] pilot: #316 lost, rarity 0 at 66 cells, life 782/1849
+[poe-re] pilot: #683 lost, rarity 2 at 9 cells, life 1575/74840
+[poe-re] pilot: #700 lost, rarity 0 at 40 cells, life 235/1849
+[poe-re] pilot: #699 lost, rarity 0 at 38 cells, life 1010/1849
+[poe-re] pilot: #521 lost, rarity 0 at 199 cells, life 1849/1849
+[poe-re] pilot: #523 lost, rarity 0 at 182 cells, life 1849/1849
+[poe-re] pilot: #519 lost, rarity 0 at 189 cells, life 1324/1849
+[poe-re] pilot: #522 lost, rarity 0 at 191 cells, life 1345/1849
+[poe-re] pilot: #315 lost, rarity 0 at 5 cells, life 362/1849
+[poe-re] pilot: #318 lost, rarity 0 at 11 cells, life 1010/1849
+[poe-re] pilot: #534 lost, rarity 0 at 54 cells, life 802/1734
+[poe-re] pilot: #1270 lost, rarity 0 at 64 cells, life 1927/1927
+[poe-re] pilot: #345 lost, rarity 0 at 66 cells, life 877/1734
+[poe-re] pilot: #344 lost, rarity 0 at 55 cells, life 55/1734
+[poe-re] pilot: #533 lost, rarity 0 at 74 cells, life 210/1734
+[poe-re] pilot: #704 lost, rarity 0 at 73 cells, life 90/1849
+[poe-re] pilot: #658 lost, rarity 0 at 64 cells, life 487/1849
+[poe-re] pilot: #702 lost, rarity 0 at 83 cells, life 26/1849
+[poe-re] pilot: #341 lost, rarity 0 at 116 cells, life 456/1734
+[poe-re] pilot: #598 lost, rarity 0 at 228 cells, life 792/1849
+[poe-re] pilot: #703 lost, rarity 0 at 212 cells, life 1434/1849
+[poe-re] pilot: #1269 lost, rarity 0 at 102 cells, life 1927/1927
+[poe-re] pilot: #1268 lost, rarity 0 at 102 cells, life 1927/1927
+[poe-re] pilot: #340 lost, rarity 0 at 205 cells, life 977/1734
+[poe-re] pilot: #452 lost, rarity 0 at 220 cells, life 1348/1348
+[poe-re] pilot: #343 lost, rarity 0 at 208 cells, life 489/1734
+[poe-re] pilot: #450 lost, rarity 0 at 205 cells, life 1348/1348
+[poe-re] pilot: #602 lost, rarity 0 at 220 cells, life 241/1849
+[poe-re] pilot: #451 lost, rarity 0 at 219 cells, life 1348/1348
+[poe-re] pilot: #449 lost, rarity 0 at 222 cells, life 1348/1348
+[poe-re] pilot: #453 lost, rarity 0 at 216 cells, life 1348/1348
+[poe-re] pilot: #454 lost, rarity 0 at 214 cells, life 1348/1348
+[poe-re] pilot: #599 lost, rarity 0 at 206 cells, life 1000/1849
+[poe-re] pilot: #535 lost, rarity 0 at 203 cells, life 872/1734
+[poe-re] pilot: #659 lost, rarity 0 at 212 cells, life 1849/1849
+[poe-re] pilot: #687 lost, rarity 0 at 204 cells, life 538/4933
+[poe-re] pilot: #342 lost, rarity 0 at 204 cells, life 977/1734
+[poe-re] pilot: #657 lost, rarity 0 at 203 cells, life 1849/1849
+[poe-re] pilot: #662 lost, rarity 0 at 201 cells, life 1533/1849
+[poe-re] pilot: #661 lost, rarity 0 at 193 cells, life 1575/1849
+[poe-re] pilot: #701 lost, rarity 0 at 198 cells, life 273/1849
+[poe-re] pilot: #660 lost, rarity 0 at 204 cells, life 1849/1849
+[poe-re] pilot: #523 lost, rarity 0 at 190 cells, life 1849/1849
+[poe-re] pilot: #521 lost, rarity 0 at 183 cells, life 1849/1849
+[poe-re] pilot: #322 lost, rarity 0 at 145 cells, life 933/1849
+[poe-re] pilot: #522 lost, rarity 0 at 199 cells, life 1345/1849
+[poe-re] pilot: #826 lost, rarity 0 at 199 cells, life 991/2543
+[poe-re] pilot: #519 lost, rarity 0 at 194 cells, life 1324/1849
+[poe-re] pilot: #520 lost, rarity 0 at 196 cells, life 1500/1849
+[poe-re] pilot: #827 lost, rarity 0 at 191 cells, life 757/2543
+[poe-re] pilot: #825 lost, rarity 0 at 177 cells, life 1641/2543
+[poe-re] explore: new area layout

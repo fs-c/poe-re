@@ -12,6 +12,7 @@
 #include <deque>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace poe {
 class Actions;
@@ -86,6 +87,13 @@ inline constexpr float kAttackPauseMin = 0.1f;
 inline constexpr float kAttackPauseMax = 10.0f;
 inline constexpr float kAttackPauseDefault = 0.4f;
 
+// How long the damage dealt to a target is averaged over for its kill-time
+// estimate. A long window evens out spiky damage; a short one reacts sooner.
+// No estimate is made before a full window has passed since the first hit.
+inline constexpr float kDpsWindowMin = 0.5f;
+inline constexpr float kDpsWindowMax = 15.0f;
+inline constexpr float kDpsWindowDefault = 3.0f;
+
 // Incoming damage, as a fraction of health max per second (see LifeSnapshot).
 inline constexpr float kDangerMin = 0.02f;
 inline constexpr float kDangerMax = 1.0f;
@@ -94,6 +102,7 @@ struct PilotConfig {
     std::string attack_id;
     int range_cells = kAttackRangeCells;
     float attack_pause_s = kAttackPauseDefault;
+    float dps_window_s = kDpsWindowDefault;
     // By rarity: Normal, Magic, Rare, Unique.
     std::array<RarityRule, 4> rules{{{TargetPolicy::Ignore, 0.0f},
                                      {TargetPolicy::Kill, 3.0f},
@@ -111,6 +120,15 @@ enum class PilotHold {
     Paused,  // the game is paused (escape menu)
 };
 
+// A monster the Pilot is tracking, with what the rules make of it.
+struct PilotTrackView {
+    std::int32_t id = 0;
+    GridPoint at{};
+    std::uint8_t rarity = 0;
+    TargetPolicy policy = TargetPolicy::Ignore;
+    bool gave_up = false;
+};
+
 struct PilotSnapshot {
     // "route", "attack", "stay", "space", "leave", or why it waits.
     std::string mode;
@@ -122,9 +140,20 @@ struct PilotSnapshot {
     std::uint8_t focus_rarity = 0;
     float focus_life = 0.0f;  // fraction left
     float focus_eta_s = -1.0f;  // unknown when < 0
+    std::int32_t focus_id = 0;
+    float focus_elapsed_s = -1.0f;  // since the first attack, unknown when < 0
+    float focus_budget_s = 0.0f;    // 0 has no limit
+    float focus_dps = 0.0f;  // life/s taken off the focus since first hit, 0 unknown
     float danger = 0.0f;  // incoming, fraction per second
     float dps = 0.0f;  // learned from kills, 0 until one
     MoveModel model;
+    // The attack range in location cells, and which skills could go out now.
+    float range = 0.0f;
+    bool attack_ready = false;
+    bool blink_ready = false;
+    bool travel_ready = false;
+    bool travelling = false;  // a travel skill is carrying the player
+    std::vector<PilotTrackView> tracks;
 };
 
 // Plays: follows the route, attacks what the rules want on the way, stays by
@@ -163,6 +192,16 @@ class Pilot {
                        PilotHold hold);
 
    private:
+    PilotSnapshot decide(const PilotConfig& cfg, const ActivitySnapshot& activity,
+                         const SkillsSnapshot* skills, const LifeSnapshot* life,
+                         const MoveSkills& move, Explorer& route,
+                         Actions& actions, const Game& game,
+                         const PlayerSnapshot& player,
+                         std::chrono::steady_clock::time_point now,
+                         PilotHold hold);
+    // Debug log: a change of mode, of the focus.
+    void log_changes(const PilotSnapshot& s);
+
     struct Track {
         GridPoint at{};
         std::uint8_t rarity = 0;
@@ -174,6 +213,11 @@ class Pilot {
         std::chrono::steady_clock::time_point hit{};
         std::int32_t life_at_hit = 0;
         bool gave_up = false;
+        // The last decision logged for it, so a log line is a change.
+        const char* why = "";
+        // Its life over time since the first hit, newest last.
+        std::deque<std::pair<std::chrono::steady_clock::time_point, std::int32_t>>
+            samples;
     };
 
     void track(const ActivitySnapshot& activity, GridPoint pos,
@@ -185,6 +229,10 @@ class Pilot {
     std::pair<std::int32_t, const Track*> choose_focus(
         const PilotConfig& cfg, bool spaced,
         std::chrono::steady_clock::time_point now);
+    // Life per second taken off `t` over the window, unknown (< 0) until a
+    // full window has passed since the first hit.
+    [[nodiscard]] float damage_rate(
+        const Track& t, std::chrono::steady_clock::time_point now) const;
     [[nodiscard]] float eta(const Track& t,
                             std::chrono::steady_clock::time_point now) const;
     // True from the tick we attack until the actor's action has been seen
@@ -201,6 +249,13 @@ class Pilot {
     Mover mover_;
     std::unordered_map<std::int32_t, Track> tracks_;
     std::int32_t focus_ = 0;
+    std::int32_t logged_focus_ = 0;
+    float window_s_ = kDpsWindowDefault;
+    // The last scan of hostiles was incomplete: absent monsters may still be
+    // there.
+    bool blind_ = false;
+    std::chrono::steady_clock::time_point last_tick_{};
+    std::string logged_mode_;
     float dps_ = 0.0f;
 
     // Health lost, per tick, over the danger window.

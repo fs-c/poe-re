@@ -7,6 +7,8 @@
 #include "game/skills.hpp"
 
 #include <cstdio>
+#include <cstring>
+#include <vector>
 
 namespace poe::sim {
 namespace {
@@ -39,8 +41,6 @@ constexpr auto kDangerWindow = std::chrono::milliseconds(2000);
 // this close (fraction of kFightRange), which is no walking out of range.
 constexpr auto kTrackForget = std::chrono::milliseconds(500);
 constexpr float kKillNear = 0.75f;
-// A target's rate of dying is trusted after this long.
-constexpr float kEtaAfter = 1.0f;
 constexpr float kNever = 1e6f;
 // Location cells from a travel skill's stretch that count as in the way.
 constexpr float kCrowd = 12.0f;
@@ -50,6 +50,12 @@ constexpr auto kAttackStartGrace = std::chrono::milliseconds(250);
 // that is never destroyed cannot hold the Pilot.
 constexpr auto kAttackHoldMax = std::chrono::milliseconds(2000);
 constexpr float kLearn = 0.3f;
+// A monster missing from the fight list for this long is not there. While the
+// scan is known to be incomplete, for kBlindHold.
+constexpr auto kDropout = std::chrono::milliseconds(300);
+constexpr auto kBlindHold = std::chrono::milliseconds(2000);
+// Ticks further apart than this mean the game was not running (paused).
+constexpr auto kTickGap = std::chrono::milliseconds(250);
 
 float dist(GridPoint a, GridPoint b) {
     const double dx = static_cast<double>(a.x) - b.x;
@@ -125,6 +131,11 @@ void Pilot::sense_danger(const LifeSnapshot* life, Clock::time_point now) {
 
 void Pilot::track(const ActivitySnapshot& activity, GridPoint pos,
                   Clock::time_point now) {
+    blind_ = !activity.incomplete.empty();
+    for (auto& [id, t] : tracks_) {
+        (void)id;
+        t.dist = dist(pos, t.at);
+    }
     for (const auto& h : activity.fight) {
         if (h.id == 0) {
             continue;
@@ -136,10 +147,24 @@ void Pilot::track(const ActivitySnapshot& activity, GridPoint pos,
         t.life_max = h.life_max;
         t.dist = dist(pos, t.at);
         t.seen = now;
+        if (t.hit != Clock::time_point{}) {
+            // A sample on a change of life, or a tenth of a second on.
+            if (t.samples.empty() || t.samples.back().second != t.life ||
+                now - t.samples.back().first >= std::chrono::milliseconds(100)) {
+                t.samples.emplace_back(now, t.life);
+            }
+            // Keep the newest sample at or before the window's start.
+            const auto cutoff =
+                now - std::chrono::duration_cast<Clock::duration>(
+                          std::chrono::duration<float>(window_s_));
+            while (t.samples.size() >= 2 && t.samples[1].first <= cutoff) {
+                t.samples.pop_front();
+            }
+        }
     }
     for (auto it = tracks_.begin(); it != tracks_.end();) {
         const Track& t = it->second;
-        if (now - t.seen <= kTrackForget) {
+        if (now - t.seen <= (blind_ ? kBlindHold : kTrackForget)) {
             ++it;
             continue;
         }
@@ -151,23 +176,35 @@ void Pilot::track(const ActivitySnapshot& activity, GridPoint pos,
             if (took >= 0.2f) {
                 const float sample = static_cast<float>(t.life_at_hit) / took;
                 dps_ = dps_ <= 0.0f ? sample : dps_ + kLearn * (sample - dps_);
-                dbg("pilot kill rarity %d life %d in %.1fs, dps %.0f", t.rarity,
-                    t.life_at_hit, took, dps_);
+                dbg("pilot: #%d killed, rarity %d life %d in %.1fs, dps %.0f",
+                    it->first, t.rarity, t.life_at_hit, took, dps_);
             }
+        } else {
+            dbg("pilot: #%d lost, rarity %d at %.0f cells, life %d/%d",
+                it->first, t.rarity, t.dist, t.life, t.life_max);
         }
         it = tracks_.erase(it);
     }
 }
 
+float Pilot::damage_rate(const Track& t, Clock::time_point now) const {
+    if (t.hit == Clock::time_point{} || t.samples.empty() ||
+        seconds(now - t.hit) < window_s_) {
+        return -1.0f;
+    }
+    const auto& from = t.samples.front();
+    const float span = seconds(now - from.first);
+    if (span <= 0.0f) {
+        return -1.0f;
+    }
+    return static_cast<float>(from.second - t.life) / span;
+}
+
 float Pilot::eta(const Track& t, Clock::time_point now) const {
-    if (t.hit == Clock::time_point{}) {
+    const float rate = damage_rate(t, now);
+    if (rate < 0.0f) {
         return -1.0f;
     }
-    const float elapsed = seconds(now - t.hit);
-    if (elapsed < kEtaAfter) {
-        return -1.0f;
-    }
-    const float rate = static_cast<float>(t.life_at_hit - t.life) / elapsed;
     return rate > 0.0f ? static_cast<float>(t.life) / rate : kNever;
 }
 
@@ -176,16 +213,32 @@ std::pair<std::int32_t, const Pilot::Track*> Pilot::choose_focus(
     const float range = static_cast<float>(clamp_attack_range(cfg.range_cells));
     std::int32_t best_id = 0;
     const Track* best = nullptr;
+    // Each monster's decision is logged when it changes, with its id.
+    const auto why = [](std::int32_t id, Track& t, const char* reason) {
+        if (std::strcmp(t.why, reason) != 0) {
+            t.why = reason;
+            dbg("pilot: #%d rarity %d %s (%.0f cells, life %d/%d)", id,
+                t.rarity, reason, t.dist, t.life, t.life_max);
+        }
+    };
+    std::vector<std::pair<std::int32_t, Track*>> wanted;
     for (auto& [id, t] : tracks_) {
-        if (t.seen != now || t.gave_up) {
+        if (t.gave_up) {
+            why(id, t, "given up");
+            continue;
+        }
+        if (now - t.seen > (blind_ ? kBlindHold : kDropout)) {
+            why(id, t, "missing from the fight list");
             continue;
         }
         const RarityRule& rule = cfg.rules[t.rarity];
         if (rule.policy == TargetPolicy::Ignore) {
+            why(id, t, "ignored by rule");
             continue;
         }
         const bool kill = rule.policy == TargetPolicy::Kill;
         if (t.dist > range * (kill ? kLeash : kInRange)) {
+            why(id, t, "out of reach");
             continue;
         }
         if (kill && rule.budget_s > 0.0f) {
@@ -202,8 +255,18 @@ std::pair<std::int32_t, const Pilot::Track*> Pilot::choose_focus(
             }
             if (spent) {
                 t.gave_up = true;
-                dbg("pilot gave up rarity %d life %d/%d", t.rarity, t.life,
-                    t.life_max);
+                if (t.hit != Clock::time_point{}) {
+                    dbg("pilot: #%d gave up: %.1fs since first hit, %.1fs more "
+                        "expected, budget %.1fs%s, life %d/%d",
+                        id, seconds(now - t.hit), eta(t, now), budget,
+                        spaced ? " (halved)" : "", t.life, t.life_max);
+                } else {
+                    dbg("pilot: #%d gave up before a hit: %.1fs expected at dps "
+                        "%.0f, budget %.1fs%s, life %d/%d",
+                        id, static_cast<float>(t.life) / dps_, dps_, budget,
+                        spaced ? " (halved)" : "", t.life, t.life_max);
+                }
+                why(id, t, "given up");
                 continue;
             }
         }
@@ -212,10 +275,14 @@ std::pair<std::int32_t, const Pilot::Track*> Pilot::choose_focus(
             best == nullptr || t.rarity > best->rarity ||
             (t.rarity == best->rarity &&
              (best_id != focus_ && (id == focus_ || t.dist < best->dist)));
+        wanted.emplace_back(id, &t);
         if (better) {
             best_id = id;
             best = &t;
         }
+    }
+    for (auto& [id, t] : wanted) {
+        why(id, *t, id == best_id ? "focus" : "wanted, another is focused");
     }
     return {best_id, best};
 }
@@ -266,6 +333,24 @@ bool Pilot::crowded(const ActivitySnapshot& activity, GridPoint pos,
     return false;
 }
 
+void Pilot::log_changes(const PilotSnapshot& s) {
+    if (s.mode != logged_mode_) {
+        logged_mode_ = s.mode;
+        dbg("pilot: %s%s%s (damage %.0f%%/s)", s.mode.c_str(),
+            s.note.empty() ? "" : " · ", s.note.c_str(), s.danger * 100.0f);
+    }
+    if (focus_ != logged_focus_) {
+        logged_focus_ = focus_;
+        if (const auto it = tracks_.find(focus_); it != tracks_.end()) {
+            dbg("pilot: focus #%d rarity %d at %.0f cells, life %d/%d", focus_,
+                it->second.rarity, it->second.dist, it->second.life,
+                it->second.life_max);
+        } else {
+            dbg("pilot: focus cleared");
+        }
+    }
+}
+
 PilotSnapshot Pilot::tick(const PilotConfig& cfg,
                           const ActivitySnapshot& activity,
                           const SkillsSnapshot* skills, const LifeSnapshot* life,
@@ -273,8 +358,55 @@ PilotSnapshot Pilot::tick(const PilotConfig& cfg,
                           Actions& actions, const Game& game,
                           const PlayerSnapshot& player, Clock::time_point now,
                           PilotHold hold) {
+    PilotSnapshot s = decide(cfg, activity, skills, life, move, route, actions,
+                             game, player, now, hold);
+    log_changes(s);
+    s.range = static_cast<float>(clamp_attack_range(cfg.range_cells));
+    s.travelling = mover_.travelling();
+    const auto usable = [](const SkillSnapshot* skill) {
+        return skill != nullptr && skill->usable && !skill->in_use &&
+               !skill->on_cooldown;
+    };
+    s.blink_ready = usable(move.blink);
+    s.travel_ready = usable(move.travel);
+    if (skills != nullptr) {
+        const SkillSnapshot* attack = find_attack(*skills, cfg.attack_id);
+        s.attack_ready = usable(attack) && attack->flags != 0 && now >= next_attack_;
+    }
+    for (const auto& [id, t] : tracks_) {
+        (void)id;
+        s.tracks.push_back(
+            {id, t.at, t.rarity, cfg.rules[t.rarity].policy, t.gave_up});
+    }
+    return s;
+}
+
+PilotSnapshot Pilot::decide(const PilotConfig& cfg,
+                            const ActivitySnapshot& activity,
+                            const SkillsSnapshot* skills,
+                            const LifeSnapshot* life, const MoveSkills& move,
+                            Explorer& route, Actions& actions, const Game& game,
+                            const PlayerSnapshot& player, Clock::time_point now,
+                            PilotHold hold) {
     PilotSnapshot s;
     const GridPoint pos{activity.grid_x, activity.grid_y};
+    window_s_ = cfg.dps_window_s;
+    // Time the Pilot did not act (paused, manual, off, or the game not ticking)
+    // does not count against a target's budget.
+    const auto gap = last_tick_ == Clock::time_point{} ? Clock::duration::zero()
+                                                       : now - last_tick_;
+    last_tick_ = now;
+    if (hold != PilotHold::None || !route.running() || gap > kTickGap) {
+        for (auto& [id, t] : tracks_) {
+            (void)id;
+            if (t.hit != Clock::time_point{}) {
+                t.hit += gap;
+                for (auto& sample : t.samples) {
+                    sample.first += gap;
+                }
+            }
+        }
+    }
     sense_danger(life, now);
     track(activity, pos, now);
     s.danger = danger_;
@@ -354,6 +486,14 @@ PilotSnapshot Pilot::tick(const PilotConfig& cfg,
                                                  static_cast<float>(focus->life_max)
                                            : 0.0f;
         s.focus_eta_s = eta(*focus, now);
+        s.focus_id = focus_id;
+        s.focus_budget_s = cfg.rules[focus->rarity].policy == TargetPolicy::Kill
+                               ? cfg.rules[focus->rarity].budget_s
+                               : 0.0f;
+        if (focus->hit != Clock::time_point{}) {
+            s.focus_elapsed_s = seconds(now - focus->hit);
+        }
+        s.focus_dps = (std::max)(damage_rate(*focus, now), 0.0f);
     }
 
     // A swing in progress: moving would cancel it. A travel skill's action is
@@ -385,8 +525,12 @@ PilotSnapshot Pilot::tick(const PilotConfig& cfg,
             if (t.hit == Clock::time_point{}) {
                 t.hit = now;
                 t.life_at_hit = t.life;
+                t.samples.assign(1, {now, t.life});
             }
             mover_.interrupted();
+            dbg("pilot: attack #%d with %s, rarity %d at %.0f cells, life %d/%d",
+                focus_id, attack->name.c_str(), focus->rarity, focus->dist, focus->life,
+                focus->life_max);
             s.mode = "attack";
             s.note = attack->name;
             return s;

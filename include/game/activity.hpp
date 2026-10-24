@@ -135,6 +135,9 @@ struct NearbyRare {
 };
 
 struct ActivitySnapshot {
+    // Why the hostile lists of this pass cannot be trusted (they may be empty
+    // or short), else empty.
+    std::string incomplete;
     bool valid = false;
     bool has_pos = false;
     bool moving = false;
@@ -195,6 +198,10 @@ ActivitySnapshot read_activity(const Game& game,
                                std::unordered_map<std::int32_t, PoiClass>*
                                    poi_class = nullptr);
 
+// World position of the player's Render component, read now.
+[[nodiscard]] std::optional<std::pair<float, float>> read_world_xy(
+    const Game& game, const GameObjectHandle& player);
+
 // Nearby hostiles refresh about every 80ms (awake list, in range only).
 // POIs, the sleep list, and off-screen hostiles refresh about once a second.
 class ActivityTracker {
@@ -224,6 +231,8 @@ class ActivityTracker {
     std::optional<float> last_x_;
     std::optional<float> last_y_;
     bool moving_ = false;
+    // Last `incomplete` written to the debug log, which gets each change.
+    std::string logged_incomplete_;
     std::uintptr_t walk_area_ = 0;
     std::shared_ptr<const WalkMap> walk_;
 };

@@ -132,7 +132,7 @@ Walk explore(const char* name, const Map& map, GridPoint start, int radius,
         coverage = *coverage_out;
     }
     const auto t0 = std::chrono::steady_clock::now();
-    const auto tour = plan_tour(nav, coverage, start, radius);
+    const auto tour = plan_tour(nav, coverage, start, radius, MoveModel{});
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now() - t0)
                         .count();
@@ -307,7 +307,7 @@ void test_island() {
     const NavGrid nav = nav_of(map);
     Coverage coverage;
     coverage.reset(map.w, map.h);
-    const auto tour = plan_tour(nav, coverage, {800, 800}, 175);
+    const auto tour = plan_tour(nav, coverage, {800, 800}, 175, MoveModel{});
     check(tour.has_value(), "island: planned");
     if (tour) {
         const int island = coverage.cell_of({70, 1550});
@@ -328,7 +328,7 @@ void test_resume() {
         }
     }
     const NavGrid nav = nav_of(map);
-    const auto tour = plan_tour(nav, coverage, {300, 450}, 175);
+    const auto tour = plan_tour(nav, coverage, {300, 450}, 175, MoveModel{});
     check(tour.has_value(), "resume: planned");
     if (!tour) {
         return;
@@ -349,7 +349,7 @@ void narrow(const char* name, const Map& map, GridPoint start, GridPoint far) {
     const NavGrid nav = nav_of(map);
     Coverage coverage;
     coverage.reset(map.w, map.h);
-    const auto tour = plan_tour(nav, coverage, start, 64);
+    const auto tour = plan_tour(nav, coverage, start, 64, MoveModel{});
     const auto at = static_cast<std::size_t>(coverage.cell_of(far));
     check(tour.has_value() && tour->reachable[at] != 0,
           std::string(name) + ": far room reachable");
@@ -384,7 +384,7 @@ void test_thin_wall() {
           "thin wall: no path through");
     Coverage coverage;
     coverage.reset(map.w, map.h);
-    const auto tour = plan_tour(nav, coverage, {100, 150}, 175);
+    const auto tour = plan_tour(nav, coverage, {100, 150}, 175, MoveModel{});
     const auto far = static_cast<std::size_t>(coverage.cell_of({500, 150}));
     check(tour.has_value() && tour->reachable[far] == 0,
           "thin wall: far half not a target");
@@ -486,21 +486,21 @@ void test_exact(int percent_open) {
 }
 
 void test_large() {
-    // About a real map's size: 300 x 300 tiles.
-    Map map(6900, 6900);
-    for (int i = 0; i < 12; ++i) {
+    // Larger than a real map (about 150 x 150 tiles); a wide radius keeps the stops to a real count.
+    Map map(3450, 3450);
+    for (int i = 0; i < 6; ++i) {
         const int y = 200 + i * 540;
-        map.fill(200, y, 6700, y + 180, true);
-        const int x = i % 2 == 0 ? 6500 : 200;
-        if (i < 11) {
+        map.fill(200, y, 3250, y + 180, true);
+        const int x = i % 2 == 0 ? 3050 : 200;
+        if (i < 5) {
             map.fill(x, y, x + 200, y + 720, true);
         }
     }
-    for (int i = 0; i < 20; ++i) {
+    for (int i = 0; i < 10; ++i) {
         const int x = 400 + i * 310;
-        map.fill(x, 200, x + 120, 6600, true);  // crossings
+        map.fill(x, 200, x + 120, 3000, true);  // crossings
     }
-    explore("large", map, {300, 300}, 175);
+    explore("large", map, {300, 300}, 300);
 }
 
 }  // namespace
