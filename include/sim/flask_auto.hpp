@@ -7,12 +7,8 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
-#include <functional>
 #include <random>
 #include <string>
-#include <string_view>
-#include <unordered_map>
-#include <utility>
 #include <vector>
 
 namespace poe {
@@ -85,22 +81,30 @@ inline constexpr float kFlaskAutoRetriggerDefault = 1.00f;
     return m == FlaskAutoMode::KeepUp;
 }
 
-// Stable identity, like a skill's ActiveSkills id. Affixed HUD names are not
-// used: two copies of one base share a rule and follow the flask across slots.
-[[nodiscard]] inline std::string flask_auto_key(const FlaskSlotSnapshot& slot) {
+[[nodiscard]] inline std::string flask_item_base(const FlaskSlotSnapshot& slot) {
     if (!slot.base_name.empty()) {
         return slot.base_name;
     }
     return slot.name;
 }
 
-struct FlaskIdHash {
-    using is_transparent = void;
-
-    std::size_t operator()(std::string_view text) const noexcept {
-        return std::hash<std::string_view>{}(text);
+// Life and hybrid flasks drink on low life, mana flasks on low mana, and
+// everything else (utility flasks, tinctures) is kept up. English base-type
+// suffixes; a magic/rare label is not used.
+[[nodiscard]] inline FlaskAutoMode flask_auto_default(const FlaskSlotSnapshot& slot) {
+    if (slot.tincture) {
+        return FlaskAutoMode::KeepUp;
     }
-};
+    const auto base = flask_item_base(slot);
+    if (base.find("Mana Flask") != std::string::npos) {
+        return FlaskAutoMode::OnLowMana;
+    }
+    if (base.find("Life Flask") != std::string::npos ||
+        base.find("Hybrid Flask") != std::string::npos) {
+        return FlaskAutoMode::OnLowLife;
+    }
+    return FlaskAutoMode::KeepUp;
+}
 
 struct FlaskAutoRule {
     FlaskAutoMode mode = FlaskAutoMode::Off;
@@ -112,98 +116,95 @@ struct FlaskAutoRule {
 };
 
 struct FlaskAutoConfig {
-    // Keyed by flask base name. Missing keys are Off.
-    std::unordered_map<std::string, FlaskAutoRule, FlaskIdHash, std::equal_to<>>
-        rules;
+    // One rule per flask slot. Two flasks never share a rule. follow() moves
+    // a rule when that item changes slots, and fills a new item from
+    // flask_auto_default.
+    std::array<FlaskAutoRule, 5> slot{};
+    // False until this slot has a saved rule or the user edits it. A fresh
+    // slot shows and then stores the type default.
+    std::array<bool, 5> known{};
     // Stddev of N(0, σ) seconds around the expire instant. Negative draws
     // recast early (while remaining ≤ |δ|); positive draws wait after the drop.
     float jitter_sigma_s = 0.08f;
 
-    // Slot-indexed ini from before rules were keyed by flask. Applied once,
-    // when each occupied flask has a readable name.
-    bool legacy_pending = false;
-    bool legacy_near_enemies = true;
-    std::array<FlaskAutoMode, 5> legacy_slot{};
-    std::array<float, 5> legacy_threshold{
-        kFlaskAutoThresholdDefault, kFlaskAutoThresholdDefault, kFlaskAutoThresholdDefault,
-        kFlaskAutoThresholdDefault, kFlaskAutoThresholdDefault};
-    std::array<float, 5> legacy_retrigger{
-        kFlaskAutoRetriggerDefault, kFlaskAutoRetriggerDefault, kFlaskAutoRetriggerDefault,
-        kFlaskAutoRetriggerDefault, kFlaskAutoRetriggerDefault};
-
-    [[nodiscard]] FlaskAutoRule rule_for(std::string_view key) const {
-        if (key.empty()) {
+    [[nodiscard]] FlaskAutoRule rule_for_slot(const FlaskSlotSnapshot& item) const {
+        if (item.index < 0 || item.index >= static_cast<int>(slot.size())) {
             return {};
         }
-        const auto it = rules.find(key);
-        if (it == rules.end()) {
-            return {};
+        const auto i = static_cast<std::size_t>(item.index);
+        if (!known[i]) {
+            FlaskAutoRule r;
+            r.mode = flask_auto_default(item);
+            return r;
         }
-        FlaskAutoRule r = it->second;
+        FlaskAutoRule r = slot[i];
         r.mode = flask_auto_sanitize(static_cast<int>(r.mode));
         r.threshold = std::clamp(r.threshold, kFlaskAutoThresholdMin, kFlaskAutoThresholdMax);
         r.retrigger_s = std::clamp(r.retrigger_s, kFlaskAutoRetriggerMin, kFlaskAutoRetriggerMax);
         return r;
     }
 
-    void set_mode(std::string key, FlaskAutoMode mode) {
-        if (key.empty()) {
+    void set_mode(const FlaskSlotSnapshot& item, FlaskAutoMode mode) {
+        if (item.index < 0 || item.index >= static_cast<int>(slot.size())) {
             return;
         }
-        mode = flask_auto_sanitize(static_cast<int>(mode));
-        if (mode == FlaskAutoMode::Off) {
-            auto it = rules.find(key);
-            if (it == rules.end()) {
-                return;
-            }
-            if (it->second.threshold == kFlaskAutoThresholdDefault &&
-                it->second.retrigger_s == kFlaskAutoRetriggerDefault &&
-                it->second.near_enemies) {
-                rules.erase(it);
-                return;
-            }
-            it->second.mode = FlaskAutoMode::Off;
-            return;
+        const auto i = static_cast<std::size_t>(item.index);
+        if (!known[i]) {
+            slot[i].mode = flask_auto_default(item);
         }
-        rules[std::move(key)].mode = mode;
+        slot[i].mode = flask_auto_sanitize(static_cast<int>(mode));
+        known[i] = true;
     }
 
-    void set_threshold(std::string key, float threshold) {
-        if (key.empty()) {
+    void set_threshold(const FlaskSlotSnapshot& item, float threshold) {
+        if (item.index < 0 || item.index >= static_cast<int>(slot.size())) {
             return;
         }
-        auto& r = rules[std::move(key)];
-        r.threshold = std::clamp(threshold, kFlaskAutoThresholdMin, kFlaskAutoThresholdMax);
-        r.mode = flask_auto_sanitize(static_cast<int>(r.mode));
+        const auto i = static_cast<std::size_t>(item.index);
+        if (!known[i]) {
+            slot[i].mode = flask_auto_default(item);
+        }
+        slot[i].threshold = std::clamp(threshold, kFlaskAutoThresholdMin, kFlaskAutoThresholdMax);
+        slot[i].mode = flask_auto_sanitize(static_cast<int>(slot[i].mode));
+        known[i] = true;
     }
 
-    void set_retrigger(std::string key, float retrigger_s) {
-        if (key.empty()) {
+    void set_retrigger(const FlaskSlotSnapshot& item, float retrigger_s) {
+        if (item.index < 0 || item.index >= static_cast<int>(slot.size())) {
             return;
         }
-        auto& r = rules[std::move(key)];
-        r.retrigger_s = std::clamp(retrigger_s, kFlaskAutoRetriggerMin, kFlaskAutoRetriggerMax);
-        r.mode = flask_auto_sanitize(static_cast<int>(r.mode));
+        const auto i = static_cast<std::size_t>(item.index);
+        if (!known[i]) {
+            slot[i].mode = flask_auto_default(item);
+        }
+        slot[i].retrigger_s =
+            std::clamp(retrigger_s, kFlaskAutoRetriggerMin, kFlaskAutoRetriggerMax);
+        slot[i].mode = flask_auto_sanitize(static_cast<int>(slot[i].mode));
+        known[i] = true;
     }
 
-    void set_near_enemies(std::string key, bool only_near) {
-        if (key.empty()) {
+    void set_near_enemies(const FlaskSlotSnapshot& item, bool only_near) {
+        if (item.index < 0 || item.index >= static_cast<int>(slot.size())) {
             return;
         }
-        auto& r = rules[std::move(key)];
-        r.near_enemies = only_near;
-        r.mode = flask_auto_sanitize(static_cast<int>(r.mode));
+        const auto i = static_cast<std::size_t>(item.index);
+        if (!known[i]) {
+            slot[i].mode = flask_auto_default(item);
+        }
+        slot[i].near_enemies = only_near;
+        slot[i].mode = flask_auto_sanitize(static_cast<int>(slot[i].mode));
+        known[i] = true;
     }
-
-    // Copies legacy slot lines onto the flask now in that slot. A flask that
-    // already has a rule is left alone, unless that rule is Off and the slot
-    // line is not. Returns true when the config should be saved.
-    bool adopt_legacy(const FlaskBarSnapshot& bar);
 };
 
 class FlaskAutomator {
 public:
     void reset();
+
+    // Remember which item is in each slot. A later sample moves that slot's
+    // rule when the item moves, or replaces it with flask_auto_default when
+    // a different base shows up. Returns true when a rule changed.
+    bool follow(FlaskAutoConfig& cfg, const FlaskBarSnapshot& bar);
 
     // Slots that should be used now.
     // KeepUp (flask): recast around expiry with jitter; also pops if the effect
@@ -240,6 +241,9 @@ private:
                       bool gated, float jitter_sigma_s, std::chrono::steady_clock::time_point now);
 
     std::array<Watch, 5> watch_{};
+    bool seen_ = false;
+    std::array<std::int32_t, 5> track_id_{};
+    std::array<std::string, 5> track_base_{};
     // OnLowLife / OnLowMana gap, per slot. Not on Watch: that struct is cleared
     // when the item pointer or entity id changes, which drops the interval and
     // lets the next tick fire again.

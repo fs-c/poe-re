@@ -3,8 +3,7 @@
 #include "game/log.hpp"
 
 #include <algorithm>
-#include <cstdio>
-#include <cstring>
+#include <chrono>
 
 namespace poe {
 namespace {
@@ -25,54 +24,6 @@ bool can_use(const FlaskSlotSnapshot& slot) {
     return slot.current > 0;
 }
 
-void log_flask_rules(const FlaskAutoConfig& cfg, const FlaskBarSnapshot& flasks,
-                     bool near_hostiles) {
-    static bool announced = false;
-    if (!announced) {
-        announced = true;
-        dbg("flask diag");
-    }
-    const auto now = std::chrono::steady_clock::now();
-    static auto next = std::chrono::steady_clock::time_point{};
-    const bool beat = now >= next;
-    if (beat) {
-        next = now + std::chrono::seconds(2);
-    }
-    char summary[160];
-    std::snprintf(summary, sizeof(summary), "flask pending=%d rules=%zu hostiles=%d",
-                  cfg.legacy_pending ? 1 : 0, cfg.rules.size(), near_hostiles ? 1 : 0);
-    static char last_summary[160]{};
-    if (beat || std::strcmp(summary, last_summary) != 0) {
-        std::snprintf(last_summary, sizeof(last_summary), "%s", summary);
-        dbg("%s", summary);
-    }
-    static std::array<std::array<char, 240>, 5> last{};
-    for (std::size_t i = 0; i < flasks.slots.size() && i < last.size(); ++i) {
-        const auto& slot = flasks.slots[i];
-        if (!slot.occupied) {
-            last[i][0] = '\0';
-            continue;
-        }
-        const auto key = flask_auto_key(slot);
-        const auto rule = cfg.rule_for(key);
-        const bool uses = flask_auto_uses_enemies(rule.mode);
-        const bool gated = uses && rule.near_enemies && !near_hostiles;
-        char line[240];
-        std::snprintf(
-            line, sizeof(line),
-            "flask slot=%d key='%s' base=%d mode=%d near=%d hostiles=%d gated=%d "
-            "effect=%d use=%d",
-            static_cast<int>(i), key.c_str(), slot.base_name.empty() ? 0 : 1,
-            static_cast<int>(rule.mode), rule.near_enemies ? 1 : 0, near_hostiles ? 1 : 0,
-            gated ? 1 : 0, slot.effect_active ? 1 : 0, can_use(slot) ? 1 : 0);
-        if (!beat && std::strcmp(line, last[i].data()) == 0) {
-            continue;
-        }
-        std::snprintf(last[i].data(), last[i].size(), "%s", line);
-        dbg("%s", line);
-    }
-}
-
 std::chrono::milliseconds delay_after_drop(float delay_s) {
     if (delay_s <= 0.0f) {
         return std::chrono::milliseconds{0};
@@ -81,7 +32,7 @@ std::chrono::milliseconds delay_after_drop(float delay_s) {
 }
 
 bool keep_up_mode(const FlaskAutoConfig& cfg, const FlaskSlotSnapshot& slot) {
-    return cfg.rule_for(flask_auto_key(slot)).mode == FlaskAutoMode::KeepUp;
+    return cfg.rule_for_slot(slot).mode == FlaskAutoMode::KeepUp;
 }
 
 bool same_keep_up_copy(const FlaskSlotSnapshot& a, const FlaskSlotSnapshot& b) {
@@ -107,72 +58,113 @@ std::size_t keep_up_group(const FlaskAutoConfig& cfg, const FlaskBarSnapshot& fl
 
 } // namespace
 
-bool FlaskAutoConfig::adopt_legacy(const FlaskBarSnapshot& bar) {
-    if (!legacy_pending) {
-        return false;
-    }
-    bool changed = false;
-    bool any_key = false;
-    bool waiting_name = false;
+void apply_default(FlaskAutoRule& rule, const FlaskSlotSnapshot& slot) {
+    rule = {};
+    rule.mode = flask_auto_default(slot);
+}
+
+bool FlaskAutomator::follow(FlaskAutoConfig& cfg, const FlaskBarSnapshot& bar) {
+    std::array<std::int32_t, 5> now_id{};
+    std::array<std::string, 5> now_base{};
+    std::array<bool, 5> occupied{};
     for (const auto& slot : bar.slots) {
-        if (!slot.occupied) {
-            continue;
-        }
-        const auto key = flask_auto_key(slot);
-        if (key.empty()) {
-            waiting_name = true;
-            continue;
-        }
-        any_key = true;
-        if (slot.index < 0 || slot.index >= static_cast<int>(legacy_slot.size())) {
+        if (slot.index < 0 || slot.index >= static_cast<int>(occupied.size())) {
             continue;
         }
         const auto i = static_cast<std::size_t>(slot.index);
-        FlaskAutoRule incoming;
-        incoming.mode = flask_auto_sanitize(static_cast<int>(legacy_slot[i]));
-        incoming.threshold =
-            std::clamp(legacy_threshold[i], kFlaskAutoThresholdMin, kFlaskAutoThresholdMax);
-        incoming.retrigger_s =
-            std::clamp(legacy_retrigger[i], kFlaskAutoRetriggerMin, kFlaskAutoRetriggerMax);
-        incoming.near_enemies = legacy_near_enemies;
-        const bool keep = incoming.mode != FlaskAutoMode::Off ||
-                          incoming.threshold != kFlaskAutoThresholdDefault ||
-                          incoming.retrigger_s != kFlaskAutoRetriggerDefault ||
-                          !incoming.near_enemies;
-        auto it = rules.find(key);
-        if (it == rules.end()) {
-            if (keep) {
-                rules.emplace(key, incoming);
-                changed = true;
-                dbg("flask adopt slot=%d key='%s' mode=%d near=%d", slot.index, key.c_str(),
-                    static_cast<int>(incoming.mode), incoming.near_enemies ? 1 : 0);
-            }
+        if (!slot.occupied) {
             continue;
         }
-        if (it->second.mode == FlaskAutoMode::Off && incoming.mode != FlaskAutoMode::Off) {
-            it->second = incoming;
-            changed = true;
-            dbg("flask adopt replace slot=%d key='%s' mode=%d near=%d", slot.index, key.c_str(),
-                static_cast<int>(incoming.mode), incoming.near_enemies ? 1 : 0);
+        const auto base = flask_item_base(slot);
+        // Name missing means the slot is not ready. Id 0 is a real value:
+        // Diamond Flask's game object keeps id 0, and bailing here dropped
+        // the whole bar with no log.
+        if (base.empty()) {
+            static auto next_log = std::chrono::steady_clock::time_point{};
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= next_log) {
+                next_log = now + std::chrono::seconds(2);
+                dbg("flask slot %d unreadable id %d", slot.index + 1,
+                    slot.entity_id);
+            }
+            return false;
         }
+        occupied[i] = true;
+        now_id[i] = slot.entity_id;
+        now_base[i] = base;
     }
-    if (waiting_name || !any_key) {
-        static auto next = std::chrono::steady_clock::time_point{};
-        const auto now = std::chrono::steady_clock::now();
-        if (now >= next) {
-            next = now + std::chrono::seconds(2);
-            dbg("flask adopt waiting names=%d keys=%d", waiting_name ? 1 : 0, any_key ? 1 : 0);
+
+    if (!seen_) {
+        bool changed = false;
+        for (std::size_t i = 0; i < occupied.size(); ++i) {
+            if (!occupied[i] || cfg.known[i]) {
+                continue;
+            }
+            apply_default(cfg.slot[i], bar.slots[i]);
+            cfg.known[i] = true;
+            changed = true;
+            dbg("flask default slot %d base '%s' mode %d", static_cast<int>(i),
+                now_base[i].c_str(), static_cast<int>(cfg.slot[i].mode));
         }
+        track_id_ = now_id;
+        track_base_ = std::move(now_base);
+        seen_ = true;
         return changed;
     }
-    legacy_pending = false;
-    dbg("flask adopt done");
-    return true;
+
+    auto next = cfg.slot;
+    auto next_known = cfg.known;
+    bool changed = false;
+    for (std::size_t i = 0; i < occupied.size(); ++i) {
+        if (!occupied[i]) {
+            continue;
+        }
+        // Id 0 is shared by every unidentified flask, so it is not an identity.
+        // A still-zero id only means "same item" when the base did not change.
+        if (now_id[i] != 0 && now_id[i] == track_id_[i]) {
+            continue;
+        }
+        if (now_id[i] == 0 && track_id_[i] == 0 &&
+            now_base[i] == track_base_[i]) {
+            continue;
+        }
+        int src = -1;
+        for (std::size_t j = 0; j < track_id_.size(); ++j) {
+            if (track_id_[j] != 0 && track_id_[j] == now_id[i]) {
+                src = static_cast<int>(j);
+                break;
+            }
+        }
+        if (src >= 0) {
+            next[i] = cfg.slot[static_cast<std::size_t>(src)];
+            next_known[i] = cfg.known[static_cast<std::size_t>(src)];
+            dbg("flask move %d -> %d mode %d", src, static_cast<int>(i),
+                static_cast<int>(next[i].mode));
+        } else if (now_base[i] != track_base_[i]) {
+            apply_default(next[i], bar.slots[i]);
+            next_known[i] = true;
+            dbg("flask default slot %d base '%s' mode %d", static_cast<int>(i),
+                now_base[i].c_str(), static_cast<int>(next[i].mode));
+        } else {
+            dbg("flask same base slot %d id %d -> %d", static_cast<int>(i), track_id_[i],
+                now_id[i]);
+            continue;
+        }
+        changed = true;
+    }
+    cfg.slot = next;
+    cfg.known = next_known;
+    track_id_ = now_id;
+    track_base_ = std::move(now_base);
+    return changed;
 }
 
 void FlaskAutomator::reset() {
     watch_ = {};
     low_pool_at_ = {};
+    seen_ = false;
+    track_id_ = {};
+    track_base_ = {};
 }
 
 float FlaskAutomator::sample_delay(float sigma_s) {
@@ -254,7 +246,6 @@ std::vector<int> FlaskAutomator::evaluate(const FlaskAutoConfig& cfg, const Flas
                                           std::chrono::steady_clock::time_point now, bool near_hostiles,
                                           const LifeSnapshot* life) {
     std::vector<int> fire;
-    log_flask_rules(cfg, flasks, near_hostiles);
 
     for (std::size_t i = 0; i < flasks.slots.size(); ++i) {
         const auto& slot = flasks.slots[i];
@@ -265,7 +256,7 @@ std::vector<int> FlaskAutomator::evaluate(const FlaskAutoConfig& cfg, const Flas
             w.entity_id = slot.entity_id;
         }
 
-        const auto rule = cfg.rule_for(flask_auto_key(slot));
+        const auto rule = cfg.rule_for_slot(slot);
         const auto mode = rule.mode;
         const bool gated = rule.near_enemies && !near_hostiles;
         if (mode == FlaskAutoMode::Off) {

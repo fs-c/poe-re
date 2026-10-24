@@ -1,6 +1,5 @@
 #include "sim/skill_auto.hpp"
 
-#include "game/log.hpp"
 #include "game/offsets.hpp"
 
 #include <algorithm>
@@ -220,33 +219,6 @@ void rares_note(std::string& note,
     note = buf;
 }
 
-bool skill_diag_due() {
-    static auto next = std::chrono::steady_clock::time_point{};
-    const auto now = std::chrono::steady_clock::now();
-    if (now < next) {
-        return false;
-    }
-    next = now + std::chrono::seconds(2);
-    return true;
-}
-
-void log_skill_rule(bool beat, const SkillSnapshot& skill, const SkillAutoRule& rule,
-                    bool near_hostiles, bool gated) {
-    char line[240];
-    std::snprintf(line, sizeof(line),
-                  "skill '%s' mode=%d near=%d hostiles=%d gated=%d aura=%d",
-                  skill.id_name.c_str(), static_cast<int>(rule.mode),
-                  rule.near_enemies ? 1 : 0, near_hostiles ? 1 : 0, gated ? 1 : 0,
-                  is_toggle_aura(skill) ? 1 : 0);
-    static std::unordered_map<std::string, std::string> last;
-    auto& prev = last[skill.id_name];
-    if (!beat && prev == line) {
-        return;
-    }
-    prev = line;
-    dbg("%s", line);
-}
-
 }  // namespace
 
 void SkillAutomator::reset() {
@@ -275,16 +247,6 @@ std::vector<SkillUseIntent> SkillAutomator::evaluate(
     std::unordered_map<std::string, bool> seen;
     seen.reserve(skills.skills.size());
     const bool near_hostiles = activity.near_hostiles();
-    const bool skill_beat = skill_diag_due();
-    static bool skill_announced = false;
-    if (!skill_announced) {
-        skill_announced = true;
-        dbg("skill diag");
-    }
-    if (skill_beat) {
-        dbg("skill rules=%zu hostiles=%d enemies=%d", cfg.rules.size(), near_hostiles ? 1 : 0,
-            activity.enemy_count);
-    }
     const float min_mana = std::clamp(cfg.min_mana, kSkillAutoMinManaMin,
                                       kSkillAutoMinManaMax);
     const bool low_mana =
@@ -350,7 +312,6 @@ std::vector<SkillUseIntent> SkillAutomator::evaluate(
 
         const bool cooling = now - w.last_fire < kRecastCooldown;
         const bool gated = rule.near_enemies && !near_hostiles;
-        log_skill_rule(skill_beat, skill, rule, near_hostiles, gated);
         const bool wait_anim = cfg.wait_for_animation && skills.using_skill;
         const bool busy =
             !can_use(skill) || cooling || wait_anim || low_mana;

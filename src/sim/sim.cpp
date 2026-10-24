@@ -40,22 +40,12 @@ FlaskAutoConfig Sim::flask_config() const {
 }
 
 void Sim::set_flask_config(FlaskAutoConfig cfg) {
-    for (auto& [key, rule] : cfg.rules) {
-        (void)key;
+    for (auto& rule : cfg.slot) {
         rule.mode = flask_auto_sanitize(static_cast<int>(rule.mode));
         rule.threshold = std::clamp(rule.threshold, kFlaskAutoThresholdMin,
                                     kFlaskAutoThresholdMax);
         rule.retrigger_s = std::clamp(rule.retrigger_s, kFlaskAutoRetriggerMin,
                                       kFlaskAutoRetriggerMax);
-    }
-    for (auto& t : cfg.legacy_threshold) {
-        t = std::clamp(t, kFlaskAutoThresholdMin, kFlaskAutoThresholdMax);
-    }
-    for (auto& r : cfg.legacy_retrigger) {
-        r = std::clamp(r, kFlaskAutoRetriggerMin, kFlaskAutoRetriggerMax);
-    }
-    for (auto& m : cfg.legacy_slot) {
-        m = flask_auto_sanitize(static_cast<int>(m));
     }
     std::lock_guard<std::mutex> lock(mu_);
     flask_auto_ = std::move(cfg);
@@ -214,7 +204,7 @@ void Sim::tick(Actions& actions, const std::function<void()>& request_pause) {
     if (snap.flasks && snap.buffs) {
         {
             std::lock_guard<std::mutex> lock(mu_);
-            if (flask_auto_.adopt_legacy(*snap.flasks)) {
+            if (flask_automator_.follow(flask_auto_, *snap.flasks)) {
                 config_dirty_ = true;
             }
             cfg = flask_auto_;

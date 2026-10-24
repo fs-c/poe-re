@@ -1,6 +1,5 @@
 #include "sim/combat.hpp"
 
-#include "game/log.hpp"
 #include "game/offsets.hpp"
 #include "sim/rf_stand.hpp"
 
@@ -200,12 +199,10 @@ void Combat::reset() {
     next_attack_ = {};
     next_move_ = {};
     attack_issued_ = {};
-    next_log_ = {};
     waiting_attack_ = false;
     saw_attack_ = false;
     ignore_live_ = false;
     step_due_ = false;
-    log_key_ = -1;
     rf_goal_x_ = 0;
     rf_goal_y_ = 0;
     rf_goal_dist_ = kRfGoalFresh;
@@ -308,36 +305,14 @@ CombatAction Combat::keep_range(const CombatConfig& cfg,
         }
         threats.push_back(threat);
     }
-    const auto trace = [&](bool busy) {
-        if (action.engaged) {
-            char count[24];
-            std::snprintf(count, sizeof(count), " · %d",
-                          static_cast<int>(threats.size()));
-            action.note += count;
-        }
-        const int dist =
-            have_focus ? static_cast<int>(std::lround(std::sqrt(
-                             static_cast<float>(focus.dist_sq))))
-                       : -1;
-        const int key = (action.engaged ? 1 : 0) | (action.attack ? 2 : 0) |
-                        (action.move ? 4 : 0) | (busy ? 8 : 0) |
-                        (static_cast<int>(threats.size()) << 4);
-        if (key == log_key_ && !(action.engaged && now >= next_log_)) {
+    const auto note_hostiles = [&]() {
+        if (!action.engaged) {
             return;
         }
-        log_key_ = key;
-        next_log_ = now + std::chrono::seconds(1);
-        poe::dbg(
-            "combat %s hostiles=%d dist=%d attack=%d move=%d busy=%d "
-            "ignore=%d using=%d sid=%d anim=%.2f/%.2f aim=%d,%d at=%d,%d",
-            action.engaged ? "engage" : "idle",
-            static_cast<int>(threats.size()), dist, action.attack ? 1 : 0,
-            action.move ? 1 : 0, busy ? 1 : 0, ignore_live_ ? 1 : 0,
-            skills != nullptr && skills->using_skill ? 1 : 0,
-            skills != nullptr ? static_cast<int>(skills->current_skill_id) : 0,
-            skills != nullptr ? skills->anim_elapsed : 0.0f,
-            skills != nullptr ? skills->anim_duration : 0.0f, action.aim_x,
-            action.aim_y, have_focus ? focus.x : 0, have_focus ? focus.y : 0);
+        char count[24];
+        std::snprintf(count, sizeof(count), " · %d",
+                      static_cast<int>(threats.size()));
+        action.note += count;
     };
     if (!have_focus) {
         orbit_set_ = false;
@@ -347,7 +322,7 @@ CombatAction Combat::keep_range(const CombatConfig& cfg,
             action.note = "keep range";
             append_casting(action, skills);
         }
-        trace(busy);
+        note_hostiles();
         return action;
     }
 
@@ -454,7 +429,7 @@ CombatAction Combat::keep_range(const CombatConfig& cfg,
 
     if (attack_busy(skills, now)) {
         append_casting(action, skills);
-        trace(true);
+        note_hostiles();
         return action;
     }
 
@@ -464,7 +439,7 @@ CombatAction Combat::keep_range(const CombatConfig& cfg,
         side_ = chosen_side;
         next_move_ = now + move_wait;
         step_due_ = false;
-        trace(false);
+        note_hostiles();
         return action;
     }
     if (step_due_) {
@@ -475,12 +450,12 @@ CombatAction Combat::keep_range(const CombatConfig& cfg,
             next_move_ = now + move_wait;
             step_due_ = false;
             action.note += " · step";
-            trace(false);
+            note_hostiles();
             return action;
         }
         if (found && action.move_key != 0) {
             action.note += " · step";
-            trace(false);
+            note_hostiles();
             return action;
         }
         step_due_ = false;
@@ -495,7 +470,7 @@ CombatAction Combat::keep_range(const CombatConfig& cfg,
         attack_issued_ = now;
         step_due_ = cfg.weave;
         action.note += " · attack";
-        trace(false);
+        note_hostiles();
         return action;
     }
     if (move_ready) {
@@ -504,7 +479,7 @@ CombatAction Combat::keep_range(const CombatConfig& cfg,
         side_ = chosen_side;
         next_move_ = now + move_wait;
     }
-    trace(false);
+    note_hostiles();
     return action;
 }
 
@@ -521,37 +496,19 @@ CombatAction Combat::righteous_fire(const CombatConfig& cfg,
 
     const int px = activity.grid_x;
     const int py = activity.grid_y;
-    const auto trace = [&](bool busy, int hostiles, int covered, int dist,
-                           std::int32_t peak, bool heavy) {
-        const int key = (action.engaged ? 1 : 0) | (action.attack ? 2 : 0) |
-                        (action.move ? 4 : 0) | (busy ? 8 : 0) |
-                        (heavy ? 16 : 0) | (covered << 5);
-        if (key == log_key_ && !(action.engaged && now >= next_log_)) {
-            return;
-        }
-        log_key_ = key;
-        next_log_ = now + std::chrono::seconds(1);
-        poe::dbg(
-            "combat rf %s hostiles=%d covered=%d dist=%d peak=%d heavy=%d "
-            "attack=%d move=%d busy=%d aim=%d,%d",
-            action.engaged ? "engage" : "idle", hostiles, covered, dist, peak,
-            heavy ? 1 : 0, action.attack ? 1 : 0, action.move ? 1 : 0,
-            busy ? 1 : 0, action.aim_x, action.aim_y);
-    };
-    const auto hold_cast = [&](int hostiles) {
+    const auto hold_cast = [&]() {
         const bool busy = attack_busy(skills, now);
         if (busy) {
             action.engaged = true;
             action.note = "righteous fire";
             append_casting(action, skills);
         }
-        trace(busy, hostiles, 0, -1, 0, false);
         return action;
     };
 
     // A wall we cannot close on. The coverage walk routes around it.
     if (now < rf_yield_until_) {
-        return hold_cast(0);
+        return hold_cast();
     }
 
     const int engage_sq = kRfEngageCells * kRfEngageCells;
@@ -559,14 +516,10 @@ CombatAction Combat::righteous_fire(const CombatConfig& cfg,
     const int aura_sq = aura * aura;
     std::vector<RfMob> mobs;
     mobs.reserve(activity.map_hostiles.size());
-    std::int32_t peak_life = 0;
     for (const auto& hostile : activity.map_hostiles) {
         const int d = dist_sq(px, py, hostile.grid_x, hostile.grid_y);
         if (d > engage_sq) {
             continue;
-        }
-        if (hostile.life_max > peak_life) {
-            peak_life = hostile.life_max;
         }
         mobs.push_back(RfMob{hostile.grid_x, hostile.grid_y, hostile.life_max});
     }
@@ -576,7 +529,7 @@ CombatAction Combat::righteous_fire(const CombatConfig& cfg,
                       hostiles, aura);
     if (!stand.found) {
         rf_goal_dist_ = kRfGoalFresh;
-        return hold_cast(hostiles);
+        return hold_cast();
     }
 
     const int stand_sq = dist_sq(px, py, stand.x, stand.y);
@@ -609,8 +562,6 @@ CombatAction Combat::righteous_fire(const CombatConfig& cfg,
                 rf_yield_until_ = now + kRfYield;
                 rf_goal_dist_ = kRfGoalFresh;
                 action.note = "righteous fire · blocked";
-                trace(false, hostiles, stand.covered, stand_cells, peak_life,
-                      stand.life >= kHeavyLife);
                 return action;
             }
         }
@@ -649,7 +600,6 @@ CombatAction Combat::righteous_fire(const CombatConfig& cfg,
 
     if (attack_busy(skills, now)) {
         append_casting(action, skills);
-        trace(true, hostiles, stand.covered, stand_cells, peak_life, have_heavy);
         return action;
     }
 
@@ -674,8 +624,6 @@ CombatAction Combat::righteous_fire(const CombatConfig& cfg,
             ignore_live_ = false;
             attack_issued_ = now;
             action.note += " · attack";
-            trace(false, hostiles, stand.covered, stand_cells, peak_life,
-                  true);
             return action;
         }
     }
@@ -685,8 +633,6 @@ CombatAction Combat::righteous_fire(const CombatConfig& cfg,
         if (action.move_key == 0) {
             action.engaged = false;
             action.note = "righteous fire · no Move skill";
-            trace(false, hostiles, stand.covered, stand_cells, peak_life,
-                  have_heavy);
             return action;
         }
         action.has_move = true;
@@ -698,7 +644,6 @@ CombatAction Combat::righteous_fire(const CombatConfig& cfg,
             next_move_ = now + kMoveInterval;
         }
     }
-    trace(false, hostiles, stand.covered, stand_cells, peak_life, have_heavy);
     return action;
 }
 

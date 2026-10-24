@@ -708,8 +708,7 @@ void draw_flask_debug(const std::optional<poe::FlaskBarSnapshot>& flasks,
         }
 
         const bool keep_up =
-            cfg.rule_for(poe::flask_auto_key(slot)).mode ==
-            poe::FlaskAutoMode::KeepUp;
+            cfg.rule_for_slot(slot).mode == poe::FlaskAutoMode::KeepUp;
 
         bool any_same = false;
         float group_remaining =
@@ -724,8 +723,7 @@ void draw_flask_debug(const std::optional<poe::FlaskBarSnapshot>& flasks,
                 continue;
             }
             const bool other_keep_up =
-                cfg.rule_for(poe::flask_auto_key(other)).mode ==
-                poe::FlaskAutoMode::KeepUp;
+                cfg.rule_for_slot(other).mode == poe::FlaskAutoMode::KeepUp;
             if (other.effect_active &&
                 other.effect_remaining > group_remaining) {
                 group_remaining = other.effect_remaining;
@@ -1050,8 +1048,10 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
                           IM_COL32(12, 12, 14, terrain_a));
 
         int step = 1;
-        if (view.zoom < 1.0f) {
-            step = static_cast<int>(1.0f / view.zoom + 0.999f);
+        // A cell smaller than two pixels is drawn as a block, so a full-screen
+        // map does not emit one quad per location cell.
+        if (view.zoom < 2.0f) {
+            step = static_cast<int>(2.0f / view.zoom + 0.999f);
             if (step < 1) {
                 step = 1;
             }
@@ -1079,6 +1079,22 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
         span(reach_x, -reach_y);
         span(reach_x, reach_y);
         span(-reach_x, reach_y);
+        const int view_cells_x =
+            static_cast<int>(std::ceil(max_gx - min_gx)) + 2;
+        const int view_cells_y =
+            static_cast<int>(std::ceil(max_gy - min_gy)) + 2;
+        // Keep the walk fill to a few thousand samples. A full-screen map
+        // otherwise builds one quad per location cell inside Present.
+        constexpr int kMaxAxis = 160;
+        if (view_cells_x > step * kMaxAxis) {
+            step = (view_cells_x + kMaxAxis - 1) / kMaxAxis;
+        }
+        if (view_cells_y > step * kMaxAxis) {
+            step = (view_cells_y + kMaxAxis - 1) / kMaxAxis;
+        }
+        if (step < 1) {
+            step = 1;
+        }
         const int x_first = static_cast<int>(std::floor(min_gx)) - step;
         const int x_last = static_cast<int>(std::ceil(max_gx)) + step;
         const int y_first = static_cast<int>(std::floor(min_gy)) - step;
@@ -1370,9 +1386,6 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
             ImGui::TextDisabled("%zu pois \u00b7 %zu hostiles",
                                 activity.pois.size(),
                                 activity.map_hostiles.size());
-            if (activity.poi_stream_max >= 0) {
-                ImGui::TextDisabled("stream %d", activity.poi_stream_max);
-            }
         }
         ImGui::TextColored(ImVec4(0.86f, 0.31f, 0.86f, 1.0f), "exit");
         ImGui::SameLine();
@@ -1497,19 +1510,14 @@ void draw(const sim::FrameSnapshot& snap,
                     ImGui::ProgressBar(bar, ImVec2(-1.0f, 0.0f), overlay);
                     ImGui::PopStyleColor();
                     auto flask_cfg = sim.flask_config();
-                    const auto flask_key = poe::flask_auto_key(slot);
-                    const auto flask_rule = flask_cfg.rule_for(flask_key);
+                    const auto flask_rule = flask_cfg.rule_for_slot(slot);
                     int mode = poe::flask_auto_combo_index(flask_rule.mode);
                     ImGui::TextUnformatted("Auto");
                     ImGui::SameLine();
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (flask_key.empty()) {
-                        ImGui::BeginDisabled();
-                    }
                     if (ImGui::Combo("##auto", &mode,
                                      poe::kFlaskAutoModeCombo)) {
-                        flask_cfg.set_mode(flask_key,
-                                           poe::flask_auto_from_combo(mode));
+                        flask_cfg.set_mode(slot, poe::flask_auto_from_combo(mode));
                         sim.set_flask_config(flask_cfg);
                         mark_settings_dirty();
                     }
@@ -1518,7 +1526,7 @@ void draw(const sim::FrameSnapshot& snap,
                         bool only_near = flask_rule.near_enemies;
                         if (ImGui::Checkbox("only while near enemies",
                                             &only_near)) {
-                            flask_cfg.set_near_enemies(flask_key, only_near);
+                            flask_cfg.set_near_enemies(slot, only_near);
                             sim.set_flask_config(flask_cfg);
                             mark_settings_dirty();
                         }
@@ -1534,8 +1542,7 @@ void draw(const sim::FrameSnapshot& snap,
                                 "##threshold", &thresh_pct,
                                 poe::kFlaskAutoThresholdMin * 100.0f,
                                 poe::kFlaskAutoThresholdMax * 100.0f, fmt)) {
-                            flask_cfg.set_threshold(flask_key,
-                                                    thresh_pct / 100.0f);
+                            flask_cfg.set_threshold(slot, thresh_pct / 100.0f);
                             sim.set_flask_config(flask_cfg);
                             mark_settings_dirty();
                         }
@@ -1545,14 +1552,10 @@ void draw(const sim::FrameSnapshot& snap,
                                                poe::kFlaskAutoRetriggerMin,
                                                poe::kFlaskAutoRetriggerMax,
                                                "at most every %.2f s")) {
-                            flask_cfg.set_retrigger(flask_key, retrigger);
+                            flask_cfg.set_retrigger(slot, retrigger);
                             sim.set_flask_config(flask_cfg);
                             mark_settings_dirty();
                         }
-                    }
-                    if (flask_key.empty()) {
-                        ImGui::EndDisabled();
-                        ImGui::TextDisabled("flask name unreadable");
                     }
                     ImGui::PopID();
                 }

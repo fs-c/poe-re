@@ -1,6 +1,5 @@
 #include "game/skills.hpp"
 
-#include "game/log.hpp"
 #include "game/offsets.hpp"
 
 #define WIN32_LEAN_AND_MEAN
@@ -311,41 +310,6 @@ bool has_type_id(const std::vector<std::uint32_t>& types, std::uint32_t want) {
     return false;
 }
 
-std::vector<std::uint32_t> read_skill_type_list(const Game& game,
-                                               std::uintptr_t skill) {
-    std::vector<std::uint32_t> out;
-    const auto handle =
-        game.read<std::uintptr_t>(skill + off::kSkillActiveRow);
-    if (!handle || *handle == 0) {
-        return out;
-    }
-    const auto row = game.read<std::uintptr_t>(*handle);
-    if (!row || *row == 0) {
-        return out;
-    }
-    const auto list =
-        game.read<std::uintptr_t>(*row + off::kActiveSkillsTypeList);
-    if (!list || *list == 0) {
-        return out;
-    }
-    const auto count =
-        game.read<std::uint64_t>(*list + off::kActiveSkillTypesCount);
-    const auto begin =
-        game.read<std::uintptr_t>(*list + off::kActiveSkillTypesBegin);
-    if (!count || !begin || *count == 0 || *count > 32) {
-        return out;
-    }
-    out.reserve(static_cast<std::size_t>(*count));
-    for (std::uint64_t i = 0; i < *count; ++i) {
-        const auto id = type_id_from_entry(
-            game, *begin + i * off::kActiveSkillTypeStride);
-        if (id != 0) {
-            out.push_back(id);
-        }
-    }
-    return out;
-}
-
 void classify_skill_types(SkillSnapshot& snap,
                           const std::vector<std::uint32_t>& types) {
     snap.warcry = has_type_id(types, off::kActiveSkillTypeWarcry);
@@ -410,20 +374,6 @@ SkillRowInfo skill_row_info(const Game& game, std::uintptr_t row) {
     info.aura = typed.aura;
     cache.emplace(row, info);
     return info;
-}
-
-std::string format_type_ids(const std::vector<std::uint32_t>& types) {
-    if (types.empty()) {
-        return "-";
-    }
-    std::string out;
-    for (const auto id : types) {
-        if (!out.empty()) {
-            out += ',';
-        }
-        out += std::to_string(id);
-    }
-    return out;
 }
 
 std::optional<SkillSnapshot> read_skill(const Game& game,
@@ -496,43 +446,6 @@ void read_actor_action(const Game& game, std::uintptr_t actor,
         return;
     }
     snap.using_skill = true;
-}
-
-void log_actor_once(const Game& game, std::uintptr_t actor) {
-    static bool once = false;
-    if (once) {
-        return;
-    }
-    once = true;
-    if (actor == 0) {
-        dbg("actor_vt missing");
-        return;
-    }
-    const auto vt = game.read<std::uintptr_t>(actor);
-    dbg("actor_vt actor=%p vt=%p image=%d", reinterpret_cast<void*>(actor),
-        reinterpret_cast<void*>(vt.value_or(0)),
-        vt && game.pointer_in_image(*vt) ? 1 : 0);
-}
-
-void log_skills_once(const Game& game, const SkillsSnapshot& snap) {
-    static bool once = false;
-    if (once) {
-        return;
-    }
-    once = true;
-    dbg("skills source=%s n=%zu actor=%p bound=%p",
-        snap.source != nullptr ? snap.source : "none", snap.skills.size(),
-        reinterpret_cast<void*>(snap.actor),
-        reinterpret_cast<void*>(snap.bound_table));
-    for (const auto& s : snap.skills) {
-        const auto types = format_type_ids(read_skill_type_list(game, s.address));
-        const char* name = !s.id_name.empty()
-                               ? s.id_name.c_str()
-                               : (!s.name.empty() ? s.name.c_str() : "?");
-        dbg("skill_types slot=%d id=%d %s aura=%d warcry=%d types=%s",
-            s.bound_slot, static_cast<int>(s.id), name, s.aura ? 1 : 0,
-            s.warcry ? 1 : 0, types.c_str());
-    }
 }
 
 bool has_skill_manager(const Game& game, std::uintptr_t actor) {
@@ -644,7 +557,6 @@ std::optional<SkillsSnapshot> read_skills(const Game& game,
     const auto actor = get_component(game, player_handle, Component::Actor);
     if (actor && *actor != 0) {
         snap.actor = *actor;
-        log_actor_once(game, *actor);
         read_actor_action(game, *actor, snap);
         if (snap.using_skill) {
             if (const auto animated =
@@ -661,8 +573,6 @@ std::optional<SkillsSnapshot> read_skills(const Game& game,
                 }
             }
         }
-    } else {
-        log_actor_once(game, 0);
     }
 
     snap.skills.reserve(off::kBoundSkillSlots);
@@ -727,7 +637,6 @@ std::optional<SkillsSnapshot> read_skills(const Game& game,
     if (snap.skills.empty() && snap.actor == 0 && snap.bound_table == 0) {
         return std::nullopt;
     }
-    log_skills_once(game, snap);
     return snap;
 }
 

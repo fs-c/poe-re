@@ -87,7 +87,6 @@ struct MapPoi {
 // that the object is no longer one. An id in neither list was not streamed.
 struct EntityScan {
     bool complete = false;
-    bool sleep_seen = false;
     std::vector<std::int32_t> ids;
     std::vector<std::int32_t> poi_ids;
 };
@@ -152,10 +151,6 @@ struct ActivitySnapshot {
     // Live POIs plus ones remembered for this area. Dropped on area change,
     // or when that entity id is still streamed and is no longer a POI.
     std::vector<MapPoi> pois;
-    // Farthest location-cell distance at which a POI first appeared after
-    // this area had settled. -1 until one does. POIs already present at
-    // entry are not samples.
-    int poi_stream_max = -1;
     std::shared_ptr<const WalkMap> walk;
 
     [[nodiscard]] bool near_hostiles() const {
@@ -203,20 +198,13 @@ class ActivityTracker {
     void refresh_walk(const Game& game,
                       std::uintptr_t session,
                       std::chrono::steady_clock::time_point now);
-    void remember_pois(ActivitySnapshot& snap,
-                       const EntityScan* scan,
-                       std::uintptr_t area,
-                       std::chrono::steady_clock::time_point now);
+    void remember_pois(ActivitySnapshot& snap, const EntityScan* scan,
+                       std::uintptr_t area);
 
     ActivitySnapshot last_{};
     std::vector<MapPoi> poi_cache_;
     std::unordered_map<std::int32_t, PoiClass> poi_class_;
     std::uintptr_t poi_area_ = 0;
-    // POIs that arrive with the instance are not a radius sample. Measuring
-    // starts once the area has been up long enough for that burst to land.
-    std::chrono::steady_clock::time_point poi_settle_until_{};
-    bool poi_measuring_ = false;
-    int poi_stream_max_ = -1;
     std::chrono::steady_clock::time_point next_{};
     std::chrono::steady_clock::time_point map_next_{};
     std::chrono::steady_clock::time_point walk_next_{};

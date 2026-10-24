@@ -204,14 +204,12 @@ class Combat {
     std::chrono::steady_clock::time_point next_attack_{};
     std::chrono::steady_clock::time_point next_move_{};
     std::chrono::steady_clock::time_point attack_issued_{};
-    std::chrono::steady_clock::time_point next_log_{};
     bool waiting_attack_ = false;
     bool saw_attack_ = false;
     // CurrentAction outlived one swing. Ignore UsingAbility until it drops,
     // otherwise a channel that is never destroyed holds combat forever.
     bool ignore_live_ = false;
     bool step_due_ = false;
-    int log_key_ = -1;
     // Righteous fire: last cell we tried to reach, and how far we were.
     // A goal we cannot close on yields the coverage walk so a wall does not
     // hold it. 0x7fffffff means there is no goal yet.

@@ -57,12 +57,14 @@ struct SavedSkillRule {
 
 struct SavedFlaskRule {
     std::string id;
+    std::string base;
     int mode = 0;
     float threshold = kFlaskAutoThresholdDefault;
     float retrigger = kFlaskAutoRetriggerDefault;
     bool only_near = true;
     bool near_set = false;
     bool has_id = false;
+    bool has_mode = false;
 };
 
 std::array<SavedSkillRule, kMaxSavedSkills> g_saved_skills{};
@@ -308,42 +310,47 @@ void read_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
         saved.has_id = !saved.id.empty();
         return;
     }
+    if (std::strncmp(slot_end, "Base=", 5) == 0) {
+        saved.base = slot_end + 5;
+        while (!saved.base.empty() &&
+               (saved.base.back() == '\r' || saved.base.back() == ' ')) {
+            saved.base.pop_back();
+        }
+        return;
+    }
     if (std::strncmp(slot_end, "Mode=", 5) == 0 && parse_int(slot_end + 5, &v)) {
         saved.mode = v;
+        saved.has_mode = true;
         return;
     }
     if (std::strncmp(slot_end, "Near=", 5) == 0 && parse_int(slot_end + 5, &v)) {
         saved.only_near = v != 0;
         saved.near_set = true;
+        saved.has_mode = true;
         return;
     }
     if (std::strncmp(slot_end, "Threshold=", 10) == 0 &&
         parse_float(slot_end + 10, &f)) {
         saved.threshold =
             std::clamp(f, kFlaskAutoThresholdMin, kFlaskAutoThresholdMax);
-        if (slot <= 4) {
-            g_loaded.flask.legacy_threshold[i] = saved.threshold;
-        }
+        saved.has_mode = true;
         return;
     }
     if (std::strncmp(slot_end, "Retrigger=", 10) == 0 &&
         parse_float(slot_end + 10, &f)) {
         saved.retrigger =
             std::clamp(f, kFlaskAutoRetriggerMin, kFlaskAutoRetriggerMax);
-        if (slot <= 4) {
-            g_loaded.flask.legacy_retrigger[i] = saved.retrigger;
-        }
+        saved.has_mode = true;
         return;
     }
     if (*slot_end == '=' && slot <= 4 && parse_int(slot_end + 1, &v)) {
-        g_loaded.flask.legacy_slot[i] = flask_auto_sanitize(v);
-        g_loaded.flask.legacy_pending = true;
+        saved.mode = v;
+        saved.has_mode = true;
     }
 }
 
 void apply_all(ImGuiContext*, ImGuiSettingsHandler*) {
     g_loaded.skill.rules.clear();
-    g_loaded.flask.rules.clear();
     for (const auto& slot : g_saved_skills) {
         if (slot.id.empty()) {
             continue;
@@ -362,28 +369,32 @@ void apply_all(ImGuiContext*, ImGuiSettingsHandler*) {
         }
         g_loaded.skill.rules[slot.id] = rule;
     }
-    for (const auto& slot : g_saved_flasks) {
-        if (!slot.has_id || slot.id.empty()) {
-            continue;
+    bool flask_keyed = false;
+    for (const auto& saved : g_saved_flasks) {
+        if (saved.has_id) {
+            flask_keyed = true;
+            break;
         }
-        FlaskAutoRule rule;
-        rule.mode = flask_auto_sanitize(slot.mode);
-        rule.threshold = std::clamp(slot.threshold, kFlaskAutoThresholdMin,
-                                    kFlaskAutoThresholdMax);
-        rule.retrigger_s = std::clamp(slot.retrigger, kFlaskAutoRetriggerMin,
-                                      kFlaskAutoRetriggerMax);
-        rule.near_enemies =
-            slot.near_set ? slot.only_near : g_saved_require_activity;
-        if (rule.mode == FlaskAutoMode::Off &&
-            rule.threshold == kFlaskAutoThresholdDefault &&
-            rule.retrigger_s == kFlaskAutoRetriggerDefault &&
-            rule.near_enemies) {
-            continue;
-        }
-        g_loaded.flask.rules[slot.id] = rule;
     }
-    if (g_loaded.flask.legacy_pending) {
-        g_loaded.flask.legacy_near_enemies = g_saved_require_activity;
+    // Id-keyed lines are not slot rules (one line was shared by every flask
+    // of that base). Leave those slots unknown so each flask gets its own
+    // type default.
+    if (!flask_keyed) {
+        for (int n = 0; n < static_cast<int>(g_loaded.flask.slot.size()); ++n) {
+            const auto& saved = g_saved_flasks[static_cast<std::size_t>(n)];
+            if (!saved.has_mode) {
+                continue;
+            }
+            auto& rule = g_loaded.flask.slot[static_cast<std::size_t>(n)];
+            rule.mode = flask_auto_sanitize(saved.mode);
+            rule.threshold = std::clamp(saved.threshold, kFlaskAutoThresholdMin,
+                                        kFlaskAutoThresholdMax);
+            rule.retrigger_s = std::clamp(saved.retrigger, kFlaskAutoRetriggerMin,
+                                          kFlaskAutoRetriggerMax);
+            rule.near_enemies =
+                saved.near_set ? saved.only_near : g_saved_require_activity;
+            g_loaded.flask.known[static_cast<std::size_t>(n)] = true;
+        }
     }
     if (g_visible != nullptr) {
         *g_visible = g_loaded.visible;
@@ -451,39 +462,11 @@ void write_all(ImGuiContext*,
     buf->appendf("DetonateMines=%d\n", s.skill.detonate_mines ? 1 : 0);
     buf->appendf("MinManaEnabled=%d\n", s.skill.require_min_mana ? 1 : 0);
     buf->appendf("MinManaThreshold=%.4f\n", s.skill.min_mana);
-    if (s.flask.legacy_pending) {
-        buf->appendf("RequireActivity=%d\n",
-                     s.flask.legacy_near_enemies ? 1 : 0);
-        for (int i = 0; i < 5; ++i) {
-            const auto n = static_cast<std::size_t>(i);
-            buf->appendf("Flask%d=%d\n", i, static_cast<int>(s.flask.legacy_slot[n]));
-            buf->appendf("Flask%dThreshold=%.4f\n", i, s.flask.legacy_threshold[n]);
-            buf->appendf("Flask%dRetrigger=%.4f\n", i, s.flask.legacy_retrigger[n]);
-        }
-    }
-    std::vector<std::pair<std::string, FlaskAutoRule>> flasks;
-    flasks.reserve(s.flask.rules.size());
-    for (const auto& [id, rule] : s.flask.rules) {
-        if (id.empty()) {
+    for (int i = 0; i < static_cast<int>(s.flask.slot.size()); ++i) {
+        if (!s.flask.known[static_cast<std::size_t>(i)]) {
             continue;
         }
-        const auto mode = flask_auto_sanitize(static_cast<int>(rule.mode));
-        if (mode == FlaskAutoMode::Off &&
-            rule.threshold == kFlaskAutoThresholdDefault &&
-            rule.retrigger_s == kFlaskAutoRetriggerDefault &&
-            rule.near_enemies) {
-            continue;
-        }
-        flasks.emplace_back(id, rule);
-    }
-    std::sort(flasks.begin(), flasks.end(),
-              [](const auto& a, const auto& b) { return a.first < b.first; });
-    const int flask_n = static_cast<int>(flasks.size());
-    const int flask_count =
-        flask_n < kMaxSavedFlasks ? flask_n : kMaxSavedFlasks;
-    for (int i = 0; i < flask_count; ++i) {
-        const auto& [id, rule] = flasks[static_cast<std::size_t>(i)];
-        buf->appendf("Flask%dId=%s\n", i, id.c_str());
+        const auto& rule = s.flask.slot[static_cast<std::size_t>(i)];
         buf->appendf("Flask%dMode=%d\n", i, static_cast<int>(rule.mode));
         buf->appendf("Flask%dThreshold=%.4f\n", i, rule.threshold);
         buf->appendf("Flask%dRetrigger=%.4f\n", i, rule.retrigger_s);

@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <queue>
 #include <vector>
 
 namespace poe::sim {
@@ -12,9 +11,6 @@ inline constexpr int kExploreCoarse = 8;
 inline constexpr int kPoiDistance = 175;
 inline constexpr int kPoiDistanceMin = 32;
 inline constexpr int kPoiDistanceMax = 480;
-// Coarse block used when picking where to stand. Stops themselves are spaced
-// by the coverage disk, not by this block.
-inline constexpr int kExploreStamp = 64;
 inline constexpr int kExploreClickCap = 96;
 inline constexpr int kExploreArrive = 14;
 
@@ -26,40 +22,37 @@ struct GridPoint {
 // Fine-grid predicate. Out-of-range cells are closed.
 using CellOpenFn = bool (*)(const void* ctx, int x, int y);
 
-struct PlanViewpoint {
-    int cell = -1;
-    GridPoint at{};
-    // Index on the tour polyline. Negative until the tour visits this cell.
-    int path_index = -1;
-};
+// True when the straight segment from the center of (x0, y0) to the center
+// of (x1, y1) touches only open cells. The starting cell itself is not
+// required to be open. A corner graze counts as a hit.
+bool line_walkable(int x0, int y0, int x1, int y1, CellOpenFn open, const void* ctx);
 
-// True when every cell the segment crosses, expanded by `clearance`, is open.
-bool line_walkable(int x0, int y0, int x1, int y1, int clearance,
-                   CellOpenFn open, const void* ctx);
+// Furthest point along `path` from `cursor` that is still a straight walk
+// from `from` and within `cap` cells. The walk stops where the route comes
+// back onto ground it already covered, so a later retrace is not the click.
+// A bend into new ground stays on the click. `cursor` advances only along
+// the route already reached. Never returns a point whose segment crosses a
+// closed cell.
+bool choose_click(const std::vector<GridPoint>& path, GridPoint from, int cap,
+                  CellOpenFn open, const void* ctx, GridPoint* click, int* index,
+                  int* cursor = nullptr);
 
-// Click the furthest tour vertex that is still a straight walk from `from`
-// and that stays on the current straight stretch. A right-angle bend is not
-// cut: the click stops at the corner until the character reaches it.
-// `progress` advances only while the polyline gets closer, so a later visit
-// to the same junction does not skip the branch in between.
-bool choose_click(const std::vector<GridPoint>& path, int cursor, GridPoint from,
-                  int cap, CellOpenFn open, const void* ctx, GridPoint* click,
-                  int* progress);
-
-// Coverage tour over the walk grid. One search is spread across step() calls.
-// At each junction the shorter side branches are walked first; the tour does
-// not return from the longest branch.
-class TourSearch {
+// Walk grid plus a route that covers the reachable floor.
+// The route is a chain of open fine cells, so each step is a straight walk.
+// Each visit stamps a coverage disk. The route keeps going to the nearest
+// floor the disks have not reached, until every reachable cell is covered.
+// Coverage is a disk of `set_coverage` cells around where the player has stood.
+class ExploreMap {
    public:
     void clear();
     void set_coverage(int cells);
     void set_map(int width, int height, CellOpenFn open, const void* ctx);
-    // `covered` and `blocked` are coarse masks, size cell_count(), or null.
-    void begin(const std::uint8_t* covered, const std::uint8_t* blocked,
-               int start_x, int start_y);
-    // Returns true once the tour is ready, the map is already covered, or
-    // there is no route.
-    bool step(int budget);
+    // Starts a search for a route that covers the reachable floor.
+    void begin(const std::uint8_t* covered, int start_x, int start_y, CellOpenFn open,
+               const void* ctx);
+    // Continues that search. One call expands at most `budget` coarse cells,
+    // so a large area does not stall the game tick.
+    void step(int budget, CellOpenFn open, const void* ctx);
 
     [[nodiscard]] bool searching() const { return phase_ == Phase::Search; }
     [[nodiscard]] bool ready() const { return phase_ == Phase::Ready; }
@@ -69,74 +62,47 @@ class TourSearch {
     [[nodiscard]] int height_c() const { return height_c_; }
     [[nodiscard]] int cell_count() const { return width_c_ * height_c_; }
     [[nodiscard]] const std::vector<GridPoint>& path() const { return path_; }
-    [[nodiscard]] const std::vector<std::uint8_t>& walkable() const {
-        return walkable_;
-    }
-    [[nodiscard]] const std::vector<PlanViewpoint>& viewpoints() const {
-        return viewpoints_;
-    }
+    [[nodiscard]] const std::vector<std::uint8_t>& walkable() const { return walkable_; }
+    // Coarse index of the cell the current route is walking to. -1 if none.
+    [[nodiscard]] int goal() const { return goal_; }
 
     void mark_covered(int px, int py, std::uint8_t* covered) const;
-    [[nodiscard]] bool disk_covered(const PlanViewpoint& vp,
-                                    const std::uint8_t* covered,
-                                    const std::uint8_t* blocked) const;
-    [[nodiscard]] bool missed_behind(int cursor, int px, int py,
-                                     const std::uint8_t* covered,
-                                     const std::uint8_t* blocked) const;
-    [[nodiscard]] bool reachable_done(const std::uint8_t* covered,
-                                      const std::uint8_t* blocked) const;
 
    private:
     enum class Phase { Idle, Search, Ready, Clear, NoRoute };
 
-    struct Edge {
-        int to = 0;
-        int cost = 0;
-        std::vector<int> cells;
-    };
-    struct Item {
-        int g = 0;
-        int idx = 0;
-    };
-    struct ItemOrder {
-        bool operator()(const Item& a, const Item& b) const {
-            if (a.g != b.g) {
-                return a.g > b.g;
-            }
-            return a.idx > b.idx;
-        }
+    struct Came {
+        std::int32_t parent = -1;
+        std::uint8_t entry_lx = 0;
+        std::uint8_t entry_ly = 0;
+        std::uint8_t from_lx = 0;
+        std::uint8_t from_ly = 0;
     };
 
-    void build_clearance();
-    void build_viewpoints(const std::uint8_t* covered);
-    void connect_city(int city, int from_city, int cost, std::vector<int> cells);
-    void relax(int idx);
-    int measure(int city);
-    void note_cell(int cell);
-    void append_cells(const std::vector<int>& cells, bool reverse);
-    void walk(int city, bool must_return);
-    void build_tour();
+    // Walks one leg onto `target` and stamps coverage along it.
+    // False leaves the search in NoRoute.
+    bool extend_leg(int target, CellOpenFn open, const void* ctx);
+    void finish_route(CellOpenFn open, const void* ctx);
 
     Phase phase_ = Phase::Idle;
     int coverage_ = kPoiDistance;
     int width_c_ = 0;
     int height_c_ = 0;
+    int goal_ = -1;
+    bool leg_ = false;
+    int gen_ = 0;
+    std::size_t queue_head_ = 0;
+    int cur_cell_ = -1;
+    int last_goal_ = -1;
+    GridPoint cur_{};
     std::vector<std::uint8_t> walkable_;
-    std::vector<std::uint8_t> clearance_;
+    // Open fine cells in each coarse block, bit (ly * 8 + lx).
+    std::vector<std::uint64_t> open_;
+    std::vector<std::uint8_t> planned_;
+    std::vector<Came> came_;
+    std::vector<int> generation_;
+    std::vector<int> queue_;
     std::vector<GridPoint> fine_;
-    std::vector<std::uint8_t> blocked_;
-    std::vector<PlanViewpoint> viewpoints_;
-    std::vector<int> vp_at_;
-    std::vector<int> city_cell_;
-    std::vector<int> city_of_;
-    std::vector<std::vector<Edge>> children_;
-    std::vector<int> sub_;
-    std::vector<int> g_;
-    std::vector<int> parent_;
-    std::vector<int> tree_src_;
-    std::vector<std::uint8_t> city_in_;
-    int connected_ = 0;
-    std::priority_queue<Item, std::vector<Item>, ItemOrder> open_;
     std::vector<GridPoint> path_;
 };
 

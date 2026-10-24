@@ -1,16 +1,13 @@
 #include "game/activity.hpp"
 
 #include "game/buffs.hpp"
-#include "game/log.hpp"
 #include "game/offsets.hpp"
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -23,8 +20,6 @@ constexpr float kMoveThreshold = 1.5f;
 constexpr auto kSampleInterval = std::chrono::milliseconds(80);
 constexpr auto kMapInterval = std::chrono::milliseconds(1000);
 constexpr auto kWalkRefresh = std::chrono::milliseconds(5000);
-// POIs that arrive with the instance are not a stream-radius sample.
-constexpr auto kPoiStreamSettle = std::chrono::seconds(3);
 
 #pragma pack(push, 1)
 struct MapNode {
@@ -395,55 +390,6 @@ bool attackable(const Game& game, std::uintptr_t targetable) {
     return hidden && *hidden == 0;
 }
 
-// In-range living hostiles that failed attackable(), plus rares and uniques.
-// +48 is 24 bytes at Targetable+0x48, so +0x50 is byte 8 and +0x5A is byte 18.
-struct AttackProbe {
-    std::int32_t id = 0;
-    std::uint8_t rarity = 0;
-    std::uint8_t flags = 0;
-    bool has_tgt = false;
-    bool ok = false;
-    std::uint8_t raw[24]{};
-};
-
-void log_attack_probes(int enemies, int rejected, int no_tgt,
-                       const AttackProbe* probes, int n) {
-    static bool announced = false;
-    if (!announced) {
-        announced = true;
-        dbg("activity diag");
-    }
-    const auto now = std::chrono::steady_clock::now();
-    static auto next = std::chrono::steady_clock::time_point{};
-    static int last_enemies = -1;
-    static int last_rejected = -1;
-    static int last_no_tgt = -1;
-    const bool changed = enemies != last_enemies || rejected != last_rejected ||
-                         no_tgt != last_no_tgt;
-    const bool due = now >= next;
-    const bool interesting = enemies > 0 || rejected > 0;
-    if (!changed && !(due && interesting)) {
-        return;
-    }
-    last_enemies = enemies;
-    last_rejected = rejected;
-    last_no_tgt = no_tgt;
-    next = now + std::chrono::seconds(2);
-    dbg("activity enemies=%d rejected=%d no_tgt=%d", enemies, rejected, no_tgt);
-    for (int i = 0; i < n; ++i) {
-        const auto& p = probes[i];
-        char hex[49];
-        for (int b = 0; b < 24; ++b) {
-            std::snprintf(hex + b * 2, 3, "%02x", p.raw[b]);
-        }
-        const unsigned plus50 = p.has_tgt ? p.raw[8] : 0;
-        const unsigned plus5a = p.has_tgt ? p.raw[0x12] : 0;
-        dbg("activity id=%d r=%u ok=%d tgt=%d flags=%02x +50=%02x +5a=%02x +48=%s",
-            p.id, static_cast<unsigned>(p.rarity), p.ok ? 1 : 0, p.has_tgt ? 1 : 0,
-            p.flags, plus50, plus5a, hex);
-    }
-}
-
 std::uint8_t rarity_at(const Game& game, std::uintptr_t omp) {
     if (omp == 0) {
         return 0;
@@ -595,11 +541,6 @@ ActivitySnapshot read_activity(
         return snap;
     }
 
-    std::array<AttackProbe, 12> probes{};
-    int probe_n = 0;
-    int rejected = 0;
-    int no_tgt = 0;
-
     const auto head_node = read_node(game, *head);
     auto node_addr = head_node ? head_node->left : 0;
     auto node = read_node(game, node_addr);
@@ -679,32 +620,6 @@ ActivitySnapshot read_activity(
         const bool ok = attackable(game, tgt);
         const auto rarity =
             rarity_at(game, comps.get(Component::ObjectMagicProperties));
-        if (in_range) {
-            if (!ok) {
-                ++rejected;
-            }
-            if (tgt == 0) {
-                ++no_tgt;
-            }
-            if ((!ok || rarity >= kRarityRare) &&
-                probe_n < static_cast<int>(probes.size())) {
-                auto& p = probes[static_cast<std::size_t>(probe_n++)];
-                p.rarity = rarity;
-                p.has_tgt = tgt != 0;
-                p.ok = ok;
-                if (const auto id = game.read<std::int32_t>(
-                        handle->game_object + off::kGameObjectId)) {
-                    p.id = *id;
-                }
-                if (const auto flag = game.read<std::uint8_t>(
-                        handle->address + off::kGameObjectFlags)) {
-                    p.flags = *flag;
-                }
-                if (tgt != 0) {
-                    game.read(tgt + 0x48, p.raw, sizeof(p.raw));
-                }
-            }
-        }
         if (!ok) {
             continue;
         }
@@ -773,9 +688,6 @@ ActivitySnapshot read_activity(
             game.read<std::uint64_t>(manager + off::kEntityMgrSleepSize);
         if (sleep_head && sleep_size && plausible_ptr(*sleep_head) &&
             *sleep_size <= static_cast<std::uint64_t>(kMaxSleep)) {
-            if (scan != nullptr) {
-                scan->sleep_seen = true;
-            }
             if (*sleep_size > 0) {
                 const auto sleep_head_node = read_node(game, *sleep_head);
                 auto sleep_addr = sleep_head_node ? sleep_head_node->left : 0;
@@ -823,8 +735,6 @@ ActivitySnapshot read_activity(
         }
     }
 
-    log_attack_probes(snap.enemy_count, rejected, no_tgt, probes.data(), probe_n);
-
     snap.valid = true;
     if (scan != nullptr) {
         scan->complete = true;
@@ -845,9 +755,6 @@ void ActivityTracker::reset() {
     poi_cache_.clear();
     poi_class_.clear();
     poi_area_ = 0;
-    poi_settle_until_ = {};
-    poi_measuring_ = false;
-    poi_stream_max_ = -1;
 }
 
 std::uintptr_t read_session_area(const Game& game, std::uintptr_t session) {
@@ -885,72 +792,11 @@ void ActivityTracker::refresh_walk(
     }
 }
 
-namespace {
-
-const char* poi_kind_name(MapPoiKind kind) {
-    switch (kind) {
-    case MapPoiKind::Exit:
-        return "exit";
-    case MapPoiKind::Strongbox:
-        return "strongbox";
-    case MapPoiKind::Shrine:
-        return "shrine";
-    case MapPoiKind::Stash:
-        return "stash";
-    case MapPoiKind::Boss:
-        return "boss";
-    case MapPoiKind::Essence:
-        return "essence";
-    case MapPoiKind::Breach:
-        return "breach";
-    case MapPoiKind::Harvest:
-        return "harvest";
-    case MapPoiKind::Expedition:
-        return "expedition";
-    case MapPoiKind::Ritual:
-        return "ritual";
-    case MapPoiKind::Legion:
-        return "legion";
-    case MapPoiKind::Blight:
-        return "blight";
-    case MapPoiKind::Abyss:
-        return "abyss";
-    case MapPoiKind::Delirium:
-        return "delirium";
-    case MapPoiKind::Incursion:
-        return "incursion";
-    case MapPoiKind::Heist:
-        return "heist";
-    }
-    return "poi";
-}
-
-int grid_dist(std::int32_t ax, std::int32_t ay, std::int32_t bx,
-              std::int32_t by) {
-    const auto dx = static_cast<long long>(ax) - bx;
-    const auto dy = static_cast<long long>(ay) - by;
-    return static_cast<int>(std::lround(
-        std::sqrt(static_cast<double>(dx * dx + dy * dy))));
-}
-
-int grid_cheb(std::int32_t ax, std::int32_t ay, std::int32_t bx,
-              std::int32_t by) {
-    return (std::max)(std::abs(ax - bx), std::abs(ay - by));
-}
-
-}  // namespace
-
-void ActivityTracker::remember_pois(
-    ActivitySnapshot& snap,
-    const EntityScan* scan,
-    std::uintptr_t area,
-    std::chrono::steady_clock::time_point now) {
+void ActivityTracker::remember_pois(ActivitySnapshot& snap, const EntityScan* scan,
+                                    std::uintptr_t area) {
     if (area != poi_area_) {
         poi_cache_.clear();
         poi_area_ = area;
-        poi_measuring_ = false;
-        poi_stream_max_ = -1;
-        poi_settle_until_ = now + kPoiStreamSettle;
     }
     if (scan != nullptr && scan->complete) {
         const std::unordered_set<std::int32_t> seen(scan->ids.begin(),
@@ -961,7 +807,6 @@ void ActivityTracker::remember_pois(
             return poi.entity_id != 0 && seen.contains(poi.entity_id) &&
                    !live.contains(poi.entity_id);
         });
-        const bool sample = poi_measuring_ && scan->sleep_seen && snap.valid;
         for (const auto& poi : snap.pois) {
             auto it = poi_cache_.end();
             if (poi.entity_id != 0) {
@@ -980,58 +825,16 @@ void ActivityTracker::remember_pois(
                     });
             }
             if (it != poi_cache_.end()) {
-                const int shift =
-                    grid_cheb(it->grid_x, it->grid_y, poi.grid_x, poi.grid_y);
-                const auto was_x = it->grid_x;
-                const auto was_y = it->grid_y;
                 *it = poi;
-                if (shift > 2 && snap.valid) {
-                    dbg("poi stream %s move dist=%d cheb=%d poi=%d,%d "
-                        "was=%d,%d you=%d,%d id=%d",
-                        poi_kind_name(poi.kind),
-                        grid_dist(poi.grid_x, poi.grid_y, snap.grid_x,
-                                  snap.grid_y),
-                        grid_cheb(poi.grid_x, poi.grid_y, snap.grid_x,
-                                  snap.grid_y),
-                        poi.grid_x, poi.grid_y, was_x, was_y, snap.grid_x,
-                        snap.grid_y, poi.entity_id);
-                }
                 continue;
             }
             if (poi_cache_.size() >= static_cast<std::size_t>(kMaxCachedPois)) {
                 continue;
             }
             poi_cache_.push_back(poi);
-            if (!snap.valid) {
-                continue;
-            }
-            const int dist = grid_dist(poi.grid_x, poi.grid_y, snap.grid_x,
-                                       snap.grid_y);
-            const int cheb = grid_cheb(poi.grid_x, poi.grid_y, snap.grid_x,
-                                       snap.grid_y);
-            if (!sample) {
-                dbg("poi stream %s present dist=%d cheb=%d poi=%d,%d "
-                    "you=%d,%d id=%d",
-                    poi_kind_name(poi.kind), dist, cheb, poi.grid_x, poi.grid_y,
-                    snap.grid_x, snap.grid_y, poi.entity_id);
-                continue;
-            }
-            if (dist > poi_stream_max_) {
-                poi_stream_max_ = dist;
-            }
-            dbg("poi stream %s dist=%d cheb=%d max=%d poi=%d,%d you=%d,%d id=%d",
-                poi_kind_name(poi.kind), dist, cheb, poi_stream_max_,
-                poi.grid_x, poi.grid_y, snap.grid_x, snap.grid_y,
-                poi.entity_id);
-        }
-        if (!poi_measuring_ && now >= poi_settle_until_ && scan->sleep_seen) {
-            poi_measuring_ = true;
-            dbg("poi stream baseline n=%d",
-                static_cast<int>(poi_cache_.size()));
         }
     }
     snap.pois = poi_cache_;
-    snap.poi_stream_max = poi_stream_max_;
 }
 
 ActivitySnapshot ActivityTracker::update(
@@ -1090,7 +893,7 @@ ActivitySnapshot ActivityTracker::update(
     if (map_due && snap.valid) {
         map_next_ = now + kMapInterval;
     }
-    remember_pois(snap, map_due ? &scan : nullptr, area, now);
+    remember_pois(snap, map_due ? &scan : nullptr, area);
     last_ = std::move(snap);
     return last_;
 }

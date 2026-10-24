@@ -1,6 +1,7 @@
 #include "sim/explore_plan.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <utility>
 #include <vector>
@@ -8,11 +9,11 @@
 namespace poe::sim {
 namespace {
 
-constexpr int kInf = 0x3fffffff;
-constexpr int kClearCap = 32;
-constexpr int kSnap = 16;
+static_assert(kExploreCoarse == 8, "coarse cell mask is 8x8");
 
-static_assert(kExploreStamp % kExploreCoarse == 0, "stamp aligns to coarse cells");
+constexpr int kSnap = 48;
+constexpr int kDx[4] = {1, -1, 0, 0};
+constexpr int kDy[4] = {0, 0, 1, -1};
 
 int dist_sq(int ax, int ay, int bx, int by) {
     const long long dx = static_cast<long long>(ax) - bx;
@@ -62,307 +63,546 @@ void for_disk(int width_c, int height_c, int px, int py, int coverage, Fn&& fn) 
     }
 }
 
-int progress_along(const std::vector<GridPoint>& path, int cursor, GridPoint from) {
-    if (path.empty()) {
-        return 0;
+// Visits every cell the center-to-center segment enters after the start.
+// Corner touches visit both side cells and reject the segment when either is
+// closed. `fn` sees only the cells the line steps into; returning false stops
+// on a still-clear prefix (used to clamp a click).
+template <typename Fn>
+bool for_each_entered(int x0, int y0, int x1, int y1, CellOpenFn open, const void* ctx,
+                      Fn&& fn) {
+    if (open == nullptr) {
+        return false;
     }
-    int i = cursor;
-    if (i < 0) {
-        i = 0;
-    }
-    if (i >= static_cast<int>(path.size())) {
-        i = static_cast<int>(path.size()) - 1;
-    }
-    int d = dist_sq(from.x, from.y, path[static_cast<std::size_t>(i)].x,
-                    path[static_cast<std::size_t>(i)].y);
-    while (i + 1 < static_cast<int>(path.size())) {
-        const auto& next = path[static_cast<std::size_t>(i + 1)];
-        const int dn = dist_sq(from.x, from.y, next.x, next.y);
-        if (dn > d) {
-            break;
-        }
-        d = dn;
-        ++i;
-    }
-    return i;
-}
-
-int dist_sq_to_segment(GridPoint a, GridPoint b, GridPoint p) {
-    const long long abx = static_cast<long long>(b.x) - a.x;
-    const long long aby = static_cast<long long>(b.y) - a.y;
-    const long long apx = static_cast<long long>(p.x) - a.x;
-    const long long apy = static_cast<long long>(p.y) - a.y;
-    const long long ab2 = abx * abx + aby * aby;
-    if (ab2 <= 0) {
-        return dist_sq(a.x, a.y, p.x, p.y);
-    }
-    const long long dot = apx * abx + apy * aby;
-    if (dot <= 0) {
-        return dist_sq(a.x, a.y, p.x, p.y);
-    }
-    if (dot >= ab2) {
-        return dist_sq(b.x, b.y, p.x, p.y);
-    }
-    const long long cross = apx * aby - apy * abx;
-    const long long num = cross < 0 ? -cross : cross;
-    const long long sq = num * num;
-    return static_cast<int>((sq + ab2 - 1) / ab2);
-}
-
-// Path vertices between the two ends must sit on that chord. A bend fails
-// this, so the click cannot skip across a corner.
-bool stretch_straight(const std::vector<GridPoint>& path, int a, int b) {
-    if (b <= a + 1) {
+    if (x0 == x1 && y0 == y1) {
         return true;
     }
-    constexpr int kSlack = 4 * 4;
-    const auto& p0 = path[static_cast<std::size_t>(a)];
-    const auto& p1 = path[static_cast<std::size_t>(b)];
-    for (int k = a + 1; k < b; ++k) {
-        if (dist_sq_to_segment(p0, p1, path[static_cast<std::size_t>(k)]) > kSlack) {
+    const int dx = std::abs(x1 - x0);
+    const int dy = std::abs(y1 - y0);
+    const int sx = x0 < x1 ? 1 : -1;
+    const int sy = y0 < y1 ? 1 : -1;
+    int x = x0;
+    int y = y0;
+    // Time scaled by 2*dx*dy. The first grid line is half a cell from the center.
+    long long t_max_x = dy;
+    long long t_max_y = dx;
+    const long long t_delta_x = 2LL * dy;
+    const long long t_delta_y = 2LL * dx;
+    const int limit = dx + dy + 2;
+    for (int n = 0; n < limit; ++n) {
+        if (x == x1 && y == y1) {
+            return true;
+        }
+        if (dy == 0 || (dx != 0 && t_max_x < t_max_y)) {
+            t_max_x += t_delta_x;
+            x += sx;
+        } else if (dx == 0 || t_max_y < t_max_x) {
+            t_max_y += t_delta_y;
+            y += sy;
+        } else {
+            if (!open(ctx, x + sx, y) || !open(ctx, x, y + sy)) {
+                return false;
+            }
+            t_max_x += t_delta_x;
+            t_max_y += t_delta_y;
+            x += sx;
+            y += sy;
+        }
+        if (!open(ctx, x, y) || !fn(x, y)) {
             return false;
         }
     }
+    return false;
+}
+
+bool clamp_line(int x0, int y0, int x1, int y1, int cap, CellOpenFn open, const void* ctx,
+                GridPoint* out) {
+    const int cap_sq = cap > 0 ? cap * cap : 0;
+    GridPoint best{};
+    bool any = false;
+    for_each_entered(x0, y0, x1, y1, open, ctx, [&](int x, int y) {
+        if (dist_sq(x0, y0, x, y) > cap_sq) {
+            return false;
+        }
+        best = GridPoint{x, y};
+        any = true;
+        return true;
+    });
+    if (!any || !line_walkable(x0, y0, best.x, best.y, open, ctx)) {
+        return false;
+    }
+    *out = best;
     return true;
 }
 
-bool click_at(const std::vector<GridPoint>& path, int progress, GridPoint from,
-              int cap, int clearance, CellOpenFn open, const void* ctx,
-              GridPoint* click) {
-    const int n = static_cast<int>(path.size());
-    if (progress < 0 || progress >= n) {
+std::vector<GridPoint> compress(const std::vector<GridPoint>& fine, CellOpenFn open,
+                                const void* ctx) {
+    std::vector<GridPoint> out;
+    if (fine.empty() || open == nullptr) {
+        return out;
+    }
+    const int cap_sq = kExploreClickCap * kExploreClickCap;
+    out.push_back(fine.front());
+    int i = 0;
+    const int n = static_cast<int>(fine.size());
+    while (i + 1 < n) {
+        int best = -1;
+        for (int k = i + 1; k < n; ++k) {
+            const auto& point = fine[static_cast<std::size_t>(k)];
+            if (dist_sq(fine[static_cast<std::size_t>(i)].x, fine[static_cast<std::size_t>(i)].y,
+                        point.x, point.y) > cap_sq) {
+                break;
+            }
+            if (!line_walkable(fine[static_cast<std::size_t>(i)].x,
+                               fine[static_cast<std::size_t>(i)].y, point.x, point.y, open,
+                               ctx)) {
+                break;
+            }
+            best = k;
+        }
+        if (best < 0) {
+            break;
+        }
+        out.push_back(fine[static_cast<std::size_t>(best)]);
+        i = best;
+    }
+    return out;
+}
+
+bool bit64(std::uint64_t mask, int lx, int ly) {
+    if (lx < 0 || ly < 0 || lx >= kExploreCoarse || ly >= kExploreCoarse) {
         return false;
     }
-    const auto& start = path[static_cast<std::size_t>(progress)];
-    if (!line_walkable(from.x, from.y, start.x, start.y, clearance, open, ctx)) {
+    return (mask & (1ull << (ly * kExploreCoarse + lx))) != 0;
+}
+
+bool reaches64(std::uint64_t mask, int sx, int sy, int tx, int ty) {
+    if (!bit64(mask, sx, sy) || !bit64(mask, tx, ty)) {
         return false;
     }
-    const int cap_sq = cap > 0 ? cap * cap : 0;
-    int chosen = progress;
-    int prev = dist_sq(from.x, from.y, start.x, start.y);
-    bool rose = false;
-    for (int i = progress + 1; i < n; ++i) {
-        const auto& point = path[static_cast<std::size_t>(i)];
-        const int d = dist_sq(from.x, from.y, point.x, point.y);
-        if (d > cap_sq) {
-            break;
-        }
-        if (rose && d < prev) {
-            break;
-        }
-        if (!line_walkable(from.x, from.y, point.x, point.y, clearance, open,
-                           ctx)) {
-            break;
-        }
-        if (!stretch_straight(path, progress, i)) {
-            break;
-        }
-        if (d > prev) {
-            rose = true;
-        }
-        prev = d;
-        chosen = i;
+    if (sx == tx && sy == ty) {
+        return true;
     }
-    *click = path[static_cast<std::size_t>(chosen)];
+    int seen[kExploreCoarse * kExploreCoarse] = {};
+    int queue[kExploreCoarse * kExploreCoarse];
+    int head = 0;
+    int tail = 0;
+    const int start_i = sy * kExploreCoarse + sx;
+    const int goal_i = ty * kExploreCoarse + tx;
+    seen[start_i] = 1;
+    queue[tail++] = start_i;
+    while (head < tail) {
+        const int cur = queue[head++];
+        if (cur == goal_i) {
+            return true;
+        }
+        const int lx = cur % kExploreCoarse;
+        const int ly = cur / kExploreCoarse;
+        for (int d = 0; d < 4; ++d) {
+            const int nx = lx + kDx[d];
+            const int ny = ly + kDy[d];
+            if (!bit64(mask, nx, ny)) {
+                continue;
+            }
+            const int ni = ny * kExploreCoarse + nx;
+            if (seen[ni] != 0) {
+                continue;
+            }
+            seen[ni] = 1;
+            queue[tail++] = ni;
+        }
+    }
+    return false;
+}
+
+int popcount64(std::uint64_t mask) {
+    int n = 0;
+    while (mask != 0) {
+        mask &= mask - 1;
+        ++n;
+    }
+    return n;
+}
+
+// Open cell nearest the middle of the open area in this coarse cell.
+GridPoint open_rep(int cx, int cy, std::uint64_t mask) {
+    int sx = 0;
+    int sy = 0;
+    int count = 0;
+    for (int ly = 0; ly < kExploreCoarse; ++ly) {
+        for (int lx = 0; lx < kExploreCoarse; ++lx) {
+            if (!bit64(mask, lx, ly)) {
+                continue;
+            }
+            sx += lx;
+            sy += ly;
+            ++count;
+        }
+    }
+    if (count <= 0) {
+        return GridPoint{cell_center(cx), cell_center(cy)};
+    }
+    const int tx = sx / count;
+    const int ty = sy / count;
+    int bx = tx;
+    int by = ty;
+    int best = 0x7fffffff;
+    for (int ly = 0; ly < kExploreCoarse; ++ly) {
+        for (int lx = 0; lx < kExploreCoarse; ++lx) {
+            if (!bit64(mask, lx, ly)) {
+                continue;
+            }
+            const int d = dist_sq(lx, ly, tx, ty);
+            if (d < best) {
+                best = d;
+                bx = lx;
+                by = ly;
+            }
+        }
+    }
+    return GridPoint{cx * kExploreCoarse + bx, cy * kExploreCoarse + by};
+}
+
+// Cells of `mask` reachable from the local entry (sx, sy).
+void flood64(std::uint64_t mask, int sx, int sy, int* seen) {
+    std::fill(seen, seen + kExploreCoarse * kExploreCoarse, 0);
+    if (!bit64(mask, sx, sy)) {
+        return;
+    }
+    int queue[kExploreCoarse * kExploreCoarse];
+    int head = 0;
+    int tail = 0;
+    const int start_i = sy * kExploreCoarse + sx;
+    seen[start_i] = 1;
+    queue[tail++] = start_i;
+    while (head < tail) {
+        const int cur = queue[head++];
+        const int x = cur % kExploreCoarse;
+        const int y = cur / kExploreCoarse;
+        for (int d = 0; d < 4; ++d) {
+            const int nx = x + kDx[d];
+            const int ny = y + kDy[d];
+            if (!bit64(mask, nx, ny)) {
+                continue;
+            }
+            const int ni = ny * kExploreCoarse + nx;
+            if (seen[ni] != 0) {
+                continue;
+            }
+            seen[ni] = 1;
+            queue[tail++] = ni;
+        }
+    }
+}
+
+// Crossing from `mask` into `next` in direction `dir` (0 E, 1 W, 2 S, 3 N)
+// through cells `seen` marks reachable. The step is the middle of the widest
+// opening, so the walk stays off the wall.
+bool cross_open(std::uint64_t mask, std::uint64_t next, int dir, const int* seen, int* lx,
+                int* ly, int* rx, int* ry) {
+    const int step_x = kDx[dir];
+    const int step_y = kDy[dir];
+    int ax[kExploreCoarse];
+    int ay[kExploreCoarse];
+    int bx[kExploreCoarse];
+    int by[kExploreCoarse];
+    int ts[kExploreCoarse];
+    int n = 0;
+    for (int t = 0; t < kExploreCoarse; ++t) {
+        int lax = 0;
+        int lay = 0;
+        int lbx = 0;
+        int lby = 0;
+        if (step_x == 1) {
+            lax = kExploreCoarse - 1;
+            lay = t;
+            lbx = 0;
+            lby = t;
+        } else if (step_x == -1) {
+            lax = 0;
+            lay = t;
+            lbx = kExploreCoarse - 1;
+            lby = t;
+        } else if (step_y == 1) {
+            lax = t;
+            lay = kExploreCoarse - 1;
+            lbx = t;
+            lby = 0;
+        } else {
+            lax = t;
+            lay = 0;
+            lbx = t;
+            lby = kExploreCoarse - 1;
+        }
+        if (!bit64(mask, lax, lay) || !bit64(next, lbx, lby)) {
+            continue;
+        }
+        if (seen[lay * kExploreCoarse + lax] == 0) {
+            continue;
+        }
+        ax[n] = lax;
+        ay[n] = lay;
+        bx[n] = lbx;
+        by[n] = lby;
+        ts[n] = t;
+        ++n;
+    }
+    if (n <= 0) {
+        return false;
+    }
+    int best_start = 0;
+    int best_len = 1;
+    int run = 0;
+    for (int i = 1; i <= n; ++i) {
+        if (i == n || ts[i] != ts[i - 1] + 1) {
+            const int len = i - run;
+            if (len > best_len) {
+                best_len = len;
+                best_start = run;
+            }
+            run = i;
+        }
+    }
+    const int pick = best_start + best_len / 2;
+    *lx = ax[pick];
+    *ly = ay[pick];
+    *rx = bx[pick];
+    *ry = by[pick];
+    return true;
+}
+
+bool append_inside(std::vector<GridPoint>* out, int cx, int cy, std::uint64_t mask, GridPoint from,
+                   GridPoint to) {
+    const int ox = cx * kExploreCoarse;
+    const int oy = cy * kExploreCoarse;
+    const int sx = from.x - ox;
+    const int sy = from.y - oy;
+    const int tx = to.x - ox;
+    const int ty = to.y - oy;
+    const auto push_unique = [&](GridPoint point) {
+        if (out->empty() || out->back().x != point.x || out->back().y != point.y) {
+            out->push_back(point);
+        }
+    };
+    if (!reaches64(mask, sx, sy, tx, ty)) {
+        return false;
+    }
+    if (sx == tx && sy == ty) {
+        push_unique(from);
+        return true;
+    }
+    int parent[kExploreCoarse * kExploreCoarse];
+    std::fill(std::begin(parent), std::end(parent), -1);
+    int queue[kExploreCoarse * kExploreCoarse];
+    int head = 0;
+    int tail = 0;
+    const int start_i = sy * kExploreCoarse + sx;
+    const int goal_i = ty * kExploreCoarse + tx;
+    parent[start_i] = start_i;
+    queue[tail++] = start_i;
+    while (head < tail) {
+        const int cur = queue[head++];
+        if (cur == goal_i) {
+            break;
+        }
+        const int lx = cur % kExploreCoarse;
+        const int ly = cur / kExploreCoarse;
+        for (int d = 0; d < 4; ++d) {
+            const int nx = lx + kDx[d];
+            const int ny = ly + kDy[d];
+            if (!bit64(mask, nx, ny)) {
+                continue;
+            }
+            const int ni = ny * kExploreCoarse + nx;
+            if (parent[ni] >= 0) {
+                continue;
+            }
+            parent[ni] = cur;
+            queue[tail++] = ni;
+        }
+    }
+    if (parent[goal_i] < 0) {
+        return false;
+    }
+    GridPoint rev[kExploreCoarse * kExploreCoarse];
+    int nrev = 0;
+    for (int i = goal_i; i != start_i; i = parent[i]) {
+        rev[nrev++] = GridPoint{ox + (i % kExploreCoarse), oy + (i / kExploreCoarse)};
+        if (nrev >= kExploreCoarse * kExploreCoarse) {
+            return false;
+        }
+    }
+    push_unique(from);
+    for (int i = nrev; i-- > 0;) {
+        push_unique(rev[i]);
+    }
     return true;
 }
 
 }  // namespace
 
-bool line_walkable(int x0, int y0, int x1, int y1, int clearance, CellOpenFn open,
-                   const void* ctx) {
-    if (open == nullptr || clearance < 0) {
+bool line_walkable(int x0, int y0, int x1, int y1, CellOpenFn open, const void* ctx) {
+    if (open == nullptr) {
         return false;
     }
-    const auto area = [&](int x, int y) {
-        for (int dy = -clearance; dy <= clearance; ++dy) {
-            for (int dx = -clearance; dx <= clearance; ++dx) {
-                if (!open(ctx, x + dx, y + dy)) {
-                    return false;
-                }
-            }
-        }
+    if (x0 == x1 && y0 == y1) {
         return true;
-    };
-    if (!area(x0, y0) || !area(x1, y1)) {
+    }
+    if (!open(ctx, x1, y1)) {
         return false;
     }
-    const int dx = x1 - x0;
-    const int dy = y1 - y0;
-    const int nx = std::abs(dx);
-    const int ny = std::abs(dy);
-    const int sx = dx > 0 ? 1 : (dx < 0 ? -1 : 0);
-    const int sy = dy > 0 ? 1 : (dy < 0 ? -1 : 0);
-    int x = x0;
-    int y = y0;
-    int ix = 0;
-    int iy = 0;
-    while (ix < nx || iy < ny) {
-        const long long decide =
-            (1LL + 2LL * ix) * ny - (1LL + 2LL * iy) * nx;
-        if (decide == 0) {
-            if (!area(x + sx, y) || !area(x, y + sy)) {
-                return false;
-            }
-            x += sx;
-            y += sy;
-            ++ix;
-            ++iy;
-        } else if (decide < 0) {
-            x += sx;
-            ++ix;
-        } else {
-            y += sy;
-            ++iy;
-        }
-        if (!area(x, y)) {
-            return false;
-        }
-    }
-    return true;
+    return for_each_entered(x0, y0, x1, y1, open, ctx, [](int, int) { return true; });
 }
 
-bool choose_click(const std::vector<GridPoint>& path, int cursor, GridPoint from,
-                  int cap, CellOpenFn open, const void* ctx, GridPoint* click,
-                  int* progress) {
-    if (progress != nullptr) {
-        *progress = cursor;
+bool choose_click(const std::vector<GridPoint>& path, GridPoint from, int cap, CellOpenFn open,
+                  const void* ctx, GridPoint* click, int* index, int* cursor) {
+    if (index != nullptr) {
+        *index = -1;
     }
     if (path.empty() || click == nullptr || open == nullptr) {
         return false;
     }
-    const int at = progress_along(path, cursor, from);
-    if (progress != nullptr) {
-        *progress = at;
-    }
     if (cap < 1) {
         cap = 1;
     }
+    const int cap_sq = cap * cap;
     const int arrive_sq = kExploreArrive * kExploreArrive;
-    bool any = false;
-    GridPoint best = path[static_cast<std::size_t>(at)];
-    for (int clearance : {2, 1, 0}) {
-        GridPoint candidate;
-        if (!click_at(path, at, from, cap, clearance, open, ctx, &candidate)) {
+    const int n = static_cast<int>(path.size());
+    int at = cursor != nullptr ? *cursor : 0;
+    if (at < 0) {
+        at = 0;
+    }
+    if (at >= n) {
+        at = n - 1;
+    }
+    const auto clear_of = [&](const GridPoint& point) {
+        return line_walkable(from.x, from.y, point.x, point.y, open, ctx);
+    };
+    // Step past a vertex once the player has reached it. Don't step onto the
+    // next vertex when the straight walk to it is blocked: that vertex is
+    // around a corner, and the click has to stop on the near side. A later
+    // retrace of the same corridor stays ahead of the cursor.
+    while (at + 1 < n &&
+           dist_sq(from.x, from.y, path[static_cast<std::size_t>(at)].x,
+                   path[static_cast<std::size_t>(at)].y) <= arrive_sq) {
+        const auto& next = path[static_cast<std::size_t>(at + 1)];
+        const int next_d = dist_sq(from.x, from.y, next.x, next.y);
+        if (next_d > arrive_sq && !clear_of(next)) {
+            break;
+        }
+        ++at;
+    }
+    if (cursor != nullptr) {
+        *cursor = at;
+    }
+
+    GridPoint aim{};
+    int aim_i = -1;
+    int prev_d = -1;
+    for (int i = at; i < n; ++i) {
+        const auto& point = path[static_cast<std::size_t>(i)];
+        if (point.x == from.x && point.y == from.y) {
             continue;
         }
-        best = candidate;
-        any = true;
-        if (dist_sq(from.x, from.y, candidate.x, candidate.y) > arrive_sq) {
+        if (!clear_of(point)) {
+            break;
+        }
+        const int d = dist_sq(from.x, from.y, point.x, point.y);
+        // A point that comes back onto ground the route already walked is the
+        // return leg. A bend into new ground is still the way forward, even
+        // when the straight-line distance dips.
+        if (prev_d >= 0 && d < prev_d) {
+            bool came_back = false;
+            for (int j = 0; j < i; ++j) {
+                const auto& earlier = path[static_cast<std::size_t>(j)];
+                if (dist_sq(point.x, point.y, earlier.x, earlier.y) <= arrive_sq) {
+                    came_back = true;
+                    break;
+                }
+            }
+            if (came_back) {
+                break;
+            }
+        }
+        if (d > cap_sq) {
+            GridPoint clamped{};
+            if (clamp_line(from.x, from.y, point.x, point.y, cap, open, ctx, &clamped)) {
+                const int cd = dist_sq(from.x, from.y, clamped.x, clamped.y);
+                if (prev_d < 0 || cd >= prev_d) {
+                    aim = clamped;
+                    aim_i = i;
+                }
+            }
+            break;
+        }
+        aim = point;
+        aim_i = i;
+        prev_d = d;
+    }
+    if (aim_i < 0) {
+        for (int i = at; i < n; ++i) {
+            const auto& point = path[static_cast<std::size_t>(i)];
+            if (point.x == from.x && point.y == from.y) {
+                continue;
+            }
+            GridPoint clamped{};
+            if (!clamp_line(from.x, from.y, point.x, point.y, cap, open, ctx, &clamped) ||
+                (clamped.x == from.x && clamped.y == from.y)) {
+                continue;
+            }
+            if (dist_sq(clamped.x, clamped.y, point.x, point.y) >=
+                dist_sq(from.x, from.y, point.x, point.y)) {
+                continue;
+            }
+            aim = clamped;
+            aim_i = i;
             break;
         }
     }
-    if (!any) {
+    if (aim_i < 0 || (aim.x == from.x && aim.y == from.y) || !clear_of(aim)) {
         return false;
     }
-    *click = best;
+    *click = aim;
+    if (index != nullptr) {
+        *index = aim_i;
+    }
     return true;
 }
 
-void TourSearch::set_coverage(int cells) {
+void ExploreMap::set_coverage(int cells) {
     coverage_ = std::clamp(cells, kPoiDistanceMin, kPoiDistanceMax);
 }
 
-void TourSearch::clear() {
+void ExploreMap::clear() {
     phase_ = Phase::Idle;
     width_c_ = 0;
     height_c_ = 0;
+    goal_ = -1;
+    leg_ = false;
+    gen_ = 0;
+    queue_head_ = 0;
+    cur_cell_ = -1;
+    last_goal_ = -1;
+    cur_ = {};
     walkable_.clear();
-    clearance_.clear();
+    open_.clear();
+    planned_.clear();
+    came_.clear();
+    generation_.clear();
+    queue_.clear();
     fine_.clear();
-    blocked_.clear();
-    viewpoints_.clear();
-    vp_at_.clear();
-    city_cell_.clear();
-    city_of_.clear();
-    children_.clear();
-    sub_.clear();
-    g_.clear();
-    parent_.clear();
-    tree_src_.clear();
-    city_in_.clear();
-    connected_ = 0;
-    open_ = {};
     path_.clear();
 }
 
-void TourSearch::build_clearance() {
-    const int n = cell_count();
-    clearance_.assign(static_cast<std::size_t>(n), 0);
-    std::vector<int> q;
-    q.reserve(static_cast<std::size_t>(n));
-    for (int cy = 0; cy < height_c_; ++cy) {
-        for (int cx = 0; cx < width_c_; ++cx) {
-            const int i = cy * width_c_ + cx;
-            if (walkable_[static_cast<std::size_t>(i)] == 0) {
-                continue;
-            }
-            bool edge = false;
-            for (int dy = -1; dy <= 1 && !edge; ++dy) {
-                for (int dx = -1; dx <= 1; ++dx) {
-                    if (dx == 0 && dy == 0) {
-                        continue;
-                    }
-                    const int nx = cx + dx;
-                    const int ny = cy + dy;
-                    if (nx < 0 || ny < 0 || nx >= width_c_ || ny >= height_c_ ||
-                        walkable_[static_cast<std::size_t>(ny * width_c_ + nx)] ==
-                            0) {
-                        edge = true;
-                        break;
-                    }
-                }
-            }
-            if (edge) {
-                clearance_[static_cast<std::size_t>(i)] = 1;
-                q.push_back(i);
-            } else {
-                clearance_[static_cast<std::size_t>(i)] =
-                    static_cast<std::uint8_t>(kClearCap);
-            }
-        }
-    }
-    std::size_t qh = 0;
-    while (qh < q.size()) {
-        const int u = q[qh++];
-        const int d = clearance_[static_cast<std::size_t>(u)];
-        if (d + 1 >= kClearCap) {
-            continue;
-        }
-        const int cx = u % width_c_;
-        const int cy = u / width_c_;
-        for (int dy = -1; dy <= 1; ++dy) {
-            for (int dx = -1; dx <= 1; ++dx) {
-                if (dx == 0 && dy == 0) {
-                    continue;
-                }
-                const int nx = cx + dx;
-                const int ny = cy + dy;
-                if (nx < 0 || ny < 0 || nx >= width_c_ || ny >= height_c_) {
-                    continue;
-                }
-                const int v = ny * width_c_ + nx;
-                if (clearance_[static_cast<std::size_t>(v)] <= d + 1) {
-                    continue;
-                }
-                clearance_[static_cast<std::size_t>(v)] = static_cast<std::uint8_t>(d + 1);
-                q.push_back(v);
-            }
-        }
-    }
-}
-
-void TourSearch::set_map(int width, int height, CellOpenFn open, const void* ctx) {
+void ExploreMap::set_map(int width, int height, CellOpenFn open, const void* ctx) {
     clear();
-    if (open == nullptr || width <= 0 || height <= 0 || width > 8192 ||
-        height > 8192) {
+    if (open == nullptr || width <= 0 || height <= 0 || width > 32768 || height > 32768) {
         phase_ = Phase::NoRoute;
         return;
     }
     width_c_ = (width + kExploreCoarse - 1) / kExploreCoarse;
     height_c_ = (height + kExploreCoarse - 1) / kExploreCoarse;
     const long long n64 = 1LL * width_c_ * height_c_;
-    if (n64 <= 0 || n64 > 2000000LL) {
+    if (n64 <= 0 || n64 > 8000000LL) {
         width_c_ = 0;
         height_c_ = 0;
         phase_ = Phase::NoRoute;
@@ -370,419 +610,330 @@ void TourSearch::set_map(int width, int height, CellOpenFn open, const void* ctx
     }
     const int n = static_cast<int>(n64);
     walkable_.assign(static_cast<std::size_t>(n), 0);
-    fine_.assign(static_cast<std::size_t>(n), GridPoint{});
+    open_.assign(static_cast<std::size_t>(n), 0);
     for (int cy = 0; cy < height_c_; ++cy) {
         const int y0 = cy * kExploreCoarse;
         const int y1 = (std::min)(y0 + kExploreCoarse, height);
         for (int cx = 0; cx < width_c_; ++cx) {
             const int x0 = cx * kExploreCoarse;
             const int x1 = (std::min)(x0 + kExploreCoarse, width);
-            const int mid_x = x0 + kExploreCoarse / 2;
-            const int mid_y = y0 + kExploreCoarse / 2;
-            int best_d = kInf;
-            GridPoint best{x0, y0};
-            bool any = false;
+            std::uint64_t mask = 0;
             for (int y = y0; y < y1; ++y) {
                 for (int x = x0; x < x1; ++x) {
                     if (!open(ctx, x, y)) {
                         continue;
                     }
-                    const int d = std::abs(x - mid_x) + std::abs(y - mid_y);
-                    if (!any || d < best_d) {
-                        any = true;
-                        best_d = d;
-                        best = GridPoint{x, y};
-                    }
+                    mask |= 1ull << ((y - y0) * kExploreCoarse + (x - x0));
                 }
             }
-            if (!any) {
+            if (mask == 0) {
                 continue;
             }
             const int i = cy * width_c_ + cx;
+            open_[static_cast<std::size_t>(i)] = mask;
             walkable_[static_cast<std::size_t>(i)] = 1;
-            fine_[static_cast<std::size_t>(i)] = best;
         }
     }
-    build_clearance();
     phase_ = Phase::Idle;
 }
 
-void TourSearch::build_viewpoints(const std::uint8_t* covered) {
-    const int n = cell_count();
-    const int stamp = kExploreStamp / kExploreCoarse;
-    vp_at_.assign(static_cast<std::size_t>(n), -1);
-    viewpoints_.clear();
-    const auto covered_cell = [&](int i) {
-        return covered != nullptr && covered[i] != 0;
-    };
-    const auto blocked_cell = [&](int i) {
-        return blocked_[static_cast<std::size_t>(i)] != 0;
-    };
-    const auto add_vp = [&](int cell) {
-        if (cell < 0 || cell >= n || vp_at_[static_cast<std::size_t>(cell)] >= 0) {
-            return;
-        }
-        PlanViewpoint vp;
-        vp.cell = cell;
-        vp.at = fine_[static_cast<std::size_t>(cell)];
-        vp_at_[static_cast<std::size_t>(cell)] = static_cast<int>(viewpoints_.size());
-        viewpoints_.push_back(vp);
-    };
-
-    std::vector<std::uint8_t> sat(static_cast<std::size_t>(n), 0);
-    const auto cover_disk = [&](const PlanViewpoint& vp) {
-        for_disk(width_c_, height_c_, vp.at.x, vp.at.y, coverage_,
-                 [&](int i) { sat[static_cast<std::size_t>(i)] = 1; });
-    };
-    for (int cy0 = 0; cy0 < height_c_; cy0 += stamp) {
-        for (int cx0 = 0; cx0 < width_c_; cx0 += stamp) {
-            const int cy1 = (std::min)(cy0 + stamp, height_c_);
-            const int cx1 = (std::min)(cx0 + stamp, width_c_);
-            int sum_x = 0;
-            int sum_y = 0;
-            int count = 0;
-            for (int cy = cy0; cy < cy1; ++cy) {
-                for (int cx = cx0; cx < cx1; ++cx) {
-                    const int i = cy * width_c_ + cx;
-                    if (walkable_[static_cast<std::size_t>(i)] == 0 ||
-                        covered_cell(i) || blocked_cell(i) ||
-                        sat[static_cast<std::size_t>(i)] != 0) {
-                        continue;
-                    }
-                    sum_x += cx;
-                    sum_y += cy;
-                    ++count;
-                }
-            }
-            if (count == 0) {
-                continue;
-            }
-            const int gx = sum_x / count;
-            const int gy = sum_y / count;
-            int best = -1;
-            int best_clear = -1;
-            int best_d = kInf;
-            for (int cy = cy0; cy < cy1; ++cy) {
-                for (int cx = cx0; cx < cx1; ++cx) {
-                    const int i = cy * width_c_ + cx;
-                    if (walkable_[static_cast<std::size_t>(i)] == 0 ||
-                        covered_cell(i) || blocked_cell(i) ||
-                        sat[static_cast<std::size_t>(i)] != 0) {
-                        continue;
-                    }
-                    const int clr = clearance_[static_cast<std::size_t>(i)];
-                    const int d = (cx - gx) * (cx - gx) + (cy - gy) * (cy - gy);
-                    if (clr > best_clear || (clr == best_clear && d < best_d)) {
-                        best_clear = clr;
-                        best_d = d;
-                        best = i;
-                    }
-                }
-            }
-            if (best < 0) {
-                continue;
-            }
-            const auto before = viewpoints_.size();
-            add_vp(best);
-            if (viewpoints_.size() != before) {
-                cover_disk(viewpoints_.back());
-            }
-        }
-    }
-
-    for (int i = 0; i < n; ++i) {
-        if (walkable_[static_cast<std::size_t>(i)] == 0 || covered_cell(i) ||
-            blocked_cell(i) || sat[static_cast<std::size_t>(i)] != 0) {
-            continue;
-        }
-        const auto before = viewpoints_.size();
-        add_vp(i);
-        if (viewpoints_.size() != before) {
-            cover_disk(viewpoints_.back());
-        }
-    }
-}
-
-void TourSearch::begin(const std::uint8_t* covered, const std::uint8_t* blocked,
-                       int start_x, int start_y) {
+void ExploreMap::begin(const std::uint8_t* covered, int start_x, int start_y, CellOpenFn open,
+                       const void* ctx) {
     path_.clear();
-    viewpoints_.clear();
-    children_.clear();
-    open_ = {};
-    connected_ = 0;
-    if (width_c_ <= 0 || height_c_ <= 0) {
+    goal_ = -1;
+    leg_ = false;
+    gen_ = 0;
+    queue_head_ = 0;
+    cur_cell_ = -1;
+    last_goal_ = -1;
+    cur_ = {};
+    planned_.clear();
+    came_.clear();
+    generation_.clear();
+    queue_.clear();
+    fine_.clear();
+    if (width_c_ <= 0 || height_c_ <= 0 || open == nullptr) {
         phase_ = Phase::NoRoute;
         return;
     }
     const int n = cell_count();
-    blocked_.assign(static_cast<std::size_t>(n), 0);
-    if (blocked != nullptr) {
-        blocked_.assign(blocked, blocked + n);
-    }
-    build_viewpoints(covered);
 
-    const int scx = coarse_floor(start_x);
-    const int scy = coarse_floor(start_y);
-    int start = -1;
-    int start_d = kInf;
-    for (int dy = -kSnap; dy <= kSnap; ++dy) {
-        for (int dx = -kSnap; dx <= kSnap; ++dx) {
-            const int cx = scx + dx;
-            const int cy = scy + dy;
-            if (cx < 0 || cy < 0 || cx >= width_c_ || cy >= height_c_) {
-                continue;
-            }
-            const int i = cy * width_c_ + cx;
-            if (walkable_[static_cast<std::size_t>(i)] == 0 ||
-                blocked_[static_cast<std::size_t>(i)] != 0) {
-                continue;
-            }
-            const int d = dx * dx + dy * dy;
-            if (d < start_d) {
-                start_d = d;
-                start = i;
+    GridPoint start{};
+    int start_cell = -1;
+    bool snapped = false;
+    for (int r = 0; r <= kSnap && !snapped; ++r) {
+        for (int dy = -r; dy <= r && !snapped; ++dy) {
+            for (int dx = -r; dx <= r; ++dx) {
+                if ((std::max)(std::abs(dx), std::abs(dy)) != r) {
+                    continue;
+                }
+                const int x = start_x + dx;
+                const int y = start_y + dy;
+                if (!open(ctx, x, y)) {
+                    continue;
+                }
+                if (!(x == start_x && y == start_y) &&
+                    !line_walkable(start_x, start_y, x, y, open, ctx)) {
+                    continue;
+                }
+                const int cx = x / kExploreCoarse;
+                const int cy = y / kExploreCoarse;
+                if (cx < 0 || cy < 0 || cx >= width_c_ || cy >= height_c_) {
+                    continue;
+                }
+                start = GridPoint{x, y};
+                start_cell = cy * width_c_ + cx;
+                snapped = true;
+                break;
             }
         }
     }
-    if (start < 0) {
+    if (!snapped) {
         phase_ = Phase::NoRoute;
         return;
     }
-    if (viewpoints_.empty()) {
-        phase_ = Phase::Clear;
-        return;
-    }
 
-    city_cell_.clear();
-    city_of_.assign(static_cast<std::size_t>(n), -1);
-    city_cell_.push_back(start);
-    city_of_[static_cast<std::size_t>(start)] = 0;
-    for (int i = 0; i < static_cast<int>(viewpoints_.size()); ++i) {
-        const int cell = viewpoints_[static_cast<std::size_t>(i)].cell;
-        if (city_of_[static_cast<std::size_t>(cell)] >= 0) {
-            continue;
-        }
-        city_of_[static_cast<std::size_t>(cell)] = static_cast<int>(city_cell_.size());
-        city_cell_.push_back(cell);
+    planned_.assign(static_cast<std::size_t>(n), 0);
+    if (covered != nullptr) {
+        std::copy(covered, covered + n, planned_.begin());
     }
-    const int cities = static_cast<int>(city_cell_.size());
-    children_.assign(static_cast<std::size_t>(cities), {});
-    city_in_.assign(static_cast<std::size_t>(cities), 0);
-    city_in_[0] = 1;
-    connected_ = 1;
-    g_.assign(static_cast<std::size_t>(n), kInf);
-    parent_.assign(static_cast<std::size_t>(n), -1);
-    tree_src_.assign(static_cast<std::size_t>(n), -1);
-    g_[static_cast<std::size_t>(start)] = 0;
-    tree_src_[static_cast<std::size_t>(start)] = 0;
-    open_.push(Item{0, start});
-    if (connected_ == cities) {
-        build_tour();
-        return;
-    }
+    came_.assign(static_cast<std::size_t>(n), {});
+    generation_.assign(static_cast<std::size_t>(n), 0);
+    fine_.push_back(start);
+    cur_ = start;
+    cur_cell_ = start_cell;
     phase_ = Phase::Search;
 }
 
-void TourSearch::connect_city(int city, int from_city, int cost,
-                              std::vector<int> cells) {
-    if (city <= 0 || city >= static_cast<int>(city_in_.size()) ||
-        city_in_[static_cast<std::size_t>(city)] != 0) {
-        return;
+bool ExploreMap::extend_leg(int target, CellOpenFn open, const void* ctx) {
+    const int n = cell_count();
+    std::vector<int> chain;
+    bool linked = false;
+    for (int guard = 0, cell = target; guard < n; ++guard) {
+        chain.push_back(cell);
+        if (cell == cur_cell_) {
+            linked = true;
+            break;
+        }
+        const int prev = came_[static_cast<std::size_t>(cell)].parent;
+        if (prev < 0 || generation_[static_cast<std::size_t>(cell)] != gen_) {
+            break;
+        }
+        cell = prev;
     }
-    city_in_[static_cast<std::size_t>(city)] = 1;
-    ++connected_;
-    if (from_city < 0 || from_city >= static_cast<int>(children_.size())) {
-        return;
+    std::reverse(chain.begin(), chain.end());
+    if (!linked || chain.size() < 2 || chain.front() != cur_cell_) {
+        phase_ = Phase::NoRoute;
+        return false;
     }
-    Edge edge;
-    edge.to = city;
-    edge.cost = cost > 0 ? cost : 1;
-    edge.cells = std::move(cells);
-    children_[static_cast<std::size_t>(from_city)].push_back(std::move(edge));
-}
 
-void TourSearch::relax(int idx) {
-    static constexpr int kDx[8] = {1, -1, 0, 0, 1, 1, -1, -1};
-    static constexpr int kDy[8] = {0, 0, 1, -1, 1, -1, 1, -1};
-    const int cx = idx % width_c_;
-    const int cy = idx / width_c_;
-    const int base = g_[static_cast<std::size_t>(idx)];
-    const int src = tree_src_[static_cast<std::size_t>(idx)];
-    for (int d = 0; d < 8; ++d) {
-        const int nx = cx + kDx[d];
-        const int ny = cy + kDy[d];
+    const std::size_t before = fine_.size();
+    const GridPoint leg_from = cur_;
+    std::vector<GridPoint> walked;
+    walked.push_back(leg_from);
+    GridPoint walk = cur_;
+    bool built = true;
+    for (std::size_t s = 0; s + 1 < chain.size(); ++s) {
+        const int leaving = chain[s];
+        const int entering = chain[s + 1];
+        const Came& step = came_[static_cast<std::size_t>(entering)];
+        const int lcx = leaving % width_c_;
+        const int lcy = leaving / width_c_;
+        const int ecx = entering % width_c_;
+        const int ecy = entering / width_c_;
+        const GridPoint gate{lcx * kExploreCoarse + step.from_lx,
+                             lcy * kExploreCoarse + step.from_ly};
+        const GridPoint into{ecx * kExploreCoarse + step.entry_lx,
+                             ecy * kExploreCoarse + step.entry_ly};
+        if (!append_inside(&walked, lcx, lcy, open_[static_cast<std::size_t>(leaving)], walk,
+                           gate)) {
+            built = false;
+            break;
+        }
+        if (walked.empty() || walked.back().x != into.x || walked.back().y != into.y) {
+            walked.push_back(into);
+        }
+        walk = into;
+    }
+    if (!built) {
+        phase_ = Phase::NoRoute;
+        return false;
+    }
+
+    // Prefer a straight walk. If the nearest uncovered cell is the wall
+    // side of an opening, step into the open side when that still covers it.
+    const auto rep_of = [&](int cell) {
+        const int cx = cell % width_c_;
+        const int cy = cell / width_c_;
+        return open_rep(cx, cy, open_[static_cast<std::size_t>(cell)]);
+    };
+    const GridPoint target_at = rep_of(target);
+    GridPoint dest = target_at;
+    int dest_cell = target;
+    const int target_pop = popcount64(open_[static_cast<std::size_t>(target)]);
+    bool direct = line_walkable(leg_from.x, leg_from.y, dest.x, dest.y, open, ctx);
+    int best_pop = target_pop;
+    const int cover_sq = coverage_ * coverage_;
+    const int tcx = target % width_c_;
+    const int tcy = target / width_c_;
+    for (int dir = 0; dir < 4; ++dir) {
+        const int nx = tcx + kDx[dir];
+        const int ny = tcy + kDy[dir];
         if (nx < 0 || ny < 0 || nx >= width_c_ || ny >= height_c_) {
             continue;
         }
-        const int nidx = ny * width_c_ + nx;
-        if (walkable_[static_cast<std::size_t>(nidx)] == 0 ||
-            blocked_[static_cast<std::size_t>(nidx)] != 0) {
+        const int ni = ny * width_c_ + nx;
+        const int pop = popcount64(open_[static_cast<std::size_t>(ni)]);
+        if (pop < target_pop + 16 || pop <= best_pop) {
             continue;
         }
-        if (d >= 4) {
-            const int sx = cy * width_c_ + nx;
-            const int sy = ny * width_c_ + cx;
-            if (walkable_[static_cast<std::size_t>(sx)] == 0 ||
-                blocked_[static_cast<std::size_t>(sx)] != 0 ||
-                walkable_[static_cast<std::size_t>(sy)] == 0 ||
-                blocked_[static_cast<std::size_t>(sy)] != 0) {
-                continue;
-            }
-        }
-        int step = d >= 4 ? 14 : 10;
-        const int clr = clearance_[static_cast<std::size_t>(nidx)];
-        if (clr <= 1) {
-            step += 24;
-        } else if (clr == 2) {
-            step += 8;
-        }
-        const int ng = base + step;
-        if (ng >= g_[static_cast<std::size_t>(nidx)]) {
+        const GridPoint alt = rep_of(ni);
+        if (dist_sq(alt.x, alt.y, target_at.x, target_at.y) > cover_sq) {
             continue;
         }
-        g_[static_cast<std::size_t>(nidx)] = ng;
-        parent_[static_cast<std::size_t>(nidx)] = idx;
-        tree_src_[static_cast<std::size_t>(nidx)] = src;
-        open_.push(Item{ng, nidx});
-    }
-}
-
-bool TourSearch::step(int budget) {
-    if (phase_ != Phase::Search) {
-        return ready() || nothing_left() || no_route();
-    }
-    const int n = cell_count();
-    const int cities = static_cast<int>(city_cell_.size());
-    int expanded = 0;
-    while (!open_.empty() && expanded < budget && connected_ < cities) {
-        const Item cur = open_.top();
-        open_.pop();
-        if (cur.idx < 0 || cur.idx >= n ||
-            g_[static_cast<std::size_t>(cur.idx)] != cur.g) {
+        if (!line_walkable(leg_from.x, leg_from.y, alt.x, alt.y, open, ctx)) {
             continue;
         }
-        ++expanded;
-        const int city = city_of_[static_cast<std::size_t>(cur.idx)];
-        if (city > 0 && city_in_[static_cast<std::size_t>(city)] == 0) {
-            const int from = tree_src_[static_cast<std::size_t>(cur.idx)];
-            const int arrived = cur.g;
-            std::vector<int> chain;
-            const int origin =
-                from >= 0 && from < static_cast<int>(city_cell_.size())
-                    ? city_cell_[static_cast<std::size_t>(from)]
-                    : -1;
-            for (int c = cur.idx, guard = 0; c != -1 && guard < n;
-                 c = parent_[static_cast<std::size_t>(c)], ++guard) {
-                chain.push_back(c);
-                if (c == origin) {
-                    break;
-                }
-            }
-            std::reverse(chain.begin(), chain.end());
-            connect_city(city, from, arrived, std::move(chain));
-            g_[static_cast<std::size_t>(cur.idx)] = 0;
-            parent_[static_cast<std::size_t>(cur.idx)] = -1;
-            tree_src_[static_cast<std::size_t>(cur.idx)] = city;
-            open_.push(Item{0, cur.idx});
-            continue;
+        dest = alt;
+        dest_cell = ni;
+        best_pop = pop;
+        direct = true;
+    }
+    const auto stamp = [&](int x, int y) { mark_covered(x, y, planned_.data()); };
+    if (direct) {
+        fine_.resize(before);
+        if (fine_.empty() || fine_.back().x != leg_from.x || fine_.back().y != leg_from.y) {
+            fine_.push_back(leg_from);
         }
-        relax(cur.idx);
-    }
-    if (connected_ >= cities || open_.empty()) {
-        build_tour();
-    }
-    return ready() || nothing_left() || no_route();
-}
-
-int TourSearch::measure(int city) {
-    int total = 0;
-    for (const auto& edge : children_[static_cast<std::size_t>(city)]) {
-        total += edge.cost + measure(edge.to);
-    }
-    sub_[static_cast<std::size_t>(city)] = total;
-    return total;
-}
-
-void TourSearch::note_cell(int cell) {
-    if (cell < 0 || cell >= cell_count()) {
-        return;
-    }
-    const GridPoint point = fine_[static_cast<std::size_t>(cell)];
-    int index = 0;
-    if (!path_.empty() && path_.back().x == point.x && path_.back().y == point.y) {
-        index = static_cast<int>(path_.size()) - 1;
+        fine_.push_back(dest);
+        stamp(leg_from.x, leg_from.y);
+        stamp(dest.x, dest.y);
+        const int dx = dest.x - leg_from.x;
+        const int dy = dest.y - leg_from.y;
+        const int span = (std::max)(std::abs(dx), std::abs(dy));
+        const int step = (std::max)(8, coverage_ / 2);
+        for (int s = step; s < span; s += step) {
+            stamp(leg_from.x + dx * s / span, leg_from.y + dy * s / span);
+        }
+        cur_ = dest;
+        cur_cell_ = dest_cell;
     } else {
-        index = static_cast<int>(path_.size());
-        path_.push_back(point);
+        for (std::size_t i = 1; i < walked.size(); ++i) {
+            fine_.push_back(walked[i]);
+            stamp(walked[i].x, walked[i].y);
+        }
+        cur_ = fine_.back();
+        cur_cell_ = target;
     }
-    const int vi = vp_at_[static_cast<std::size_t>(cell)];
-    if (vi >= 0 && viewpoints_[static_cast<std::size_t>(vi)].path_index < 0) {
-        viewpoints_[static_cast<std::size_t>(vi)].path_index = index;
+    planned_[static_cast<std::size_t>(target)] = 1;
+    if (dest_cell != target) {
+        planned_[static_cast<std::size_t>(dest_cell)] = 1;
     }
+    last_goal_ = target;
+    return true;
 }
 
-void TourSearch::append_cells(const std::vector<int>& cells, bool reverse) {
-    if (!reverse) {
-        for (const int cell : cells) {
-            note_cell(cell);
-        }
+void ExploreMap::finish_route(CellOpenFn open, const void* ctx) {
+    if (fine_.size() < 2 || last_goal_ < 0) {
+        phase_ = Phase::Clear;
+        path_.clear();
         return;
     }
-    for (int i = static_cast<int>(cells.size()); i-- > 0;) {
-        note_cell(cells[static_cast<std::size_t>(i)]);
+    const GridPoint tail = fine_.back();
+    path_ = compress(fine_, open, ctx);
+    if (path_.size() < 2 || path_.back().x != tail.x || path_.back().y != tail.y) {
+        path_ = fine_;
     }
+    goal_ = last_goal_;
+    phase_ = Phase::Ready;
 }
 
-void TourSearch::walk(int city, bool must_return) {
-    const auto& kids = children_[static_cast<std::size_t>(city)];
-    std::vector<int> order(kids.size());
-    for (int i = 0; i < static_cast<int>(order.size()); ++i) {
-        order[static_cast<std::size_t>(i)] = i;
-    }
-    std::sort(order.begin(), order.end(), [&](int a, int b) {
-        const auto& ea = kids[static_cast<std::size_t>(a)];
-        const auto& eb = kids[static_cast<std::size_t>(b)];
-        const int ca = ea.cost + sub_[static_cast<std::size_t>(ea.to)];
-        const int cb = eb.cost + sub_[static_cast<std::size_t>(eb.to)];
-        if (ca != cb) {
-            return ca < cb;
-        }
-        return ea.to < eb.to;
-    });
-    for (int k = 0; k < static_cast<int>(order.size()); ++k) {
-        const auto& edge = kids[static_cast<std::size_t>(order[static_cast<std::size_t>(k)])];
-        const bool last = k + 1 == static_cast<int>(order.size());
-        const bool back = must_return || !last;
-        append_cells(edge.cells, false);
-        walk(edge.to, back);
-        if (back) {
-            append_cells(edge.cells, true);
-        }
-    }
-}
-
-void TourSearch::build_tour() {
-    path_.clear();
-    for (auto& vp : viewpoints_) {
-        vp.path_index = -1;
-    }
-    const int cities = static_cast<int>(city_cell_.size());
-    if (cities <= 0) {
-        phase_ = viewpoints_.empty() ? Phase::Clear : Phase::NoRoute;
+void ExploreMap::step(int budget, CellOpenFn open, const void* ctx) {
+    if (phase_ != Phase::Search || open == nullptr) {
         return;
     }
-    if (static_cast<int>(children_.size()) < cities) {
-        children_.resize(static_cast<std::size_t>(cities));
+    if (budget < 1) {
+        budget = 1;
     }
-    sub_.assign(static_cast<std::size_t>(cities), 0);
-    measure(0);
-    note_cell(city_cell_[0]);
-    walk(0, false);
-    phase_ = viewpoints_.empty() ? Phase::Clear : Phase::Ready;
-    open_ = {};
+    int expanded = 0;
+    while (expanded < budget && phase_ == Phase::Search) {
+        if (!leg_) {
+            if (++gen_ == 0) {
+                std::fill(generation_.begin(), generation_.end(), 0);
+                gen_ = 1;
+            }
+            const int root_x = cur_cell_ % width_c_;
+            const int root_y = cur_cell_ / width_c_;
+            Came& root = came_[static_cast<std::size_t>(cur_cell_)];
+            root.parent = cur_cell_;
+            root.entry_lx = static_cast<std::uint8_t>(cur_.x - root_x * kExploreCoarse);
+            root.entry_ly = static_cast<std::uint8_t>(cur_.y - root_y * kExploreCoarse);
+            generation_[static_cast<std::size_t>(cur_cell_)] = gen_;
+            queue_.clear();
+            queue_.push_back(cur_cell_);
+            queue_head_ = 0;
+            leg_ = true;
+        }
+
+        int target = -1;
+        while (queue_head_ < queue_.size() && expanded < budget) {
+            const int cell = queue_[queue_head_++];
+            ++expanded;
+            if (cell != cur_cell_ && planned_[static_cast<std::size_t>(cell)] == 0) {
+                target = cell;
+                break;
+            }
+            const Came& at = came_[static_cast<std::size_t>(cell)];
+            const int cx = cell % width_c_;
+            const int cy = cell / width_c_;
+            int seen[kExploreCoarse * kExploreCoarse];
+            flood64(open_[static_cast<std::size_t>(cell)], at.entry_lx, at.entry_ly, seen);
+            for (int dir = 0; dir < 4; ++dir) {
+                const int nx = cx + kDx[dir];
+                const int ny = cy + kDy[dir];
+                if (nx < 0 || ny < 0 || nx >= width_c_ || ny >= height_c_) {
+                    continue;
+                }
+                const int ni = ny * width_c_ + nx;
+                if (generation_[static_cast<std::size_t>(ni)] == gen_) {
+                    continue;
+                }
+                int lx = 0;
+                int ly = 0;
+                int rx = 0;
+                int ry = 0;
+                if (!cross_open(open_[static_cast<std::size_t>(cell)],
+                                open_[static_cast<std::size_t>(ni)], dir, seen, &lx, &ly, &rx,
+                                &ry)) {
+                    continue;
+                }
+                Came& into = came_[static_cast<std::size_t>(ni)];
+                into.parent = cell;
+                into.entry_lx = static_cast<std::uint8_t>(rx);
+                into.entry_ly = static_cast<std::uint8_t>(ry);
+                into.from_lx = static_cast<std::uint8_t>(lx);
+                into.from_ly = static_cast<std::uint8_t>(ly);
+                generation_[static_cast<std::size_t>(ni)] = gen_;
+                queue_.push_back(ni);
+            }
+        }
+        if (target < 0) {
+            if (queue_head_ < queue_.size()) {
+                return;
+            }
+            leg_ = false;
+            finish_route(open, ctx);
+            return;
+        }
+        if (!extend_leg(target, open, ctx)) {
+            return;
+        }
+        leg_ = false;
+    }
 }
 
-void TourSearch::mark_covered(int px, int py, std::uint8_t* covered) const {
+
+void ExploreMap::mark_covered(int px, int py, std::uint8_t* covered) const {
     if (covered == nullptr || width_c_ <= 0) {
         return;
     }
@@ -791,57 +942,6 @@ void TourSearch::mark_covered(int px, int py, std::uint8_t* covered) const {
             covered[i] = 1;
         }
     });
-}
-
-bool TourSearch::disk_covered(const PlanViewpoint& vp, const std::uint8_t* covered,
-                              const std::uint8_t* blocked) const {
-    if (covered == nullptr || width_c_ <= 0) {
-        return false;
-    }
-    bool ok = true;
-    for_disk(width_c_, height_c_, vp.at.x, vp.at.y, coverage_, [&](int i) {
-        if (!ok || walkable_[static_cast<std::size_t>(i)] == 0) {
-            return;
-        }
-        if (blocked != nullptr && blocked[i] != 0) {
-            return;
-        }
-        if (covered[i] == 0) {
-            ok = false;
-        }
-    });
-    return ok;
-}
-
-bool TourSearch::missed_behind(int cursor, int px, int py,
-                               const std::uint8_t* covered,
-                               const std::uint8_t* blocked) const {
-    for (const auto& vp : viewpoints_) {
-        if (vp.path_index < 0 || vp.path_index + 8 > cursor) {
-            continue;
-        }
-        if (dist_sq(px, py, vp.at.x, vp.at.y) <= coverage_ * coverage_) {
-            continue;
-        }
-        if (!disk_covered(vp, covered, blocked)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-bool TourSearch::reachable_done(const std::uint8_t* covered,
-                                const std::uint8_t* blocked) const {
-    for (const auto& vp : viewpoints_) {
-        if (blocked != nullptr && vp.cell >= 0 &&
-            vp.cell < cell_count() && blocked[vp.cell] != 0) {
-            continue;
-        }
-        if (vp.path_index < 0 || !disk_covered(vp, covered, blocked)) {
-            return false;
-        }
-    }
-    return true;
 }
 
 }  // namespace poe::sim

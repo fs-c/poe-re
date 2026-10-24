@@ -117,7 +117,13 @@ IDXGISwapChain* g_queue_search_swap = nullptr;
 ID3D12DescriptorHeap* g_rtv_heap = nullptr;
 ID3D12DescriptorHeap* g_srv_heap = nullptr;
 ID3D12CommandAllocator* g_alloc[kDx12Frames]{};
-ID3D12GraphicsCommandList* g_cmd = nullptr;
+ID3D12GraphicsCommandList* g_cmd[kDx12Frames]{};
+// List left open by Reset, so a fault can Close it before the next Present.
+ID3D12GraphicsCommandList* g_open_cmd = nullptr;
+UINT64 g_frame_fence[kDx12Frames]{};
+// ImGui DX12 cycles its own vertex buffers, independent of the backbuffer.
+UINT64 g_imgui_fence[kDx12Frames]{};
+UINT g_imgui_slot = 0;
 ID3D12Fence* g_fence = nullptr;
 UINT64 g_fence_val = 0;
 UINT64 g_submitted_fence = 0;
@@ -783,11 +789,6 @@ void wait_gpu() {
     g_submitted_fence = value;
 }
 
-// Wait only until our last overlay submit is done. Does not flush game work.
-void wait_overlay() {
-    wait_fence(g_submitted_fence);
-}
-
 void drop_dx12_buffers() {
     wait_gpu();
     for (UINT i = 0; i < kDx12Frames; ++i) {
@@ -906,14 +907,14 @@ bool init_dx12(IDXGISwapChain* swap) {
             sc3->Release();
             return false;
         }
+        if (FAILED(device->CreateCommandList(
+                0, D3D12_COMMAND_LIST_TYPE_DIRECT, g_alloc[i], nullptr,
+                IID_PPV_ARGS(&g_cmd[i])))) {
+            sc3->Release();
+            return false;
+        }
+        g_cmd[i]->Close();
     }
-    if (FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
-                                         g_alloc[0], nullptr,
-                                         IID_PPV_ARGS(&g_cmd)))) {
-        sc3->Release();
-        return false;
-    }
-    g_cmd->Close();
     if (FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE,
                                    IID_PPV_ARGS(&g_fence)))) {
         sc3->Release();
@@ -928,7 +929,7 @@ bool init_dx12(IDXGISwapChain* swap) {
     ImGui_ImplDX12_InitInfo info{};
     info.Device = device;
     info.CommandQueue = g_queue;
-    info.NumFramesInFlight = static_cast<int>(g_bb_count);
+    info.NumFramesInFlight = static_cast<int>(kDx12Frames);
     info.RTVFormat = g_bb_format;
     info.SrvDescriptorHeap = g_srv_heap;
     info.SrvDescriptorAllocFn = &srv_alloc;
@@ -1032,19 +1033,33 @@ void render_dx12(IDXGISwapChain* swap) {
         sc3->Release();
         return;
     }
-    wait_overlay();
+    // Skip this frame when the allocator or the ImGui buffer we would reuse
+    // is still on the GPU. Waiting here stalls Present and drops FPS.
+    const UINT imgui_slot = g_imgui_slot % kDx12Frames;
+    if (g_fence == nullptr || g_cmd[frame] == nullptr ||
+        g_alloc[frame] == nullptr) {
+        sc3->Release();
+        return;
+    }
+    const UINT64 done = g_fence->GetCompletedValue();
+    if (done < g_frame_fence[frame] || done < g_imgui_fence[imgui_slot]) {
+        sc3->Release();
+        return;
+    }
     HRESULT hr = g_alloc[frame]->Reset();
     if (FAILED(hr)) {
         dbg("allocator Reset failed 0x%08lX", static_cast<unsigned long>(hr));
         sc3->Release();
         return;
     }
-    hr = g_cmd->Reset(g_alloc[frame], nullptr);
+    auto* cmd = g_cmd[frame];
+    hr = cmd->Reset(g_alloc[frame], nullptr);
     if (FAILED(hr)) {
         dbg("cmd Reset failed 0x%08lX", static_cast<unsigned long>(hr));
         sc3->Release();
         return;
     }
+    g_open_cmd = cmd;
 
     D3D12_RESOURCE_BARRIER to_rt{};
     to_rt.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -1052,25 +1067,29 @@ void render_dx12(IDXGISwapChain* swap) {
     to_rt.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
     to_rt.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
     to_rt.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-    g_cmd->ResourceBarrier(1, &to_rt);
-    g_cmd->OMSetRenderTargets(1, &g_rtv[frame], FALSE, nullptr);
-    g_cmd->SetDescriptorHeaps(1, &g_srv_heap);
-    ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), g_cmd);
+    cmd->ResourceBarrier(1, &to_rt);
+    cmd->OMSetRenderTargets(1, &g_rtv[frame], FALSE, nullptr);
+    cmd->SetDescriptorHeaps(1, &g_srv_heap);
+    ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), cmd);
+    g_imgui_slot++;
 
     D3D12_RESOURCE_BARRIER to_present = to_rt;
     to_present.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
     to_present.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
-    g_cmd->ResourceBarrier(1, &to_present);
-    hr = g_cmd->Close();
+    cmd->ResourceBarrier(1, &to_present);
+    hr = cmd->Close();
+    g_open_cmd = nullptr;
     if (FAILED(hr)) {
         dbg("cmd Close failed 0x%08lX", static_cast<unsigned long>(hr));
         sc3->Release();
         return;
     }
-    ID3D12CommandList* lists[] = {g_cmd};
+    ID3D12CommandList* lists[] = {cmd};
     g_queue->ExecuteCommandLists(1, lists);
     const UINT64 value = ++g_fence_val;
     if (SUCCEEDED(g_queue->Signal(g_fence, value))) {
+        g_frame_fence[frame] = value;
+        g_imgui_fence[imgui_slot] = value;
         g_submitted_fence = value;
     }
     sc3->Release();
@@ -1082,6 +1101,20 @@ void draw_overlay(IDXGISwapChain* swap) {
     if (have_d1 && (d1.Width < 64 || d1.Height < 64)) {
         return;
     }
+    // Present and Present1 are both hooked, and one often calls the other.
+    // Drawing twice in the same frame doubles the GPU submit.
+    static IDXGISwapChain* drawn_swap = nullptr;
+    static LARGE_INTEGER drawn_at{};
+    LARGE_INTEGER now{};
+    LARGE_INTEGER freq{};
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    const LONGLONG min_gap = freq.QuadPart / 1000;
+    if (drawn_swap == swap && now.QuadPart - drawn_at.QuadPart < min_gap) {
+        return;
+    }
+    drawn_swap = swap;
+    drawn_at = now;
 
     ensure_queue(swap);
 
@@ -1172,8 +1205,9 @@ void draw_overlay_seh(IDXGISwapChain* swap, UINT flags) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         dbg("overlay raised 0x%08lX", GetExceptionCode());
         __try {
-            if (g_cmd != nullptr) {
-                g_cmd->Close();
+            if (g_open_cmd != nullptr) {
+                g_open_cmd->Close();
+                g_open_cmd = nullptr;
             }
         } __except (EXCEPTION_EXECUTE_HANDLER) {
         }
@@ -1183,10 +1217,34 @@ void draw_overlay_seh(IDXGISwapChain* swap, UINT flags) {
     LeaveCriticalSection(&g_gpu_cs);
 }
 
+thread_local int g_present_depth = 0;
+
+struct PresentScope {
+    bool entered = false;
+    bool draw = false;
+
+    explicit PresentScope(UINT flags) {
+        if (!g_unloading.load() && (flags & DXGI_PRESENT_TEST) == 0) {
+            entered = true;
+            draw = g_present_depth++ == 0;
+        }
+    }
+
+    ~PresentScope() {
+        if (entered && g_present_depth > 0) {
+            --g_present_depth;
+        }
+    }
+
+    PresentScope(const PresentScope&) = delete;
+    PresentScope& operator=(const PresentScope&) = delete;
+};
+
 HRESULT STDMETHODCALLTYPE hk_present(IDXGISwapChain* swap,
                                      UINT sync,
                                      UINT flags) {
-    if (!g_unloading.load()) {
+    PresentScope scope(flags);
+    if (scope.draw) {
         draw_overlay_seh(swap, flags);
     }
     return orig_present(swap, sync, flags);
@@ -1195,7 +1253,8 @@ HRESULT STDMETHODCALLTYPE hk_present(IDXGISwapChain* swap,
 HRESULT STDMETHODCALLTYPE hk_present_b(IDXGISwapChain* swap,
                                        UINT sync,
                                        UINT flags) {
-    if (!g_unloading.load()) {
+    PresentScope scope(flags);
+    if (scope.draw) {
         draw_overlay_seh(swap, flags);
     }
     return orig_present_b(swap, sync, flags);
@@ -1205,7 +1264,8 @@ HRESULT STDMETHODCALLTYPE hk_present1(IDXGISwapChain1* swap,
                                       UINT sync,
                                       UINT flags,
                                       const DXGI_PRESENT_PARAMETERS* params) {
-    if (!g_unloading.load()) {
+    PresentScope scope(flags);
+    if (scope.draw) {
         draw_overlay_seh(swap, flags);
     }
     return orig_present1(swap, sync, flags, params);
@@ -1215,7 +1275,8 @@ HRESULT STDMETHODCALLTYPE hk_present1_b(IDXGISwapChain1* swap,
                                         UINT sync,
                                         UINT flags,
                                         const DXGI_PRESENT_PARAMETERS* params) {
-    if (!g_unloading.load()) {
+    PresentScope scope(flags);
+    if (scope.draw) {
         draw_overlay_seh(swap, flags);
     }
     return orig_present1_b(swap, sync, flags, params);
@@ -1482,7 +1543,10 @@ void uninstall_overlay() {
     for (auto& alloc : g_alloc) {
         drop(alloc);
     }
-    drop(g_cmd);
+    for (auto& cmd : g_cmd) {
+        drop(cmd);
+    }
+    g_open_cmd = nullptr;
     drop(g_fence);
     drop(g_rtv_heap);
     drop(g_srv_heap);
