@@ -672,7 +672,9 @@ void draw_skills_auto(const std::optional<poe::SkillsSnapshot>& skills,
             }
         }
         if (shown_mode == poe::SkillAutoMode::OnDamageTaken) {
-            ImGui::TextDisabled("casts when life or energy shield drops");
+            ImGui::TextDisabled(sim.character_config().es_counts_against_mana
+                                    ? "casts when life drops"
+                                    : "casts when life or energy shield drops");
         }
         if (shown_mode == poe::SkillAutoMode::KeepUp && !s.warcry && !s.aura &&
             !s.effect_active) {
@@ -1539,10 +1541,27 @@ void draw(const sim::FrameSnapshot& snap,
             return;
         }
         if (ImGui::BeginTabItem("Flasks")) {
+            auto character_cfg = sim.character_config();
+            bool es_mana = character_cfg.es_counts_against_mana;
+            if (ImGui::Checkbox("Energy shield counts against mana", &es_mana)) {
+                character_cfg.es_counts_against_mana = es_mana;
+                sim.set_character_config(character_cfg);
+                mark_settings_dirty();
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip(
+                    "Rare. Your ES is spent against mana, not life: health is "
+                    "Life alone and ES loss is not damage. Not used for enemies.");
+            }
+
             auto pause_cfg = sim.pause_config();
             bool enabled = pause_cfg.enabled;
             float pct = pause_cfg.threshold * 100.0f;
-            if (ImGui::Checkbox("Auto-pause at low Life+ES", &enabled)) {
+            // The ID after ## stays fixed while the shown label changes.
+            const char* pause_label = es_mana
+                ? "Auto-pause at low Life##pause"
+                : "Auto-pause at low Life+ES##pause";
+            if (ImGui::Checkbox(pause_label, &enabled)) {
                 pause_cfg.enabled = enabled;
                 sim.set_pause_config(pause_cfg);
                 mark_settings_dirty();

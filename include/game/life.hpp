@@ -53,18 +53,26 @@ struct VitalPool {
     }
 };
 
+// The character's energy shield is spent against mana, not life. Then life
+// alone is health and ES loss is not damage. A setting, not read from the game;
+// the Sim sets it on the character's snapshot. Enemies never set it.
+struct CharacterConfig {
+    bool es_counts_against_mana = false;
+};
+
 struct LifeSnapshot {
     std::uintptr_t address = 0;
     VitalPool life{};
     VitalPool mana{};
     VitalPool es{};
+    bool es_counts_against_mana = false;
 
-    // Life + ES against the unreserved caps (what the HUD treats as usable).
+    // Health is Life, plus ES unless ES counts against mana.
     [[nodiscard]] std::int32_t ehp_current() const {
-        return life.current + es.current;
+        return life.current + health_es_current();
     }
     [[nodiscard]] std::int32_t ehp_unreserved_max() const {
-        return life.unreserved_max() + es.unreserved_max();
+        return life.unreserved_max() + health_es_unreserved_max();
     }
     [[nodiscard]] float ehp_unreserved_ratio() const {
         const std::int32_t cap = ehp_unreserved_max();
@@ -72,6 +80,14 @@ struct LifeSnapshot {
             return 0.0f;
         }
         return static_cast<float>(ehp_current()) / static_cast<float>(cap);
+    }
+
+   private:
+    [[nodiscard]] std::int32_t health_es_current() const {
+        return es_counts_against_mana ? 0 : es.current;
+    }
+    [[nodiscard]] std::int32_t health_es_unreserved_max() const {
+        return es_counts_against_mana ? 0 : es.unreserved_max();
     }
 };
 

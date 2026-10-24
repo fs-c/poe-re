@@ -37,6 +37,8 @@ class Sim {
     void set_skill_config(SkillAutoConfig cfg);
     LowLifePauseConfig pause_config() const;
     void set_pause_config(LowLifePauseConfig cfg);
+    CharacterConfig character_config() const;
+    void set_character_config(CharacterConfig cfg);
     ActivityConfig activity_config() const;
     void set_activity_config(ActivityConfig cfg);
     // Auto-play: explore the area, fighting on the way. Stops on area change
@@ -67,6 +69,7 @@ class Sim {
     SkillAutomator skill_automator_;
     LowLifePauseConfig low_life_pause_{};
     LowLifePauser low_life_pauser_;
+    CharacterConfig character_{};
     ActivityConfig activity_cfg_{};
     ActivityTracker activity_tracker_;
     Explorer explorer_;

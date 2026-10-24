@@ -210,7 +210,8 @@ class SkillAutomator {
     // QueueSkill. If the enemy buff cannot be matched, `interval_s` is the
     // fallback recast period.
     // OnDamageTaken: cast when life or energy shield current falls while max
-    // and reservation stay the same. The hit stays armed briefly so a cast
+    // and reservation stay the same. With ES counting against mana, only life
+    // falls count. The hit stays armed briefly so a cast
     // that is on cooldown or mid-animation still goes out once it is usable.
     // Drops in the short window after our own cast are ignored so a life cost
     // does not retrigger. Skips while this skill's buff is already up.

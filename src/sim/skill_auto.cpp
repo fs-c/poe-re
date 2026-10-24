@@ -275,7 +275,7 @@ std::vector<SkillUse> SkillAutomator::evaluate(
             if (life_drop > 0) {
                 damage += life_drop;
             }
-            if (es_drop > 0) {
+            if (es_drop > 0 && !life->es_counts_against_mana) {
                 damage += es_drop;
             }
             took_damage = damage > 0;

@@ -28,6 +28,7 @@ struct OverlaySettings {
     FlaskAutoConfig flask{};
     SkillAutoConfig skill{};
     LowLifePauseConfig pause{};
+    CharacterConfig character{};
     ActivityConfig activity{};
     sim::PilotConfig pilot{};
     sim::ExploreConfig explore{};
@@ -173,6 +174,10 @@ void read_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
     }
     if (parse_float(value_after(line, "PauseThreshold"), &f)) {
         g_loaded.pause.threshold = std::clamp(f, 0.05f, 0.80f);
+        return;
+    }
+    if (parse_int(value_after(line, "EsCountsAgainstMana"), &v)) {
+        g_loaded.character.es_counts_against_mana = v != 0;
         return;
     }
     if (parse_float(value_after(line, "JitterSigma"), &f)) {
@@ -372,6 +377,7 @@ void apply_all(ImGuiContext*, ImGuiSettingsHandler*) {
         g_sim->set_flask_config(g_loaded.flask);
         g_sim->set_skill_config(g_loaded.skill);
         g_sim->set_pause_config(g_loaded.pause);
+        g_sim->set_character_config(g_loaded.character);
         g_sim->set_activity_config(g_loaded.activity);
         g_sim->set_pilot_config(g_loaded.pilot);
         g_sim->set_explore_config(g_loaded.explore);
@@ -398,6 +404,7 @@ void write_all(ImGuiContext*,
         s.flask = g_sim->flask_config();
         s.skill = g_sim->skill_config();
         s.pause = g_sim->pause_config();
+        s.character = g_sim->character_config();
         s.activity = g_sim->activity_config();
         s.pilot = g_sim->pilot_config();
         s.explore = g_sim->explore_config();
@@ -409,6 +416,8 @@ void write_all(ImGuiContext*,
     buf->appendf("MapCamera=%d\n", s.map_camera ? 1 : 0);
     buf->appendf("PauseEnabled=%d\n", s.pause.enabled ? 1 : 0);
     buf->appendf("PauseThreshold=%.4f\n", s.pause.threshold);
+    buf->appendf("EsCountsAgainstMana=%d\n",
+                 s.character.es_counts_against_mana ? 1 : 0);
     buf->appendf("JitterSigma=%.4f\n", s.flask.jitter_sigma_s);
     buf->appendf("NearbyRange=%d\n", s.activity.nearby_grid_range);
     buf->appendf("ExploreRadius=%d\n", s.explore.radius);

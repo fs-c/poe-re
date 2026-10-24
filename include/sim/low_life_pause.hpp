@@ -6,7 +6,8 @@ namespace poe {
 
 struct LowLifePauseConfig {
     bool enabled = false;
-    // Fraction of unreserved (life + ES). Fires once on the falling edge.
+    // Fraction of unreserved health (see LifeSnapshot). Fires once on the
+    // falling edge.
     float threshold = 0.35f;
 };
 
@@ -14,7 +15,7 @@ class LowLifePauser {
    public:
     void reset() { armed_ = true; }
 
-    // True when Life+ES has just dropped to/below threshold. Stays quiet while
+    // True when health has just dropped to/below threshold. Stays quiet while
     // already paused (so we do not toggle the menu closed) and until the pool
     // recovers above the line — unpausing still-low does not immediately
     // re-fire.

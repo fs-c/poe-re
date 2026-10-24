@@ -86,7 +86,7 @@ inline constexpr float kAttackPauseMin = 0.1f;
 inline constexpr float kAttackPauseMax = 10.0f;
 inline constexpr float kAttackPauseDefault = 0.4f;
 
-// Incoming damage, as a fraction of life + energy shield max per second.
+// Incoming damage, as a fraction of health max per second (see LifeSnapshot).
 inline constexpr float kDangerMin = 0.02f;
 inline constexpr float kDangerMax = 1.0f;
 
@@ -203,7 +203,7 @@ class Pilot {
     std::int32_t focus_ = 0;
     float dps_ = 0.0f;
 
-    // Life + energy shield lost, per tick, over the danger window.
+    // Health lost, per tick, over the danger window.
     std::deque<std::pair<std::chrono::steady_clock::time_point, std::int32_t>>
         losses_;
     std::int32_t last_ehp_ = -1;

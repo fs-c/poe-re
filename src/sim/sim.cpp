@@ -80,6 +80,16 @@ void Sim::set_pause_config(LowLifePauseConfig cfg) {
     low_life_pause_ = cfg;
 }
 
+CharacterConfig Sim::character_config() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return character_;
+}
+
+void Sim::set_character_config(CharacterConfig cfg) {
+    std::lock_guard<std::mutex> lock(mu_);
+    character_ = cfg;
+}
+
 ActivityConfig Sim::activity_config() const {
     std::lock_guard<std::mutex> lock(mu_);
     return activity_cfg_;
@@ -165,13 +175,17 @@ void Sim::tick(Actions& actions, const std::function<void()>& request_pause) {
         return;
     }
 
-    const auto player = locator_.refresh(game_);
+    auto player = locator_.refresh(game_);
     if (!player) {
         reset_automators();
         last_session_ = 0;
         snap.status = "not in an instance";
         publish(std::move(snap));
         return;
+    }
+    if (player->life) {
+        player->life->es_counts_against_mana =
+            character_config().es_counts_against_mana;
     }
 
     snap.player = player;

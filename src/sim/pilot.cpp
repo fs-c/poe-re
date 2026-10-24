@@ -356,8 +356,10 @@ PilotSnapshot Pilot::tick(const PilotConfig& cfg,
         s.focus_eta_s = eta(*focus, now);
     }
 
-    // A swing in progress: moving would cancel it.
-    if (attack_busy(*skills, now)) {
+    // A swing in progress: moving would cancel it. A travel skill's action is
+    // not one: the Mover finishes it along the route, clicking Move or
+    // blinking out of its end.
+    if (!mover_.travelling() && attack_busy(*skills, now)) {
         s.mode = "attack";
         s.note = "swinging";
         return s;
@@ -365,11 +367,11 @@ PilotSnapshot Pilot::tick(const PilotConfig& cfg,
 
     const float range = static_cast<float>(clamp_attack_range(cfg.range_cells));
     const SkillSnapshot* attack = find_attack(*skills, cfg.attack_id);
-    if (focus != nullptr) {
+    if (focus != nullptr && !mover_.travelling()) {
         const bool can_attack =
             attack != nullptr && attack->flags != 0 && attack->usable &&
             !attack->in_use && !attack->on_cooldown && now >= next_attack_ &&
-            !mover_.travelling() && focus->dist <= range * kInRange;
+            focus->dist <= range * kInRange;
         if (can_attack) {
             actions.use_skill(game, player,
                               aimed_skill_use(*attack, focus->at.x, focus->at.y));
