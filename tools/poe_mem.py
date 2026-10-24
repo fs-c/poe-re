@@ -8,6 +8,7 @@ only. Nothing is written to the game.
     python tools/poe_mem.py player
     python tools/poe_mem.py skills
     python tools/poe_mem.py terrain [radius]
+    python tools/poe_mem.py monsters [radius]
     python tools/poe_mem.py entities [radius] [--grep s] [--all]
     python tools/poe_mem.py watch [seconds] [interval_ms] [--out f.csv] [--log [--grep s]]
     python tools/poe_mem.py dump <addr> [bytes]
@@ -77,6 +78,17 @@ TILE_LAYER_COUNT = 2
 TILE_LAYER_STRIDE = 0x18
 TILE_BYTES_PER_ROW = 0x100
 CELLS_PER_TILE = 23
+
+AREA_ENTITY_MANAGER = 0xA18
+ENTITY_AWAKE_MAP = 0x10
+ENTITY_ID = 0x88
+LIFE_POOL_LIFE = 0x178
+LIFE_POOL_ES = 0x210
+POOL_MAX = 0x2C
+POOL_CURRENT = 0x30
+OMP_RARITY = 0x144
+TARGETABLE_ON = 0x50
+TARGETABLE_HIDDEN = 0x5A
 
 ACTOR_SKILL_MANAGER = 0x598
 MANAGER_COOLDOWNS = 0x170
@@ -442,6 +454,59 @@ class Poe(Proc):
                 node = self.ptr(node + 0x10)
         return out
 
+    def entities(self, limit: int = 4096) -> list[int]:
+        """Awake entity handles (the std::map values), in key order."""
+        head = self.ptr(self.area() + AREA_ENTITY_MANAGER + ENTITY_AWAKE_MAP)
+        out: list[int] = []
+        stack = [self.ptr(head + 8)]  # root is the head's parent
+        while stack and len(out) < limit:
+            node = stack.pop()
+            if not node or self.u8(node + 0x19):
+                continue
+            out.append(self.ptr(node + 0x28))
+            stack.append(self.ptr(node))
+            stack.append(self.ptr(node + 0x10))
+        return out
+
+    def pool(self, life: int, base: int) -> tuple[int, int]:
+        return (self.i32(life + base + POOL_CURRENT) or 0, self.i32(life + base + POOL_MAX) or 0)
+
+    def monsters(self, radius: int) -> list[dict]:
+        """Hostile, live, attackable monsters within `radius` location cells."""
+        me = self.player()
+        px, py = me["grid"]
+        out = []
+        for h in self.entities():
+            loc = self.location(h)
+            if not loc:
+                continue
+            gx, gy = self.i32(loc + LOC_GRID), self.i32(loc + LOC_GRID + 4)
+            if gx is None or (gx - px) ** 2 + (gy - py) ** 2 > radius * radius:
+                continue
+            comps = self.components(h)
+            if "Monster" not in comps or "Life" not in comps:
+                continue
+            alliance = self.u16(loc + LOC_ALLIANCE) or 0
+            if ((alliance ^ me["alliance"]) & 0x7FFF) == 0:
+                continue
+            life = comps["Life"]
+            hp, es = self.pool(life, LIFE_POOL_LIFE), self.pool(life, LIFE_POOL_ES)
+            if hp[0] <= 0:
+                continue
+            tgt = comps.get("Targetable", 0)
+            out.append({
+                "handle": h,
+                "id_handle": self.i32(h + ENTITY_ID),
+                "id_object": self.i32(self.game_object(h) + ENTITY_ID),
+                "grid": (gx, gy),
+                "dist": ((gx - px) ** 2 + (gy - py) ** 2) ** 0.5,
+                "rarity": self.i32(comps["ObjectMagicProperties"] + OMP_RARITY)
+                if "ObjectMagicProperties" in comps else None,
+                "life": hp, "es": es,
+                "targetable": (self.u8(tgt + TARGETABLE_ON), self.u8(tgt + TARGETABLE_HIDDEN)) if tgt else None,
+            })
+        return sorted(out, key=lambda m: m["dist"])
+
     # --- terrain -----------------------------------------------------------
 
     def tile_map(self) -> dict:
@@ -710,6 +775,13 @@ def cmd_watch(p: Poe, args) -> None:
         print(row)
 
 
+def cmd_monsters(p: Poe, args) -> None:
+    for m in p.monsters(args.radius):
+        print(f"{m['dist']:6.1f} id {m['id_handle']}/{m['id_object']} rarity {m['rarity']} "
+              f"life {m['life'][0]}/{m['life'][1]} es {m['es'][0]}/{m['es'][1]} "
+              f"targetable {m['targetable']} at {m['grid']}")
+
+
 def cmd_dump(p: Poe, args) -> None:
     addr = int(args.addr, 16)
     raw = p.read(addr, args.bytes)
@@ -743,6 +815,9 @@ def main() -> None:
     w.add_argument("--log", action="store_true", help="print the overlay's debug lines")
     w.add_argument("--grep", help="only debug lines containing this")
     w.set_defaults(fn=cmd_watch)
+    m = sub.add_parser("monsters")
+    m.add_argument("radius", type=int, nargs="?", default=200)
+    m.set_defaults(fn=cmd_monsters)
     d = sub.add_parser("dump")
     d.add_argument("addr")
     d.add_argument("bytes", type=lambda v: int(v, 0), nargs="?", default=0x100)

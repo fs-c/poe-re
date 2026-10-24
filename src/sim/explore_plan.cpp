@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cmath>
 #include <cstdlib>
 #include <functional>
 #include <queue>
@@ -20,6 +21,11 @@ constexpr int kWallCost = 6 * kNavBlock;
 constexpr int kSnap = 32;
 // Larger than any real walking distance, small enough to add without overflow.
 constexpr int kFar = 1 << 28;
+// straighten: path points a stretch may span, seconds per corner, and seconds
+// per ring of clearance a stretch is short of somewhere along it.
+constexpr std::size_t kStretchWindow = 96;
+constexpr float kCornerTime = 0.03f;
+constexpr float kWallTime = 0.06f;
 
 // Cells in a block. Each takes a 4-bit label; a block holds at most 8 pieces
 // (a checkerboard).
@@ -402,6 +408,78 @@ std::vector<GridPoint> find_path(const NavGrid& nav, GridPoint from,
     }
     std::reverse(path.begin(), path.end());
     return path;
+}
+
+std::vector<GridPoint> straighten(const NavGrid& nav,
+                                  const std::vector<GridPoint>& path,
+                                  const MoveModel& model,
+                                  const Cancel* cancel) {
+    const std::size_t n = path.size();
+    if (n < 3) {
+        return path;
+    }
+    // Least clearance at the blocks a stretch passes, sampled a block apart.
+    const auto clearance = [&](GridPoint a, GridPoint b) {
+        const double len = std::sqrt(static_cast<double>(dist_sq(a, b)));
+        const int steps = std::max(1, static_cast<int>(len / kNavBlock));
+        int least = NavGrid::kClearCap;
+        for (int s = 0; s <= steps && least > 0; ++s) {
+            const double t = static_cast<double>(s) / steps;
+            const GridPoint p{static_cast<int>(std::lround(a.x + (b.x - a.x) * t)),
+                              static_cast<int>(std::lround(a.y + (b.y - a.y) * t))};
+            least = std::min(least, nav.clearance(p));
+        }
+        return least;
+    };
+    std::vector<float> best(n, 1e30f);
+    std::vector<std::size_t> from(n, 0);
+    best[0] = 0.0f;
+    for (std::size_t j = 1; j < n; ++j) {
+        if ((j & 0x3F) == 0 && cancelled(cancel)) {
+            return {};
+        }
+        const std::size_t lo = j > kStretchWindow ? j - kStretchWindow : 0;
+        for (std::size_t i = j; i-- > lo;) {
+            if (best[i] >= best[j]) {
+                continue;
+            }
+            // Neighbouring points are linked, so i = j - 1 is always open.
+            if (i + 1 < j && !nav.line_open(path[i], path[j])) {
+                continue;
+            }
+            const float len =
+                static_cast<float>(std::sqrt(static_cast<double>(dist_sq(path[i], path[j]))));
+            const float t = best[i] + model.time(len) + kCornerTime +
+                            kWallTime * static_cast<float>(
+                                NavGrid::kClearCap - clearance(path[i], path[j]));
+            if (t < best[j]) {
+                best[j] = t;
+                from[j] = i;
+            }
+        }
+    }
+    std::vector<std::size_t> corners;
+    for (std::size_t j = n - 1; j != 0; j = from[j]) {
+        corners.push_back(j);
+    }
+    corners.push_back(0);
+    std::reverse(corners.begin(), corners.end());
+
+    std::vector<GridPoint> out;
+    out.push_back(path[0]);
+    for (std::size_t c = 1; c < corners.size(); ++c) {
+        const GridPoint a = path[corners[c - 1]];
+        const GridPoint b = path[corners[c]];
+        const double len = std::sqrt(static_cast<double>(dist_sq(a, b)));
+        const int steps = std::max(1, static_cast<int>(len / kStretchStep));
+        for (int s = 1; s < steps; ++s) {
+            const double t = static_cast<double>(s) / steps;
+            out.push_back({static_cast<int>(std::lround(a.x + (b.x - a.x) * t)),
+                           static_cast<int>(std::lround(a.y + (b.y - a.y) * t))});
+        }
+        out.push_back(b);
+    }
+    return out;
 }
 
 void Coverage::reset(int fine_w, int fine_h) {

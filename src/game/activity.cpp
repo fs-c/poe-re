@@ -261,22 +261,21 @@ bool life_alive(const Game& game, std::uintptr_t life) {
     return current && *current > 0;
 }
 
-// Same VitalPool max fields as the player life reader. Energy shield is part
-// of the pool so an energy-shield boss still counts as heavy.
-std::int32_t life_pool_max(const Game& game, std::uintptr_t life) {
+// Life plus energy shield, the VitalPool field at `field` (max or current)
+// of both. 0 when neither could be read.
+std::int32_t life_pool(const Game& game, std::uintptr_t life,
+                       std::uint32_t field) {
     if (life == 0) {
         return 0;
     }
-    const auto life_max =
-        game.read<std::int32_t>(life + off::kLifePoolLife + off::kPoolMax);
-    const auto es_max =
-        game.read<std::int32_t>(life + off::kLifePoolEs + off::kPoolMax);
+    const auto hp = game.read<std::int32_t>(life + off::kLifePoolLife + field);
+    const auto es = game.read<std::int32_t>(life + off::kLifePoolEs + field);
     std::int64_t sum = 0;
-    if (life_max && *life_max > 0) {
-        sum += *life_max;
+    if (hp && *hp > 0) {
+        sum += *hp;
     }
-    if (es_max && *es_max > 0) {
-        sum += *es_max;
+    if (es && *es > 0) {
+        sum += *es;
     }
     if (sum <= 0) {
         return 0;
@@ -490,6 +489,7 @@ ActivitySnapshot read_activity(
     }
 
     const int range_sq = nearby_grid_range * nearby_grid_range;
+    const int fight_sq = kFightRange * kFightRange;
     walk_std_map(game, *head, kMaxAwake, [&](const StdMapNode& node) {
         const auto entity = node.value;
         if (!plausible_ptr(entity) || entity == player.address) {
@@ -503,10 +503,12 @@ ActivitySnapshot read_activity(
         if (!grid || !grid_set(*grid)) {
             return;
         }
-        const bool in_range = grid_dist_sq(*grid, *player_grid) <= range_sq;
+        const int dist_sq = grid_dist_sq(*grid, *player_grid);
+        const bool in_range = dist_sq <= range_sq;
+        const bool in_fight = dist_sq <= fight_sq;
         if (in_range) {
             ++snap.nearby_count;
-        } else if (!map_pass) {
+        } else if (!map_pass && !in_fight) {
             return;
         } else if (cached_static(poi_class, read_entity_id(game, entity),
                                  entity)) {
@@ -543,7 +545,7 @@ ActivitySnapshot read_activity(
             !attackable(game, comps.get(Component::Targetable))) {
             return;
         }
-        const auto pool = life_pool_max(game, life);
+        const auto pool = life_pool(game, life, off::kPoolMax);
         const auto rarity =
             rarity_at(game, comps.get(Component::ObjectMagicProperties));
         if (map_pass &&
@@ -555,6 +557,17 @@ ActivitySnapshot read_activity(
             mark.rarity = rarity;
             mark.life_max = pool;
             snap.map_hostiles.push_back(mark);
+        }
+        if (in_fight && snap.fight.size() <
+                            static_cast<std::size_t>(kMaxFightHostiles)) {
+            NearbyHostile f{};
+            f.grid_x = grid->x;
+            f.grid_y = grid->y;
+            f.rarity = rarity;
+            f.life_max = pool;
+            f.life = life_pool(game, life, off::kPoolCurrent);
+            f.id = read_entity_id(game, handle->address);
+            snap.fight.push_back(f);
         }
         if (!in_range) {
             return;

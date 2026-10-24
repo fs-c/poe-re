@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -258,82 +259,106 @@ bool pick_skill(const char* label,
     return true;
 }
 
-void draw_combat_controls(const std::optional<poe::SkillsSnapshot>& skills,
-                          poe::sim::Sim& sim) {
-    auto cfg = sim.combat_config();
-    int style = static_cast<int>(cfg.style);
+void draw_pilot_controls(const std::optional<poe::SkillsSnapshot>& skills,
+                         poe::sim::Sim& sim) {
+    auto cfg = sim.pilot_config();
+    bool changed = false;
+    changed |= pick_skill("Main attack", skills, cfg.attack_id);
+    float range_world = poe::sim::attack_range_world(cfg.range_cells);
     ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::Combo("Play style", &style, poe::sim::kPlayStyleCombo)) {
-        cfg.style = poe::sim::play_style_from_int(style);
-        sim.set_combat_config(cfg);
-        mark_settings_dirty();
-    }
-    ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::SliderFloat("Attack pause", &cfg.attack_pause_s,
-                           poe::sim::kAttackPauseMin, poe::sim::kAttackPauseMax,
-                           "%.2f s", ImGuiSliderFlags_Logarithmic)) {
-        sim.set_combat_config(cfg);
-        mark_settings_dirty();
+    if (ImGui::SliderFloat("Range", &range_world,
+                           poe::sim::kAttackRangeWorldMin,
+                           poe::sim::kAttackRangeWorldMax, "%.0f")) {
+        cfg.range_cells = poe::sim::attack_range_cells(range_world);
+        changed = true;
     }
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip(
-            "Minimum time between attacks. Raise it when the attack only "
-            "triggers other skills (spellslinger)");
+            "World units, same scale as a skill's range. Attacks go out within "
+            "it; staying by a target keeps inside it.");
     }
-
-    if (cfg.style == poe::sim::PlayStyle::RighteousFire) {
-        if (pick_skill("High-life skill", skills, cfg.heavy_skill_id)) {
-            sim.set_combat_config(cfg);
-            mark_settings_dirty();
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip(
-                "Cast once standing in the burn, at a monster whose life and energy shield max is at least %d",
-                poe::sim::kHeavyLife);
-        }
-        float aura_world = poe::sim::rf_aura_world(cfg.aura_cells);
-        ImGui::SetNextItemWidth(-1.0f);
-        if (ImGui::SliderFloat("Fire radius", &aura_world,
-                               poe::sim::kRfAuraWorldMin,
-                               poe::sim::kRfAuraWorldMax, "%.0f")) {
-            cfg.aura_cells = poe::sim::rf_aura_cells(aura_world);
-            sim.set_combat_config(cfg);
-            mark_settings_dirty();
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip(
-                "World units, same scale as a skill's range. Base Righteous Fire is 18");
-        }
-        ImGui::TextDisabled(
-            "Walks onto the highest life, covering as many as the radius allows.");
-        return;
-    }
-
-    if (pick_skill("Main attack", skills, cfg.attack_id)) {
-        sim.set_combat_config(cfg);
-        mark_settings_dirty();
-    }
-    float range_world = poe::sim::keep_range_world(cfg.range_cells);
     ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::SliderFloat("Range", &range_world, poe::sim::kKeepRangeWorldMin,
-                           poe::sim::kKeepRangeWorldMax, "%.0f")) {
-        cfg.range_cells = poe::sim::keep_range_cells(range_world);
-        sim.set_combat_config(cfg);
-        mark_settings_dirty();
+    changed |= ImGui::SliderFloat("Attack pause", &cfg.attack_pause_s,
+                                  poe::sim::kAttackPauseMin,
+                                  poe::sim::kAttackPauseMax, "%.2f s",
+                                  ImGuiSliderFlags_Logarithmic);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Minimum time between attacks. Raise it when the attack only "
+            "triggers other skills (spellslinger). Staying by a target strafes "
+            "in the time between.");
+    }
+
+    if (ImGui::BeginTable("rarity_rules", 3, ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("Rarity", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("Policy");
+        ImGui::TableSetupColumn("Budget");
+        for (std::size_t r = 0; r < cfg.rules.size(); ++r) {
+            auto& rule = cfg.rules[r];
+            ImGui::PushID(static_cast<int>(r));
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(poe::sim::kRarityNames[r]);
+            ImGui::TableNextColumn();
+            int policy = static_cast<int>(rule.policy);
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::Combo("##policy", &policy, poe::sim::kTargetPolicyCombo)) {
+                rule.policy = poe::sim::target_policy_from_int(policy);
+                changed = true;
+            }
+            ImGui::TableNextColumn();
+            if (rule.policy == poe::sim::TargetPolicy::Kill) {
+                ImGui::SetNextItemWidth(-1.0f);
+                changed |= ImGui::SliderFloat(
+                    "##budget", &rule.budget_s, 0.0f, poe::sim::kBudgetMax,
+                    rule.budget_s <= 0.0f ? "no limit" : "%.1f s");
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip(
+                        "Longest it may take. Given up when spent, or once how "
+                        "fast it is dying (or, before the first hit, the damage "
+                        "you deal) says it will be. Halved while taking a lot "
+                        "of damage.");
+                }
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+
+    float space = cfg.danger_space * 100.0f;
+    float leave = cfg.danger_leave * 100.0f;
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::SliderFloat("Keep distance at", &space,
+                           poe::sim::kDangerMin * 100.0f,
+                           poe::sim::kDangerMax * 100.0f, "%.0f%%/s")) {
+        cfg.danger_space = space / 100.0f;
+        changed = true;
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("World units, same scale as a skill's range");
+        ImGui::SetTooltip(
+            "Life and energy shield lost per second (of their max, over 2s). "
+            "From here stays keep further out, budgets halve, and travel "
+            "skills are not cast through monsters.");
     }
-    bool weave = cfg.weave;
-    if (ImGui::Checkbox("step between attacks", &weave)) {
-        cfg.weave = weave;
-        sim.set_combat_config(cfg);
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::SliderFloat("Leave at", &leave, poe::sim::kDangerMin * 100.0f,
+                           poe::sim::kDangerMax * 100.0f, "%.0f%%/s")) {
+        cfg.danger_leave = leave / 100.0f;
+        changed = true;
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "From here auto-play stops attacking and gets away from the "
+            "monsters.");
+    }
+    if (changed) {
+        sim.set_pilot_config(cfg);
         mark_settings_dirty();
     }
 }
 
 void draw_auto_play(const poe::sim::ExploreSnapshot& explore,
-                    const poe::sim::CombatSnapshot& combat,
+                    const poe::sim::PilotSnapshot& pilot,
                     const std::optional<poe::SkillsSnapshot>& skills,
                     poe::sim::Sim& sim) {
     if (ImGui::Button(explore.running ? "Stop (F9)" : "Explore (F9)")) {
@@ -353,8 +378,33 @@ void draw_auto_play(const poe::sim::ExploreSnapshot& explore,
         ImGui::TextDisabled("%d stops · %d cells open", explore.stops_left,
                             explore.open_left);
     }
-    if (!combat.note.empty()) {
-        ImGui::TextDisabled("%s", combat.note.c_str());
+    if (explore.running) {
+        ImGui::TextDisabled("%s%s%s", pilot.mode.c_str(),
+                            pilot.note.empty() ? "" : " · ", pilot.note.c_str());
+        if (pilot.has_focus) {
+            if (pilot.focus_eta_s >= 0.0f && pilot.focus_eta_s < 1e5f) {
+                ImGui::TextDisabled("target %s · %.0f%% · %.1fs to go",
+                                    poe::sim::kRarityNames[pilot.focus_rarity],
+                                    pilot.focus_life * 100.0f,
+                                    pilot.focus_eta_s);
+            } else {
+                ImGui::TextDisabled("target %s · %.0f%%",
+                                    poe::sim::kRarityNames[pilot.focus_rarity],
+                                    pilot.focus_life * 100.0f);
+            }
+        }
+    }
+    ImGui::TextDisabled("damage taken %.0f%%/s · dps %.0f", pilot.danger * 100.0f,
+                        pilot.dps);
+    ImGui::TextDisabled("walk %.0f · travel %s · blink %s cells/s",
+                        pilot.model.walk.speed,
+                        pilot.model.travel.usable ? "on" : "off",
+                        pilot.model.blink.usable ? "on" : "off");
+    if (ImGui::IsItemHovered() && pilot.model.travel.usable) {
+        ImGui::SetTooltip("Travel %.0f cells/s, reach %.0f. Blink reach %.0f, "
+                          "every %.1fs.",
+                          pilot.model.travel.speed, pilot.model.travel.reach,
+                          pilot.model.blink.reach, pilot.model.blink.cooldown_s);
     }
 
     if (ImGui::CollapsingHeader("Configuration",
@@ -392,7 +442,8 @@ void draw_auto_play(const poe::sim::ExploreSnapshot& explore,
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip(
                 "Moves along the ground (Shield Charge, Leap Slam). Used "
-                "instead of walking along long straight stretches.");
+                "instead of walking along long straight stretches, and the "
+                "route is planned with it.");
         }
         if (pick_skill("Blink skill", skills, cfg.blink_id,
                        [](const poe::SkillSnapshot& s) { return s.blink; })) {
@@ -401,11 +452,10 @@ void draw_auto_play(const poe::sim::ExploreSnapshot& explore,
         }
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip(
-                "Teleports (Frostblink, Flame Dash). Cast as the travel skill "
-                "ends to skip its recovery, or on its own when travel is not "
-                "ready.");
+                "Teleports (Frostblink, Flame Dash). Cast whenever it is "
+                "ready, also as the travel skill ends to skip its recovery.");
         }
-        draw_combat_controls(skills, sim);
+        draw_pilot_controls(skills, sim);
     }
 }
 
@@ -828,19 +878,20 @@ void draw_status_bar(std::string_view status,
 
 // Auto-play state along the bottom of the map. Returns its height.
 float draw_map_status(const poe::sim::ExploreSnapshot& explore,
-                      const poe::sim::CombatSnapshot& combat, float op) {
+                      const poe::sim::PilotSnapshot& pilot, float op) {
     char state[96];
     ImU32 color = IM_COL32(150, 150, 150, 255);
     if (explore.running && explore.manual_left_s > 0.0f) {
         std::snprintf(state, sizeof(state), "manual · resumes in %.1fs",
                       explore.manual_left_s);
         color = IM_COL32(120, 200, 240, 255);
-    } else if (explore.running && combat.engaged) {
-        std::snprintf(state, sizeof(state), "%s",
-                      combat.note.empty() ? "fighting" : combat.note.c_str());
+    } else if (explore.running && pilot.mode != "route") {
+        std::snprintf(state, sizeof(state), "%s%s%s", pilot.mode.c_str(),
+                      pilot.note.empty() ? "" : " · ", pilot.note.c_str());
         color = IM_COL32(240, 110, 90, 255);
     } else if (explore.running) {
-        std::snprintf(state, sizeof(state), "%s", explore.note.c_str());
+        std::snprintf(state, sizeof(state), "%s · %s", explore.note.c_str(),
+                      pilot.note.c_str());
         color = IM_COL32(255, 210, 70, 255);
     } else if (explore.done) {
         std::snprintf(state, sizeof(state), "explored");
@@ -872,13 +923,96 @@ float draw_map_status(const poe::sim::ExploreSnapshot& explore,
     return h;
 }
 
+// Walkable terrain as axis-aligned rectangles of one nibble class, merged
+// across rows. Built once per walk map and level, so a frame only culls and
+// transforms them. Level L covers 2^L cells per block (min-pooled).
+struct TerrainRect {
+    std::int32_t x;
+    std::int32_t y;
+    std::int32_t w;
+    std::int32_t h;
+    std::uint8_t n;
+};
+constexpr int kMaxTerrainLevel = 5;
+
+const std::vector<TerrainRect>& terrain_mesh(
+    const std::shared_ptr<const poe::WalkMap>& walk, int level) {
+    static std::shared_ptr<const poe::WalkMap> cached;
+    static std::vector<TerrainRect> meshes[kMaxTerrainLevel + 1];
+    static bool built[kMaxTerrainLevel + 1];
+    if (cached != walk) {
+        // The map is re-read periodically; only rebuild when it changed.
+        if (!cached || cached->width != walk->width ||
+            cached->height != walk->height || cached->packed != walk->packed) {
+            for (int i = 0; i <= kMaxTerrainLevel; ++i) {
+                built[i] = false;
+                meshes[i].clear();
+            }
+        }
+        cached = walk;
+    }
+    auto& mesh = meshes[level];
+    if (built[level]) {
+        return mesh;
+    }
+    built[level] = true;
+
+    const int step = 1 << level;
+    const int cols = (walk->width + step - 1) / step;
+    const int rows = (walk->height + step - 1) / step;
+    // Indices into mesh of the rectangles still growing from the row above.
+    std::vector<std::size_t> open;
+    std::vector<std::size_t> next;
+    for (int cy = 0; cy < rows; ++cy) {
+        next.clear();
+        std::size_t o = 0;
+        int cx = 0;
+        while (cx < cols) {
+            const auto block = [&](int bx) {
+                std::uint8_t n = 15;
+                const int x1 = (std::min)((bx + 1) * step, walk->width);
+                const int y1 = (std::min)((cy + 1) * step, walk->height);
+                for (int y = cy * step; y < y1; ++y) {
+                    for (int x = bx * step; x < x1; ++x) {
+                        n = (std::min)(n, walk->nibble(x, y));
+                    }
+                }
+                return n;
+            };
+            const std::uint8_t n = block(cx);
+            int end = cx + 1;
+            while (end < cols && block(end) == n) {
+                ++end;
+            }
+            if (n != 0) {
+                while (o < open.size() && mesh[open[o]].x < cx * step) {
+                    ++o;
+                }
+                if (o < open.size() && mesh[open[o]].x == cx * step &&
+                    mesh[open[o]].w == (end - cx) * step &&
+                    mesh[open[o]].n == n) {
+                    mesh[open[o]].h += step;
+                    next.push_back(open[o]);
+                } else {
+                    mesh.push_back({cx * step, cy * step, (end - cx) * step,
+                                    step, n});
+                    next.push_back(mesh.size() - 1);
+                }
+            }
+            cx = end;
+        }
+        open.swap(next);
+    }
+    return mesh;
+}
+
 }  // namespace
 
 void draw_map(const sim::FrameSnapshot& snap, float* opacity,
               bool* align_camera) {
     const auto& activity = snap.activity;
     const auto& explore = snap.explore;
-    const auto& combat = snap.combat;
+    const auto& pilot = snap.pilot;
 
     struct View {
         float center_x = 0.0f;
@@ -1082,15 +1216,6 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
         dl->AddRectFilled(origin, ImVec2(origin.x + view_w, origin.y + view_h),
                           IM_COL32(12, 12, 14, terrain_a));
 
-        int step = 1;
-        // A cell smaller than two pixels is drawn as a block, so a full-screen
-        // map does not emit one quad per location cell.
-        if (view.zoom < 2.0f) {
-            step = static_cast<int>(2.0f / view.zoom + 0.999f);
-            if (step < 1) {
-                step = 1;
-            }
-        }
         const float half_w = view_w * 0.5f;
         const float half_h = view_h * 0.5f;
         const float reach_x = half_w / view.zoom;
@@ -1114,26 +1239,10 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
         span(reach_x, -reach_y);
         span(reach_x, reach_y);
         span(-reach_x, reach_y);
-        const int view_cells_x =
-            static_cast<int>(std::ceil(max_gx - min_gx)) + 2;
-        const int view_cells_y =
-            static_cast<int>(std::ceil(max_gy - min_gy)) + 2;
-        // Keep the walk fill to a few thousand samples. A full-screen map
-        // otherwise builds one quad per location cell inside Present.
-        constexpr int kMaxAxis = 160;
-        if (view_cells_x > step * kMaxAxis) {
-            step = (view_cells_x + kMaxAxis - 1) / kMaxAxis;
-        }
-        if (view_cells_y > step * kMaxAxis) {
-            step = (view_cells_y + kMaxAxis - 1) / kMaxAxis;
-        }
-        if (step < 1) {
-            step = 1;
-        }
-        const int x_first = static_cast<int>(std::floor(min_gx)) - step;
-        const int x_last = static_cast<int>(std::ceil(max_gx)) + step;
-        const int y_first = static_cast<int>(std::floor(min_gy)) - step;
-        const int y_last = static_cast<int>(std::ceil(max_gy)) + step;
+        const int x_first = static_cast<int>(std::floor(min_gx)) - 1;
+        const int x_last = static_cast<int>(std::ceil(max_gx)) + 1;
+        const int y_first = static_cast<int>(std::floor(min_gy)) - 1;
+        const int y_last = static_cast<int>(std::ceil(max_gy)) + 1;
 
         auto to_screen = [&](float gx, float gy) {
             const float dx = gx - view.center_x;
@@ -1144,56 +1253,28 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
                           origin.y + half_h - vy * view.zoom);
         };
 
-        const auto snap_down = [](int v, int s) {
-            if (v >= 0) {
-                return (v / s) * s;
-            }
-            return -(((-v + s - 1) / s) * s);
-        };
         auto walk_color = [terrain_a](std::uint8_t n) {
             const int g = 42 + static_cast<int>(n) * 8;
             return IM_COL32(28, (std::min)(g, 160), 36, terrain_a);
         };
-        for (int y = snap_down(y_first, step); y <= y_last; y += step) {
-            if (y < 0 || y >= walk->height) {
+        // Coarsest level whose blocks are still at least a pixel wide.
+        int level = 0;
+        while (level < kMaxTerrainLevel &&
+               static_cast<float>(2 << level) * view.zoom <= 2.0f) {
+            ++level;
+        }
+        for (const TerrainRect& r : terrain_mesh(walk, level)) {
+            if (r.x + r.w < x_first || r.x > x_last || r.y + r.h < y_first ||
+                r.y > y_last) {
                 continue;
             }
-            int run_x = 0;
-            int run_len = 0;
-            std::uint8_t run_n = 0;
-            auto flush = [&]() {
-                if (run_len <= 0 || run_n == 0) {
-                    return;
-                }
-                const float x0 = static_cast<float>(run_x);
-                const float x1 =
-                    static_cast<float>(run_x + run_len * step);
-                const float y0 = static_cast<float>(y);
-                const float y1 = static_cast<float>(y + step);
-                dl->AddQuadFilled(to_screen(x0, y1), to_screen(x1, y1),
-                                  to_screen(x1, y0), to_screen(x0, y0),
-                                  walk_color(run_n));
-            };
-            for (int x = snap_down(x_first, step); x <= x_last; x += step) {
-                std::uint8_t n = 0;
-                if (x >= 0 && x < walk->width) {
-                    n = walk->nibble(x, y);
-                    const int x1 = (std::min)(x + step - 1, walk->width - 1);
-                    const int y1 = (std::min)(y + step - 1, walk->height - 1);
-                    n = (std::min)(n, walk->nibble(x1, y));
-                    n = (std::min)(n, walk->nibble(x, y1));
-                    n = (std::min)(n, walk->nibble(x1, y1));
-                }
-                if (run_len > 0 && n == run_n && x == run_x + run_len * step) {
-                    ++run_len;
-                    continue;
-                }
-                flush();
-                run_x = x;
-                run_n = n;
-                run_len = n == 0 ? 0 : 1;
-            }
-            flush();
+            const float x0 = static_cast<float>(r.x);
+            const float x1 = static_cast<float>(r.x + r.w);
+            const float y0 = static_cast<float>(r.y);
+            const float y1 = static_cast<float>(r.y + r.h);
+            dl->AddQuadFilled(to_screen(x0, y1), to_screen(x1, y1),
+                              to_screen(x1, y0), to_screen(x0, y0),
+                              walk_color(r.n));
         }
 
         if (view.coverage && explore.cover_w > 0) {
@@ -1260,19 +1341,20 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
             dl->AddPolyline(line.data(), static_cast<int>(line.size()),
                             IM_COL32(255, 210, 70, 230), ImDrawFlags_None, 2.0f);
         }
-        if (explore.has_click && activity.valid) {
-            dl->AddLine(centre({activity.grid_x, activity.grid_y}),
-                        centre(explore.click), IM_COL32(80, 220, 230, 230), 2.0f);
+        if (pilot.has_aim && activity.valid) {
+            // Cyan along the route, orange in a fight.
+            const ImU32 color = pilot.mode == "route"
+                                    ? IM_COL32(80, 220, 230, 230)
+                                    : IM_COL32(255, 140, 40, 230);
+            const ImVec2 to = centre(pilot.aim);
+            dl->AddLine(centre({activity.grid_x, activity.grid_y}), to, color,
+                        2.0f);
+            dl->AddCircle(to, (std::max)(view.zoom * 1.2f, 4.0f), color, 16,
+                          1.5f);
         }
-        if (combat.engaged && combat.has_move) {
-            const ImVec2 from =
-                to_screen(static_cast<float>(activity.grid_x) + 0.5f,
-                          static_cast<float>(activity.grid_y) + 0.5f);
-            const ImVec2 to = to_screen(static_cast<float>(combat.move_x) + 0.5f,
-                                        static_cast<float>(combat.move_y) + 0.5f);
-            dl->AddLine(from, to, IM_COL32(255, 140, 40, 230), 2.0f);
-            dl->AddCircle(to, (std::max)(view.zoom * 1.2f, 4.0f),
-                          IM_COL32(255, 140, 40, 255), 16, 1.5f);
+        if (pilot.has_focus) {
+            dl->AddCircle(centre(pilot.focus), (std::max)(view.zoom * 2.5f, 7.0f),
+                          IM_COL32(240, 60, 60, 255), 20, 2.0f);
         }
 
         auto plot = [&](std::int32_t gx, std::int32_t gy, ImU32 color, float r) {
@@ -1324,7 +1406,7 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
         }
     }
 
-    const float status_h = draw_map_status(explore, combat, op);
+    const float status_h = draw_map_status(explore, pilot, op);
     if (ctrl && ImGui::IsWindowHovered()) {
         const ImVec2 pos = ImGui::GetWindowPos();
         const ImVec2 size = ImGui::GetWindowSize();
@@ -1633,7 +1715,7 @@ void draw(const sim::FrameSnapshot& snap,
         }
 
         if (ImGui::BeginTabItem("Auto-play")) {
-            draw_auto_play(snap.explore, snap.combat, skills, sim);
+            draw_auto_play(snap.explore, snap.pilot, skills, sim);
             ImGui::EndTabItem();
         }
 

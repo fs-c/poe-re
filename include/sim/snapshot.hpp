@@ -5,8 +5,8 @@
 #include "game/flask.hpp"
 #include "game/player.hpp"
 #include "game/skills.hpp"
-#include "sim/combat.hpp"
 #include "sim/explore.hpp"
+#include "sim/pilot.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -21,7 +21,7 @@ struct FrameSnapshot {
     std::optional<SkillsSnapshot> skills;
     ActivitySnapshot activity;
     ExploreSnapshot explore;
-    CombatSnapshot combat;
+    PilotSnapshot pilot;
     std::uintptr_t image_base = 0;
     // Gameplay camera yaw in radians. The built-in minimap treats
     // yaw + pi/4 as "up" (yaw 0 looks toward +X+Y).

@@ -60,6 +60,7 @@ struct CooldownInfo {
     bool on_cooldown = false;
     float remaining = 0.0f;
     float duration = 0.0f;
+    float base = 0.0f;
 };
 
 // Cooldown record of the skill whose Skill+0x40 is `flags`, on the actor's
@@ -96,6 +97,10 @@ CooldownInfo read_cooldown(const Game& game,
             game.read<std::uintptr_t>(rec + off::kCooldownUsesEnd);
         const auto max_uses =
             game.read<std::uint32_t>(rec + off::kCooldownMaxUses);
+        if (const auto ms = game.read<std::uint32_t>(rec + off::kCooldownMs);
+            ms && *ms > 0 && *ms < 600000) {
+            info.base = static_cast<float>(*ms) / 1000.0f;
+        }
         if (!uses_begin || !uses_end || !max_uses || *uses_end < *uses_begin) {
             return info;
         }
@@ -541,6 +546,7 @@ std::optional<SkillsSnapshot> read_skills(const Game& game,
             skill->on_cooldown = cd.on_cooldown;
             skill->cooldown_remaining = cd.remaining;
             skill->cooldown_duration = cd.duration;
+            skill->cooldown_base = cd.base;
         }
         snap.skills.push_back(std::move(*skill));
     }

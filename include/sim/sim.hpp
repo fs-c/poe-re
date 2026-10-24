@@ -3,10 +3,10 @@
 #include "game/activity.hpp"
 #include "game/game.hpp"
 #include "game/player.hpp"
-#include "sim/combat.hpp"
 #include "sim/explore.hpp"
 #include "sim/flask_auto.hpp"
 #include "sim/low_life_pause.hpp"
+#include "sim/pilot.hpp"
 #include "sim/skill_auto.hpp"
 #include "sim/snapshot.hpp"
 
@@ -48,8 +48,8 @@ class Sim {
     void note_manual_input();
     ExploreConfig explore_config() const;
     void set_explore_config(ExploreConfig cfg);
-    CombatConfig combat_config() const;
-    void set_combat_config(CombatConfig cfg);
+    PilotConfig pilot_config() const;
+    void set_pilot_config(PilotConfig cfg);
 
     // Set when flask slot lines were copied onto flask rules and should be
     // written to the ini.
@@ -76,8 +76,8 @@ class Sim {
     std::atomic<std::int64_t> manual_at_{0};
     // The escape menu is open: input then belongs to the menu, not the game.
     std::atomic<bool> paused_{false};
-    Combat combat_;
-    CombatConfig combat_cfg_{};
+    Pilot pilot_;
+    PilotConfig pilot_cfg_{};
     FrameSnapshot snap_;
     std::uintptr_t last_session_ = 0;
     bool config_dirty_ = false;

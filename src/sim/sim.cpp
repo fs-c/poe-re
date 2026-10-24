@@ -17,7 +17,7 @@ void Sim::reset_automators() {
     low_life_pauser_.reset();
     activity_tracker_.reset();
     explorer_.reset();
-    combat_.reset();
+    pilot_.reset();
 }
 
 void Sim::publish(FrameSnapshot snap) {
@@ -118,9 +118,9 @@ void Sim::set_explore_config(ExploreConfig cfg) {
     explore_cfg_ = cfg;
 }
 
-CombatConfig Sim::combat_config() const {
+PilotConfig Sim::pilot_config() const {
     std::lock_guard<std::mutex> lock(mu_);
-    return combat_cfg_;
+    return pilot_cfg_;
 }
 
 bool Sim::take_config_dirty() {
@@ -130,13 +130,19 @@ bool Sim::take_config_dirty() {
     return dirty;
 }
 
-void Sim::set_combat_config(CombatConfig cfg) {
-    cfg.style = play_style_from_int(static_cast<int>(cfg.style));
-    cfg.aura_cells = clamp_rf_aura(cfg.aura_cells);
+void Sim::set_pilot_config(PilotConfig cfg) {
+    cfg.range_cells = clamp_attack_range(cfg.range_cells);
     cfg.attack_pause_s =
         std::clamp(cfg.attack_pause_s, kAttackPauseMin, kAttackPauseMax);
+    for (auto& rule : cfg.rules) {
+        rule.policy = target_policy_from_int(static_cast<int>(rule.policy));
+        rule.budget_s = std::clamp(rule.budget_s, 0.0f, kBudgetMax);
+    }
+    cfg.danger_space = std::clamp(cfg.danger_space, kDangerMin, kDangerMax);
+    cfg.danger_leave =
+        std::clamp(cfg.danger_leave, cfg.danger_space, kDangerMax);
     std::lock_guard<std::mutex> lock(mu_);
-    combat_cfg_ = std::move(cfg);
+    pilot_cfg_ = std::move(cfg);
 }
 
 void Sim::scan_globals() {
@@ -246,12 +252,12 @@ void Sim::tick(Actions& actions, const std::function<void()>& request_pause) {
         skill_automator_.reset();
     }
 
-    CombatConfig combat_cfg;
+    PilotConfig pilot_cfg;
     ExploreConfig explore_cfg;
     bool toggle = false;
     {
         std::lock_guard<std::mutex> lock(mu_);
-        combat_cfg = combat_cfg_;
+        pilot_cfg = pilot_cfg_;
         explore_cfg = explore_cfg_;
         toggle = std::exchange(toggle_auto_play_, false);
     }
@@ -272,29 +278,23 @@ void Sim::tick(Actions& actions, const std::function<void()>& request_pause) {
         manual_left_s = std::max(0.0f, explore_cfg.manual_pause_s - idle.count());
     }
     const bool manual = manual_left_s > 0.0f;
-    // Neither fights nor walks while the game is paused or the player is in
-    // control. Planning carries on. Combat also waits out a travel skill the
-    // explorer cast: nothing can be attacked mid-charge, and its moves would
-    // fight the explorer's over how the charge ends.
+    // The route plans with the movement the Pilot has. The Pilot neither
+    // fights nor moves while the game is paused or the player is in control;
+    // planning carries on.
     const auto* skills = snap.skills ? &*snap.skills : nullptr;
-    const CombatAction combat = combat_.evaluate(
-        combat_cfg, snap.activity, skills,
-        explorer_.running() && !paused && !manual && !explorer_.travelling(),
-        now);
-    snap.combat = combat.snapshot();
-    const ExploreHold hold = paused           ? ExploreHold::Paused
-                             : manual         ? ExploreHold::Manual
-                             : combat.engaged ? ExploreHold::Fight
-                                              : ExploreHold::None;
-    snap.explore = explorer_.update(explore_cfg, snap.activity, skills,
-                                    actions, game_, *player, now, hold);
+    const MoveSkills move =
+        skills != nullptr
+            ? movement_skills(*skills, explore_cfg.travel_id, explore_cfg.blink_id)
+            : MoveSkills{};
+    explorer_.update(explore_cfg, snap.activity, pilot_.model(move));
+    const PilotHold hold = paused   ? PilotHold::Paused
+                           : manual ? PilotHold::Manual
+                                    : PilotHold::None;
+    snap.pilot = pilot_.tick(pilot_cfg, snap.activity, skills,
+                             player->life ? &*player->life : nullptr, move,
+                             explorer_, actions, game_, *player, now, hold);
+    snap.explore = explorer_.snapshot();
     snap.explore.manual_left_s = paused ? 0.0f : manual_left_s;
-    if (combat.attack) {
-        actions.use_skill(game_, *player, combat.attack_use);
-    } else if (combat.move) {
-        actions.move_to_grid(game_, *player, combat.move_key, combat.move_x,
-                             combat.move_y, combat.move_label);
-    }
 
     snap.action_note = actions.note();
     publish(std::move(snap));

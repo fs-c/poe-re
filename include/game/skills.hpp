@@ -37,6 +37,8 @@ struct SkillSnapshot {
     std::uint16_t effect_charges = 0;
     std::uintptr_t effect_buff = 0;
     bool on_cooldown = false;
+    // Seconds per use, from the cooldown record. 0 without one.
+    float cooldown_base = 0.0f;
     float cooldown_remaining = 0.0f;
     float cooldown_duration = 0.0f;
 };

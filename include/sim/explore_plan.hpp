@@ -1,5 +1,7 @@
 #pragma once
 
+#include "sim/movement.hpp"
+
 #include <atomic>
 #include <cstdint>
 #include <optional>
@@ -96,6 +98,17 @@ class NavGrid {
 // snap to the nearest open cell. Empty when unreachable or cancelled.
 std::vector<GridPoint> find_path(const NavGrid& nav, GridPoint from,
                                  GridPoint to, const Cancel* cancel = nullptr);
+
+// `path` (find_path) as straight open stretches: of its points, the corners
+// that make it quickest to move along under `model`, each stretch filled back
+// in with points kStretchStep apart. find_path minimizes distance; this prices
+// what the character can do, so with a travel skill it takes fewer, longer
+// stretches. A stretch close to walls costs more. Empty when cancelled.
+inline constexpr int kStretchStep = 8;
+std::vector<GridPoint> straighten(const NavGrid& nav,
+                                  const std::vector<GridPoint>& path,
+                                  const MoveModel& model,
+                                  const Cancel* cancel = nullptr);
 
 // Cover cells the player has been within the radius of, for one area.
 // A cell counts when its centre is inside the radius.

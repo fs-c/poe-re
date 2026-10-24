@@ -375,6 +375,7 @@ inline constexpr std::uint32_t kActiveSkillTypeBlink = 80;
 inline constexpr std::uint32_t kCooldownUsesBegin = 0x10;
 inline constexpr std::uint32_t kCooldownUsesEnd = 0x18;
 inline constexpr std::uint32_t kCooldownMaxUses = 0x30;
+inline constexpr std::uint32_t kCooldownMs = 0x34;  // uint32, base cooldown
 inline constexpr std::uint32_t kCooldownFlags = 0x3C;  // copies Skill+0x40
 inline constexpr std::uint32_t kCooldownUseStride = 0x10;
 

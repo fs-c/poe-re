@@ -29,7 +29,7 @@ struct OverlaySettings {
     SkillAutoConfig skill{};
     LowLifePauseConfig pause{};
     ActivityConfig activity{};
-    sim::CombatConfig combat{};
+    sim::PilotConfig pilot{};
     sim::ExploreConfig explore{};
 };
 
@@ -180,32 +180,42 @@ void read_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
         return;
     }
     if (const char* attack = value_after(line, "AttackSkill")) {
-        g_loaded.combat.attack_id = trimmed(attack);
-        return;
-    }
-    if (parse_int(value_after(line, "PlayStyle"), &v)) {
-        g_loaded.combat.style = sim::play_style_from_int(v);
-        return;
-    }
-    if (const char* heavy = value_after(line, "HeavySkill")) {
-        g_loaded.combat.heavy_skill_id = trimmed(heavy);
+        g_loaded.pilot.attack_id = trimmed(attack);
         return;
     }
     if (parse_int(value_after(line, "KeepRange"), &v)) {
-        g_loaded.combat.range_cells = sim::clamp_keep_range(v);
-        return;
-    }
-    if (parse_int(value_after(line, "RfAura"), &v)) {
-        g_loaded.combat.aura_cells = sim::clamp_rf_aura(v);
+        g_loaded.pilot.range_cells = sim::clamp_attack_range(v);
         return;
     }
     if (parse_float(value_after(line, "AttackPause"), &f)) {
-        g_loaded.combat.attack_pause_s =
-            std::clamp(f, sim::kAttackPauseMin, sim::kAttackPauseMax);
+        g_loaded.pilot.attack_pause_s = f;
         return;
     }
-    if (parse_int(value_after(line, "Weave"), &v)) {
-        g_loaded.combat.weave = v != 0;
+    if (parse_float(value_after(line, "DangerSpace"), &f)) {
+        g_loaded.pilot.danger_space = f;
+        return;
+    }
+    if (parse_float(value_after(line, "DangerLeave"), &f)) {
+        g_loaded.pilot.danger_leave = f;
+        return;
+    }
+    if (std::strncmp(line, "Rarity", 6) == 0) {
+        char* idx_end = nullptr;
+        const long idx = std::strtol(line + 6, &idx_end, 10);
+        if (idx_end == line + 6 || idx < 0 ||
+            idx >= static_cast<long>(g_loaded.pilot.rules.size())) {
+            return;
+        }
+        auto& rule = g_loaded.pilot.rules[static_cast<std::size_t>(idx)];
+        if (std::strncmp(idx_end, "Policy=", 7) == 0 &&
+            parse_int(idx_end + 7, &v)) {
+            rule.policy = sim::target_policy_from_int(v);
+            return;
+        }
+        if (std::strncmp(idx_end, "Budget=", 7) == 0 &&
+            parse_float(idx_end + 7, &f)) {
+            rule.budget_s = f;
+        }
         return;
     }
     if (const char* travel = value_after(line, "TravelSkill")) {
@@ -363,7 +373,7 @@ void apply_all(ImGuiContext*, ImGuiSettingsHandler*) {
         g_sim->set_skill_config(g_loaded.skill);
         g_sim->set_pause_config(g_loaded.pause);
         g_sim->set_activity_config(g_loaded.activity);
-        g_sim->set_combat_config(g_loaded.combat);
+        g_sim->set_pilot_config(g_loaded.pilot);
         g_sim->set_explore_config(g_loaded.explore);
     }
 }
@@ -389,7 +399,7 @@ void write_all(ImGuiContext*,
         s.skill = g_sim->skill_config();
         s.pause = g_sim->pause_config();
         s.activity = g_sim->activity_config();
-        s.combat = g_sim->combat_config();
+        s.pilot = g_sim->pilot_config();
         s.explore = g_sim->explore_config();
     }
     buf->appendf("[%s][Config]\n", handler->TypeName);
@@ -405,13 +415,16 @@ void write_all(ImGuiContext*,
     buf->appendf("ManualPause=%.2f\n", s.explore.manual_pause_s);
     buf->appendf("TravelSkill=%s\n", s.explore.travel_id.c_str());
     buf->appendf("BlinkSkill=%s\n", s.explore.blink_id.c_str());
-    buf->appendf("AttackSkill=%s\n", s.combat.attack_id.c_str());
-    buf->appendf("PlayStyle=%d\n", static_cast<int>(s.combat.style));
-    buf->appendf("HeavySkill=%s\n", s.combat.heavy_skill_id.c_str());
-    buf->appendf("KeepRange=%d\n", s.combat.range_cells);
-    buf->appendf("RfAura=%d\n", s.combat.aura_cells);
-    buf->appendf("Weave=%d\n", s.combat.weave ? 1 : 0);
-    buf->appendf("AttackPause=%.3f\n", s.combat.attack_pause_s);
+    buf->appendf("AttackSkill=%s\n", s.pilot.attack_id.c_str());
+    buf->appendf("KeepRange=%d\n", s.pilot.range_cells);
+    buf->appendf("AttackPause=%.3f\n", s.pilot.attack_pause_s);
+    buf->appendf("DangerSpace=%.3f\n", s.pilot.danger_space);
+    buf->appendf("DangerLeave=%.3f\n", s.pilot.danger_leave);
+    for (std::size_t i = 0; i < s.pilot.rules.size(); ++i) {
+        buf->appendf("Rarity%zuPolicy=%d\n", i,
+                     static_cast<int>(s.pilot.rules[i].policy));
+        buf->appendf("Rarity%zuBudget=%.1f\n", i, s.pilot.rules[i].budget_s);
+    }
     buf->appendf("WaitForAnimation=%d\n", s.skill.wait_for_animation ? 1 : 0);
     buf->appendf("DetonateMines=%d\n", s.skill.detonate_mines ? 1 : 0);
     buf->appendf("MinManaEnabled=%d\n", s.skill.require_min_mana ? 1 : 0);

@@ -65,7 +65,8 @@ set(POE_INPROC_SOURCES
     src/sim/skill_auto.cpp
     src/sim/explore_plan.cpp
     src/sim/explore.cpp
-    src/sim/combat.cpp
+    src/sim/mover.cpp
+    src/sim/pilot.cpp
     src/sim/sim.cpp
     src/ui/hud.cpp
     src/ui/settings.cpp
@@ -84,9 +85,6 @@ target_link_libraries(poe-inproc PRIVATE imgui minhook d3d11 d3d12 dxgi d3dcompi
 target_include_directories(poe-inproc PRIVATE "${minhook_SOURCE_DIR}/include")
 target_compile_options(poe-inproc PRIVATE /Zi)
 target_link_options(poe-inproc PRIVATE /DEBUG)
-
-add_executable(rf-stand-test src/sim/rf_stand_test.cpp)
-poe_target(rf-stand-test)
 
 add_executable(explore-plan-test src/sim/explore_plan.cpp src/sim/explore_plan_test.cpp)
 poe_target(explore-plan-test)
@@ -125,8 +123,6 @@ foreach(src IN LISTS POE_INPROC_SOURCES)
     string(APPEND poe_cc_entries "${entry},\n")
 endforeach()
 poe_cc_entry(entry src/load.cpp INCLUDES "${poe_inc}")
-string(APPEND poe_cc_entries "${entry},\n")
-poe_cc_entry(entry src/sim/rf_stand_test.cpp INCLUDES "${poe_inc}")
 string(APPEND poe_cc_entries "${entry},\n")
 poe_cc_entry(entry src/sim/explore_plan_test.cpp INCLUDES "${poe_inc}")
 string(APPEND poe_cc_entries "${entry}\n")

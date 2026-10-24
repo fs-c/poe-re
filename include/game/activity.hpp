@@ -24,6 +24,9 @@ inline constexpr int kMaxNearbyRares = 16;
 inline constexpr int kMaxMapPois = 512;
 inline constexpr int kMaxCachedPois = 1024;
 inline constexpr int kMaxMapHostiles = 256;
+// Location cells. Hostiles this close are read every pass, for auto-play.
+inline constexpr int kFightRange = 160;
+inline constexpr int kMaxFightHostiles = 128;
 inline constexpr std::uint8_t kRarityMagic = 1;
 inline constexpr std::uint8_t kRarityRare = 2;
 inline constexpr std::uint8_t kRarityUnique = 3;
@@ -108,6 +111,10 @@ struct NearbyHostile {
     // Life pool max plus energy shield pool max. 0 when a pool could not be
     // read. This is the full pool, not the remaining life.
     std::int32_t life_max = 0;
+    // Life plus energy shield now. Only filled in `fight`.
+    std::int32_t life = 0;
+    // Entity id (GameObject+0x88). Only filled in `fight`.
+    std::int32_t id = 0;
 };
 
 struct NearbyDebuff {
@@ -149,6 +156,9 @@ struct ActivitySnapshot {
     float y = 0.0f;
     std::vector<NearbyHostile> hostiles;
     std::vector<NearbyHostile> map_hostiles;
+    // Attackable hostiles within kFightRange, with id and current life. Read
+    // every pass (80ms) whatever the nearby range.
+    std::vector<NearbyHostile> fight;
     std::vector<NearbyRare> rares;
     // Live POIs plus ones remembered for this area. Dropped on area change,
     // or when that entity id is still streamed and is no longer a POI.

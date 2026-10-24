@@ -180,6 +180,74 @@ void test_line_and_path() {
     check(hugging < static_cast<int>(path.size()) / 2, "path: keeps off walls");
 }
 
+// Corners of a straightened path: points where the direction changes.
+int corners(const std::vector<GridPoint>& path) {
+    int n = 0;
+    for (std::size_t i = 1; i + 1 < path.size(); ++i) {
+        const long long ax = path[i].x - path[i - 1].x;
+        const long long ay = path[i].y - path[i - 1].y;
+        const long long bx = path[i + 1].x - path[i].x;
+        const long long by = path[i + 1].y - path[i].y;
+        // Not collinear beyond the rounding of filled-in points.
+        const double cross = static_cast<double>(ax * by - ay * bx);
+        const double norm = std::sqrt(static_cast<double>(ax * ax + ay * ay)) *
+                            std::sqrt(static_cast<double>(bx * bx + by * by));
+        n += norm > 0.0 && std::abs(cross) / norm > 0.2 ? 1 : 0;
+    }
+    return n;
+}
+
+double length(const std::vector<GridPoint>& path) {
+    double len = 0.0;
+    for (std::size_t i = 1; i < path.size(); ++i) {
+        const double dx = path[i].x - path[i - 1].x;
+        const double dy = path[i].y - path[i - 1].y;
+        len += std::sqrt(dx * dx + dy * dy);
+    }
+    return len;
+}
+
+void test_straighten() {
+    // A slalom: walls from the top and the bottom in turn. The node path
+    // steps block by block; straight stretches cut across the gaps.
+    Map map(480, 240);
+    map.fill(0, 0, 480, 240, true);
+    for (int x = 60; x < 440; x += 60) {
+        if (x / 60 % 2 != 0) {
+            map.fill(x, 0, x + 12, 150, false);
+        } else {
+            map.fill(x, 90, x + 12, 240, false);
+        }
+    }
+    const NavGrid nav = nav_of(map);
+    const auto path = find_path(nav, {20, 120}, {460, 120});
+    check(!path.empty(), "straighten: path");
+
+    MoveModel walk;
+    MoveModel charge;
+    charge.travel = {true, kTravelSpeed, kTravelReach, kTravelMinUse,
+                     kTravelCast, kTravelRecovery};
+    const auto walked = straighten(nav, path, walk);
+    const auto charged = straighten(nav, path, charge);
+    bool open = true;
+    for (const auto* p : {&walked, &charged}) {
+        for (std::size_t i = 1; i < p->size(); ++i) {
+            open = open && nav.line_open((*p)[i - 1], (*p)[i]);
+        }
+    }
+    check(open, "straighten: every stretch open");
+    check(walked.front() == path.front() && walked.back() == path.back() &&
+              charged.front() == path.front() && charged.back() == path.back(),
+          "straighten: same ends");
+    check(corners(walked) < corners(path), "straighten: fewer corners than the node path");
+    check(corners(charged) <= corners(walked),
+          "straighten: a travel skill takes no more corners");
+    check(length(walked) <= length(path) + 1.0, "straighten: no longer than the node path");
+    std::printf("straighten: node path %d corners %.0f cells, walk %d %.0f, charge %d %.0f\n",
+                corners(path), length(path), corners(walked), length(walked),
+                corners(charged), length(charged));
+}
+
 void test_order() {
     // Stops on a line, given out of order: the open path should visit them
     // left to right from the start at 0.
@@ -439,6 +507,7 @@ void test_large() {
 
 int main() {
     test_line_and_path();
+    test_straighten();
     test_order();
     test_island();
     test_narrow();
