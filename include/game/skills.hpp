@@ -50,6 +50,8 @@ struct SkillsSnapshot {
     float anim_elapsed = 0.0f;
     float anim_duration = 0.0f;
     std::vector<SkillSnapshot> skills;
+    // Skill+0x40 key of the bound Move skill, 0 when Move is not bound.
+    [[nodiscard]] std::uint16_t move_key() const;
     // SkillId 0xC429 on the actor skill manager (not the bound bar).
     // `armed` is Actor+0x219 bit 0x8: mines are deployed. `button` is armed
     // and the skill is usable, which is when the game shows the icon.

@@ -4,6 +4,7 @@
 #include "game/game.hpp"
 #include "game/player.hpp"
 #include "sim/combat.hpp"
+#include "sim/explore.hpp"
 #include "sim/flask_auto.hpp"
 #include "sim/low_life_pause.hpp"
 #include "sim/skill_auto.hpp"
@@ -37,8 +38,12 @@ class Sim {
     void set_pause_config(LowLifePauseConfig cfg);
     ActivityConfig activity_config() const;
     void set_activity_config(ActivityConfig cfg);
-    // Auto-play. Turned off again on area change.
-    void fight(bool on);
+    // Auto-play: explore the area, fighting on the way. Stops on area change
+    // and when the area is explored. Starting again resumes from what is
+    // already covered.
+    void toggle_auto_play();
+    ExploreConfig explore_config() const;
+    void set_explore_config(ExploreConfig cfg);
     CombatConfig combat_config() const;
     void set_combat_config(CombatConfig cfg);
 
@@ -60,9 +65,11 @@ class Sim {
     LowLifePauser low_life_pauser_;
     ActivityConfig activity_cfg_{};
     ActivityTracker activity_tracker_;
+    Explorer explorer_;
+    ExploreConfig explore_cfg_{};
+    bool toggle_auto_play_ = false;
     Combat combat_;
     CombatConfig combat_cfg_{};
-    bool fight_ = false;
     FrameSnapshot snap_;
     std::uintptr_t last_session_ = 0;
     bool config_dirty_ = false;

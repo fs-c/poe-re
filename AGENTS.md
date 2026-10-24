@@ -1,7 +1,7 @@
 - Injected overlay `poe-inproc` (loaded by `poe-load`)
     - `src/host` — DXGI/MinHook, threads, Present / Area_Tick trampolines
     - `src/game` — memory reads, AOB, offsets, `Actions` (game calls)
-    - `src/sim` — `Sim`, `FrameSnapshot`, flask/skill/pause automators
+    - `src/sim` — `Sim`, `FrameSnapshot`, flask/skill/pause automators, auto-play (`Explorer` + `Combat`; planning in `explore_plan`, tested by `explore-plan-test`)
     - `src/ui` — ImGui draw and settings; Present draws a snapshot, does not read the game
 - A Ghidra MCP is available and **PathOfExileSteam.exe** should be loaded
     - When a symbol, offset, or type is confirmed, document it in Ghidra (rename, struct, plate comment)

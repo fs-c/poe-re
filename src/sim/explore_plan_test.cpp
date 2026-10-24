@@ -1,0 +1,313 @@
+#include "sim/explore_plan.hpp"
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+using namespace poe::sim;
+
+namespace {
+
+int g_fails = 0;
+
+void check(bool ok, const std::string& what) {
+    if (!ok) {
+        std::printf("FAIL %s\n", what.c_str());
+        ++g_fails;
+    }
+}
+
+// Location-cell walk grid. Everything starts blocked.
+struct Map {
+    int w = 0;
+    int h = 0;
+    std::vector<std::uint8_t> open;
+
+    Map(int width, int height)
+        : w(width), h(height), open(static_cast<std::size_t>(width) * height) {}
+
+    void fill(int x0, int y0, int x1, int y1, bool on) {
+        for (int y = y0; y < y1; ++y) {
+            for (int x = x0; x < x1; ++x) {
+                open[static_cast<std::size_t>(y) * w + x] = on ? 1 : 0;
+            }
+        }
+    }
+    [[nodiscard]] bool at(int x, int y) const {
+        return x >= 0 && y >= 0 && x < w && y < h &&
+               open[static_cast<std::size_t>(y) * w + x] != 0;
+    }
+};
+
+bool map_open(const void* ctx, int x, int y) {
+    return static_cast<const Map*>(ctx)->at(x, y);
+}
+
+NavGrid nav_of(const Map& map) {
+    return NavGrid::build(map.w, map.h, &map_open, &map);
+}
+
+// Every step is to an adjacent open nav cell, and so stays on floor.
+bool path_valid(const NavGrid& nav, const std::vector<GridPoint>& path) {
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        if (!nav.open(path[i])) {
+            return false;
+        }
+        if (i > 0) {
+            const int dx = path[i].x - path[i - 1].x;
+            const int dy = path[i].y - path[i - 1].y;
+            if (std::abs(dx) > 1 || std::abs(dy) > 1 ||
+                !nav.can_step(path[i - 1], dx, dy)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+struct Walk {
+    bool ok = true;
+    double length = 0.0;  // location cells
+    int stops = 0;
+};
+
+// Walk the tour like the runtime does: a leg per stop, stamping coverage on
+// every nav cell, skipping stops whose targets are already covered.
+Walk walk_tour(const NavGrid& nav, Coverage& coverage, const Tour& tour,
+               GridPoint start_nav, int radius) {
+    Walk walk;
+    GridPoint at = start_nav;
+    coverage.stamp(fine_from_nav(at), radius);
+    for (const auto& stop : tour.stops) {
+        bool live = false;
+        for (const int t : stop.targets) {
+            live = live || !coverage.covered(t);
+        }
+        if (!live) {
+            continue;
+        }
+        const auto path = find_path(nav, at, stop.nav);
+        if (path.empty() || !path_valid(nav, path)) {
+            walk.ok = false;
+            return walk;
+        }
+        for (std::size_t i = 1; i < path.size(); ++i) {
+            walk.length += std::hypot(path[i].x - path[i - 1].x,
+                                      path[i].y - path[i - 1].y) *
+                           kNavBlock;
+            coverage.stamp(fine_from_nav(path[i]), radius);
+        }
+        at = path.back();
+        ++walk.stops;
+    }
+    return walk;
+}
+
+int uncovered_reachable(const Coverage& coverage, const Tour& tour) {
+    int left = 0;
+    for (int c = 0; c < coverage.size(); ++c) {
+        if (tour.reachable[static_cast<std::size_t>(c)] != 0 &&
+            !coverage.covered(c)) {
+            ++left;
+        }
+    }
+    return left;
+}
+
+// Plans, walks, and checks that everything reachable ends up covered.
+Walk explore(const char* name, const Map& map, GridPoint start_fine,
+             int radius, Coverage* coverage_out = nullptr) {
+    const auto b0 = std::chrono::steady_clock::now();
+    const NavGrid nav = nav_of(map);
+    const auto build_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              std::chrono::steady_clock::now() - b0)
+                              .count();
+    Coverage coverage;
+    coverage.reset(map.w, map.h);
+    if (coverage_out != nullptr && coverage_out->size() == coverage.size()) {
+        coverage = *coverage_out;
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto tour =
+        plan_tour(nav, coverage, nav_from_fine(start_fine), radius);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - t0)
+                        .count();
+    check(tour.has_value(), std::string(name) + ": planned");
+    if (!tour) {
+        return {false, 0.0, 0};
+    }
+    const Walk walk =
+        walk_tour(nav, coverage, *tour, nav_from_fine(start_fine), radius);
+    check(walk.ok, std::string(name) + ": every leg walkable");
+    const int left = uncovered_reachable(coverage, *tour);
+    check(left == 0, std::string(name) + ": fully covered (" +
+                         std::to_string(left) + " left)");
+    std::printf("%-14s %4zu stops  %3d walked  %8.0f cells  nav %4lldms  "
+                "plan %4lldms\n",
+                name, tour->stops.size(), walk.stops, walk.length,
+                static_cast<long long>(build_ms), static_cast<long long>(ms));
+    if (coverage_out != nullptr) {
+        *coverage_out = coverage;
+    }
+    return walk;
+}
+
+void test_line_and_path() {
+    Map map(400, 200);
+    map.fill(0, 0, 400, 200, true);
+    map.fill(196, 0, 204, 200, false);  // wall
+    map.fill(196, 160, 204, 180, true);  // door near the bottom
+    const NavGrid nav = nav_of(map);
+    check(!nav.line_open({10, 10}, {90, 10}), "line: wall blocks");
+    check(nav.line_open({10, 10}, {40, 30}), "line: open floor");
+    const auto path = find_path(nav, {10, 10}, {90, 10});
+    check(!path.empty() && path_valid(nav, path), "path: through the door");
+    bool via_door = false;
+    for (const auto& p : path) {
+        via_door = via_door || (p.x == 50 && p.y >= 40 && p.y < 45);
+    }
+    check(via_door, "path: uses the door");
+    // The walk keeps off walls when there is room.
+    int hugging = 0;
+    for (const auto& p : path) {
+        hugging += nav.clearance(p) == 1 ? 1 : 0;
+    }
+    check(hugging < static_cast<int>(path.size()) / 2, "path: keeps off walls");
+}
+
+void test_order() {
+    // Stops on a line, given out of order: the open path should visit them
+    // left to right from the start at 0.
+    const int pos[] = {0, 50, 10, 40, 20, 30};
+    const int n = 6;
+    std::vector<int> d(n * n);
+    for (int a = 0; a < n; ++a) {
+        for (int b = 0; b < n; ++b) {
+            d[a * n + b] = std::abs(pos[a] - pos[b]);
+        }
+    }
+    const auto order = order_open_path(d, n);
+    int length = 0;
+    for (int i = 1; i < n; ++i) {
+        length += d[order[i - 1] * n + order[i]];
+    }
+    check(order[0] == 0 && length == 50, "order: line is walked once");
+}
+
+Map open_room() {
+    Map map(1200, 900);
+    map.fill(20, 20, 1180, 880, true);
+    return map;
+}
+
+// Long parallel corridors joined at alternating ends.
+Map serpentine() {
+    Map map(1400, 1000);
+    for (int i = 0; i < 8; ++i) {
+        const int y = 40 + i * 120;
+        map.fill(40, y, 1360, y + 40, true);
+        const int x = i % 2 == 0 ? 1320 : 40;
+        if (i < 7) {
+            map.fill(x, y, x + 40, y + 160, true);
+        }
+    }
+    return map;
+}
+
+// Rooms off a hub, with an unreachable island.
+Map rooms() {
+    Map map(1600, 1600);
+    map.fill(700, 100, 900, 1500, true);   // spine
+    for (int i = 0; i < 5; ++i) {
+        const int y = 150 + i * 280;
+        map.fill(200, y, 650, y + 200, true);   // west room
+        map.fill(650, y + 80, 700, y + 120, true);  // its door
+        map.fill(950, y, 1450, y + 220, true);  // east room
+        map.fill(900, y + 90, 950, y + 130, true);
+    }
+    map.fill(20, 1520, 120, 1580, true);  // island
+    return map;
+}
+
+void test_island() {
+    const Map map = rooms();
+    const NavGrid nav = nav_of(map);
+    Coverage coverage;
+    coverage.reset(map.w, map.h);
+    const auto tour = plan_tour(nav, coverage, nav_from_fine({800, 800}), 175);
+    check(tour.has_value(), "island: planned");
+    if (tour) {
+        const int island = coverage.cell_of({70, 1550});
+        check(tour->reachable[static_cast<std::size_t>(island)] == 0,
+              "island: not a target");
+    }
+}
+
+void test_resume() {
+    // Cover the west half by hand, then plan: no stop should be needed for
+    // ground that is already covered, and the rest still gets covered.
+    const Map map = open_room();
+    Coverage coverage;
+    coverage.reset(map.w, map.h);
+    for (int y = 40; y < 880; y += 40) {
+        for (int x = 40; x < 600; x += 40) {
+            coverage.stamp({x, y}, 175);
+        }
+    }
+    const NavGrid nav = nav_of(map);
+    const auto tour = plan_tour(nav, coverage, nav_from_fine({300, 450}), 175);
+    check(tour.has_value(), "resume: planned");
+    if (!tour) {
+        return;
+    }
+    bool fresh = true;
+    for (const auto& stop : tour->stops) {
+        for (const int t : stop.targets) {
+            fresh = fresh && !coverage.covered(t);
+        }
+    }
+    check(fresh, "resume: stops only target uncovered ground");
+    explore("resume", map, {300, 450}, 175, &coverage);
+}
+
+void test_large() {
+    // About a real map's size: 300 x 300 tiles.
+    Map map(6900, 6900);
+    for (int i = 0; i < 12; ++i) {
+        const int y = 200 + i * 540;
+        map.fill(200, y, 6700, y + 180, true);
+        const int x = i % 2 == 0 ? 6500 : 200;
+        if (i < 11) {
+            map.fill(x, y, x + 200, y + 720, true);
+        }
+    }
+    for (int i = 0; i < 20; ++i) {
+        const int x = 400 + i * 310;
+        map.fill(x, 200, x + 120, 6600, true);  // crossings
+    }
+    explore("large", map, {300, 300}, 175);
+}
+
+}  // namespace
+
+int main() {
+    test_line_and_path();
+    test_order();
+    test_island();
+    explore("open room", open_room(), {600, 450}, 175);
+    explore("serpentine", serpentine(), {60, 60}, 175);
+    explore("rooms", rooms(), {800, 800}, 175);
+    explore("small radius", rooms(), {800, 800}, 64);
+    test_resume();
+    test_large();
+    if (g_fails != 0) {
+        std::printf("%d failed\n", g_fails);
+        return 1;
+    }
+    std::printf("explore plan ok\n");
+    return 0;
+}

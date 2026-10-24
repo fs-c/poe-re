@@ -579,6 +579,15 @@ std::optional<SkillsSnapshot> read_skills(const Game& game,
     return snap;
 }
 
+std::uint16_t SkillsSnapshot::move_key() const {
+    for (const auto& skill : skills) {
+        if (skill.id == off::kSkillIdMove && skill.flags != 0) {
+            return skill.flags;
+        }
+    }
+    return 0;
+}
+
 bool skill_buff_names_related(std::string_view skill_id,
                               std::string_view buff_name) {
     auto alnum = [](std::string_view s) {

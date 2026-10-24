@@ -15,7 +15,6 @@ constexpr float kShootFrac = 1.10f;
 constexpr float kOrbitStep = 0.50f;
 constexpr float kCrowdFrac = 0.55f;
 constexpr int kFocusSwitch = 40;
-constexpr auto kAttackInterval = std::chrono::milliseconds(400);
 constexpr auto kMoveInterval = std::chrono::milliseconds(320);
 constexpr auto kFleeInterval = std::chrono::milliseconds(200);
 // UseSkillAtTarget returns before the actor's current action exists.
@@ -49,6 +48,11 @@ int dist_sq(int ax, int ay, int bx, int by) {
     return static_cast<int>(s);
 }
 
+std::chrono::steady_clock::duration attack_pause(const CombatConfig& cfg) {
+    return std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+        std::chrono::duration<float>(cfg.attack_pause_s));
+}
+
 bool cell_open(const poe::WalkMap* walk, int x, int y) {
     if (walk == nullptr || !walk->valid) {
         return true;
@@ -71,18 +75,6 @@ const poe::SkillSnapshot* find_attack(const poe::SkillsSnapshot* skills,
         return &skill;
     }
     return nullptr;
-}
-
-std::uint16_t find_move_key(const poe::SkillsSnapshot* skills) {
-    if (skills == nullptr) {
-        return 0;
-    }
-    for (const auto& skill : skills->skills) {
-        if (skill.id == poe::off::kSkillIdMove && skill.flags != 0) {
-            return skill.flags;
-        }
-    }
-    return 0;
 }
 
 void append_casting(CombatAction& action, const poe::SkillsSnapshot* skills) {
@@ -330,7 +322,7 @@ CombatAction Combat::keep_range(const CombatConfig& cfg,
     action.note = "keep range";
     action.aim_x = focus.x;
     action.aim_y = focus.y;
-    action.move_key = find_move_key(skills);
+    action.move_key = skills != nullptr ? skills->move_key() : 0;
 
     const float dist = std::sqrt(static_cast<float>(focus.dist_sq));
     const float away_x = static_cast<float>(px - focus.x);
@@ -463,7 +455,7 @@ CombatAction Combat::keep_range(const CombatConfig& cfg,
     if (attack_ready) {
         action.attack = true;
         action.skill_key = attack->flags;
-        next_attack_ = now + kAttackInterval;
+        next_attack_ = now + attack_pause(cfg);
         waiting_attack_ = true;
         saw_attack_ = false;
         ignore_live_ = false;
@@ -506,7 +498,7 @@ CombatAction Combat::righteous_fire(const CombatConfig& cfg,
         return action;
     };
 
-    // A wall we cannot close on. Wait before picking a stand again.
+    // A wall we cannot close on. Exploring routes around it meanwhile.
     if (now < rf_yield_until_) {
         return hold_cast();
     }
@@ -552,7 +544,7 @@ CombatAction Combat::righteous_fire(const CombatConfig& cfg,
             rf_goal_at_ = now;
         } else if (now - rf_goal_at_ >= kRfStuck) {
             // Hull collision stops us short of the cell. Stay if the burn
-            // already reaches the monster; otherwise back off for a moment.
+            // already reaches the monster; otherwise let exploring move on.
             const bool burning =
                 dist_sq(px, py, stand.anchor_x, stand.anchor_y) <= aura_sq;
             if (burning) {
@@ -618,7 +610,7 @@ CombatAction Combat::righteous_fire(const CombatConfig& cfg,
             action.skill_key = attack->flags;
             action.aim_x = heavy->x;
             action.aim_y = heavy->y;
-            next_attack_ = now + kAttackInterval;
+            next_attack_ = now + attack_pause(cfg);
             waiting_attack_ = true;
             saw_attack_ = false;
             ignore_live_ = false;
@@ -629,7 +621,7 @@ CombatAction Combat::righteous_fire(const CombatConfig& cfg,
     }
 
     if (!on_spot) {
-        action.move_key = find_move_key(skills);
+        action.move_key = skills != nullptr ? skills->move_key() : 0;
         if (action.move_key == 0) {
             action.engaged = false;
             action.note = "righteous fire · no Move skill";

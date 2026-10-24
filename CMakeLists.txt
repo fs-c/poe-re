@@ -63,6 +63,8 @@ set(POE_INPROC_SOURCES
     src/game/actions.cpp
     src/sim/flask_auto.cpp
     src/sim/skill_auto.cpp
+    src/sim/explore_plan.cpp
+    src/sim/explore.cpp
     src/sim/combat.cpp
     src/sim/sim.cpp
     src/ui/hud.cpp
@@ -85,6 +87,9 @@ target_link_options(poe-inproc PRIVATE /DEBUG)
 
 add_executable(rf-stand-test src/sim/rf_stand_test.cpp)
 poe_target(rf-stand-test)
+
+add_executable(explore-plan-test src/sim/explore_plan.cpp src/sim/explore_plan_test.cpp)
+poe_target(explore-plan-test)
 
 add_executable(poe-load src/load.cpp)
 poe_target(poe-load)
@@ -122,5 +127,7 @@ endforeach()
 poe_cc_entry(entry src/load.cpp INCLUDES "${poe_inc}")
 string(APPEND poe_cc_entries "${entry},\n")
 poe_cc_entry(entry src/sim/rf_stand_test.cpp INCLUDES "${poe_inc}")
+string(APPEND poe_cc_entries "${entry},\n")
+poe_cc_entry(entry src/sim/explore_plan_test.cpp INCLUDES "${poe_inc}")
 string(APPEND poe_cc_entries "${entry}\n")
 file(WRITE "${CMAKE_BINARY_DIR}/compile_commands.json" "[\n${poe_cc_entries}]\n")

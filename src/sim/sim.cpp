@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <utility>
 
 namespace poe::sim {
 
@@ -15,9 +16,8 @@ void Sim::reset_automators() {
     skill_automator_.reset();
     low_life_pauser_.reset();
     activity_tracker_.reset();
+    explorer_.reset();
     combat_.reset();
-    std::lock_guard<std::mutex> lock(mu_);
-    fight_ = false;
 }
 
 void Sim::publish(FrameSnapshot snap) {
@@ -92,9 +92,20 @@ void Sim::set_activity_config(ActivityConfig cfg) {
     activity_cfg_ = cfg;
 }
 
-void Sim::fight(bool on) {
+void Sim::toggle_auto_play() {
     std::lock_guard<std::mutex> lock(mu_);
-    fight_ = on;
+    toggle_auto_play_ = !toggle_auto_play_;
+}
+
+ExploreConfig Sim::explore_config() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return explore_cfg_;
+}
+
+void Sim::set_explore_config(ExploreConfig cfg) {
+    cfg.radius = std::clamp(cfg.radius, kExploreRadiusMin, kExploreRadiusMax);
+    std::lock_guard<std::mutex> lock(mu_);
+    explore_cfg_ = cfg;
 }
 
 CombatConfig Sim::combat_config() const {
@@ -112,6 +123,8 @@ bool Sim::take_config_dirty() {
 void Sim::set_combat_config(CombatConfig cfg) {
     cfg.style = play_style_from_int(static_cast<int>(cfg.style));
     cfg.aura_cells = clamp_rf_aura(cfg.aura_cells);
+    cfg.attack_pause_s =
+        std::clamp(cfg.attack_pause_s, kAttackPauseMin, kAttackPauseMax);
     std::lock_guard<std::mutex> lock(mu_);
     combat_cfg_ = std::move(cfg);
 }
@@ -220,16 +233,28 @@ void Sim::tick(Actions& actions, const std::function<void()>& request_pause) {
     }
 
     CombatConfig combat_cfg;
-    bool fight = false;
+    ExploreConfig explore_cfg;
+    bool toggle = false;
     {
         std::lock_guard<std::mutex> lock(mu_);
         combat_cfg = combat_cfg_;
-        fight = fight_;
+        explore_cfg = explore_cfg_;
+        toggle = std::exchange(toggle_auto_play_, false);
     }
+    if (toggle) {
+        if (explorer_.running()) {
+            explorer_.stop();
+        } else {
+            explorer_.start();
+        }
+    }
+    const auto* skills = snap.skills ? &*snap.skills : nullptr;
     const CombatAction combat = combat_.evaluate(
-        combat_cfg, snap.activity, snap.skills ? &*snap.skills : nullptr,
-        fight, now);
-    snap.combat = combat.snapshot(fight);
+        combat_cfg, snap.activity, skills, explorer_.running(), now);
+    snap.combat = combat.snapshot();
+    snap.explore = explorer_.update(explore_cfg, snap.activity, skills,
+                                    actions, game_, *player, now,
+                                    combat.engaged);
     if (combat.attack) {
         actions.move_to_grid(game_, *player, combat.skill_key, combat.aim_x,
                              combat.aim_y, "attack");

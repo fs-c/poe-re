@@ -1123,6 +1123,9 @@ void draw_overlay(IDXGISwapChain* swap) {
     }
     ImGui::NewFrame();
 
+    if (ImGui::IsKeyPressed(ImGuiKey_F9, false)) {
+        g_sim.toggle_auto_play();
+    }
     if (ImGui::IsKeyPressed(ImGuiKey_F10, false)) {
         g_visible = !g_visible;
         poe::ui::mark_settings_dirty();

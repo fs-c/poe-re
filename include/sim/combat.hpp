@@ -110,7 +110,7 @@ inline int rf_aura_cells(float world) {
     return clamp_rf_aura(static_cast<int>(std::lround(cells)));
 }
 
-// How far away a pack is engaged.
+// How far a pack pulls the walk off the exploration route.
 inline constexpr int kRfEngageCells = 10 * poe::off::kLocationCellsPerTile;
 
 inline PlayStyle play_style_from_int(int v) {
@@ -120,8 +120,17 @@ inline PlayStyle play_style_from_int(int v) {
     return PlayStyle::KeepRange;
 }
 
+// Seconds from one attack to the next, whatever the skill's own cooldown.
+// A trigger skill (spellslinger) can be fired far faster than is useful.
+inline constexpr float kAttackPauseMin = 0.1f;
+inline constexpr float kAttackPauseMax = 10.0f;
+inline constexpr float kAttackPauseDefault = 0.4f;
+
 struct CombatConfig {
     PlayStyle style = PlayStyle::KeepRange;
+    // Both styles: minimum pause between attacks. Moves still go out
+    // meanwhile.
+    float attack_pause_s = kAttackPauseDefault;
     // Keep range.
     std::string attack_id;
     // Location cells. How far to stand, and about how close a monster has to
@@ -140,7 +149,6 @@ struct CombatConfig {
 };
 
 struct CombatSnapshot {
-    bool running = false;
     bool engaged = false;
     bool has_move = false;
     std::int32_t move_x = 0;
@@ -163,9 +171,8 @@ struct CombatAction {
     const char* move_label = "kite";
     std::string note;
 
-    [[nodiscard]] CombatSnapshot snapshot(bool running) const {
+    [[nodiscard]] CombatSnapshot snapshot() const {
         CombatSnapshot out;
-        out.running = running;
         out.engaged = engaged;
         out.has_move = has_move;
         out.move_x = move_x;
@@ -175,8 +182,8 @@ struct CombatAction {
     }
 };
 
-// Started and stopped from the Auto-play tab, and stopped on area change.
-// Not saved. Off, it issues nothing.
+// Fights while exploring runs. Otherwise it issues nothing. While engaged,
+// exploring holds its own movement.
 class Combat {
    public:
     void reset();
@@ -215,8 +222,8 @@ class Combat {
     bool ignore_live_ = false;
     bool step_due_ = false;
     // Righteous fire: last cell we tried to reach, and how far we were.
-    // A goal we cannot close on is dropped for a moment so a wall does not
-    // hold it. 0x7fffffff means there is no goal yet.
+    // A goal we cannot close on yields to exploring for a moment so a wall
+    // does not hold it. 0x7fffffff means there is no goal yet.
     std::int32_t rf_goal_x_ = 0;
     std::int32_t rf_goal_y_ = 0;
     int rf_goal_dist_ = 0x7fffffff;

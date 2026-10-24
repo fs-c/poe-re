@@ -265,6 +265,18 @@ void draw_combat_controls(const std::optional<poe::SkillsSnapshot>& skills,
         sim.set_combat_config(cfg);
         mark_settings_dirty();
     }
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::SliderFloat("Attack pause", &cfg.attack_pause_s,
+                           poe::sim::kAttackPauseMin, poe::sim::kAttackPauseMax,
+                           "%.2f s", ImGuiSliderFlags_Logarithmic)) {
+        sim.set_combat_config(cfg);
+        mark_settings_dirty();
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Minimum time between attacks. Raise it when the attack only "
+            "triggers other skills (spellslinger)");
+    }
 
     if (cfg.style == poe::sim::PlayStyle::RighteousFire) {
         if (pick_skill("High-life skill", skills, cfg.heavy_skill_id)) {
@@ -317,22 +329,46 @@ void draw_combat_controls(const std::optional<poe::SkillsSnapshot>& skills,
     }
 }
 
-void draw_auto_play(const poe::sim::CombatSnapshot& combat,
+void draw_auto_play(const poe::sim::ExploreSnapshot& explore,
+                    const poe::sim::CombatSnapshot& combat,
                     const std::optional<poe::SkillsSnapshot>& skills,
                     poe::sim::Sim& sim) {
-    if (ImGui::Button(combat.running ? "Stop" : "Fight")) {
-        sim.fight(!combat.running);
+    if (ImGui::Button(explore.running ? "Stop (F9)" : "Explore (F9)")) {
+        sim.toggle_auto_play();
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Stops on area change");
+        ImGui::SetTooltip(
+            "Walks until every reachable part of the area has been within the "
+            "radius, fighting on the way. Starting again resumes; ground you "
+            "walked by hand counts.");
+    }
+    if (!explore.note.empty()) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", explore.note.c_str());
+    }
+    if (explore.stops_left > 0 || explore.open_left > 0) {
+        ImGui::TextDisabled("%d stops · %d cells open", explore.stops_left,
+                            explore.open_left);
     }
     if (!combat.note.empty()) {
-        ImGui::SameLine();
         ImGui::TextDisabled("%s", combat.note.c_str());
     }
 
     if (ImGui::CollapsingHeader("Configuration",
                                 ImGuiTreeNodeFlags_DefaultOpen)) {
+        auto cfg = sim.explore_config();
+        ImGui::SetNextItemWidth(-1.0f);
+        if (ImGui::SliderInt("Explore radius", &cfg.radius,
+                             poe::sim::kExploreRadiusMin,
+                             poe::sim::kExploreRadiusMax)) {
+            sim.set_explore_config(cfg);
+            mark_settings_dirty();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip(
+                "Location cells around you that count as explored (23 per "
+                "tile). Applies from the next start.");
+        }
         draw_combat_controls(skills, sim);
     }
 }
@@ -759,6 +795,7 @@ void draw_status_bar(std::string_view status,
 void draw_map(const sim::FrameSnapshot& snap, float* opacity,
               bool* align_camera) {
     const auto& activity = snap.activity;
+    const auto& explore = snap.explore;
     const auto& combat = snap.combat;
 
     struct View {
@@ -769,6 +806,7 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
         // across areas so the same share of the map stays on screen.
         float zoom_rel = 0.0f;
         bool follow = true;
+        bool coverage = true;
         int seen_w = -1;
         int seen_h = -1;
         float canvas_w = 0.0f;
@@ -1076,6 +1114,74 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
             flush();
         }
 
+        if (view.coverage && explore.cover_w > 0) {
+            // One quad per cover cell in view. Runs of the same state merge.
+            constexpr int kCell = poe::sim::kCoverBlock;
+            const int cx0 = std::max(0, x_first / kCell);
+            const int cx1 = std::min(explore.cover_w - 1, x_last / kCell);
+            const int cy0 = std::max(0, y_first / kCell);
+            const int cy1 = std::min(explore.cover_h - 1, y_last / kCell);
+            const auto cover_color = [&](std::uint8_t state) -> ImU32 {
+                switch (static_cast<poe::sim::CoverState>(state)) {
+                    case poe::sim::CoverState::Open:
+                        return IM_COL32(230, 140, 50, static_cast<int>(90 * op));
+                    case poe::sim::CoverState::Covered:
+                        return IM_COL32(70, 130, 210, static_cast<int>(60 * op));
+                    case poe::sim::CoverState::Skipped:
+                        return IM_COL32(220, 50, 50, static_cast<int>(110 * op));
+                    default:
+                        return 0;
+                }
+            };
+            for (int cy = cy0; cy <= cy1; ++cy) {
+                int run_x = cx0;
+                std::uint8_t run = 0;
+                const auto flush = [&](int end_x) {
+                    const ImU32 color = cover_color(run);
+                    if (color == 0 || end_x <= run_x) {
+                        return;
+                    }
+                    const float x0 = static_cast<float>(run_x * kCell);
+                    const float x1 = static_cast<float>(end_x * kCell);
+                    const float y0 = static_cast<float>(cy * kCell);
+                    const float y1 = static_cast<float>((cy + 1) * kCell);
+                    dl->AddQuadFilled(to_screen(x0, y1), to_screen(x1, y1),
+                                      to_screen(x1, y0), to_screen(x0, y0),
+                                      color);
+                };
+                for (int cx = cx0; cx <= cx1; ++cx) {
+                    const std::uint8_t state = explore.cover[static_cast<std::size_t>(
+                        cy * explore.cover_w + cx)];
+                    if (state != run) {
+                        flush(cx);
+                        run_x = cx;
+                        run = state;
+                    }
+                }
+                flush(cx1 + 1);
+            }
+        }
+        const auto centre = [&](poe::sim::GridPoint p) {
+            return to_screen(static_cast<float>(p.x) + 0.5f,
+                             static_cast<float>(p.y) + 0.5f);
+        };
+        for (const auto& stop : explore.stops) {
+            dl->AddCircle(centre(stop), (std::max)(view.zoom * 3.0f, 3.0f),
+                          IM_COL32(255, 210, 70, 160), 12, 1.0f);
+        }
+        if (explore.path.size() >= 2) {
+            std::vector<ImVec2> line;
+            line.reserve(explore.path.size());
+            for (const auto& p : explore.path) {
+                line.push_back(centre(p));
+            }
+            dl->AddPolyline(line.data(), static_cast<int>(line.size()),
+                            IM_COL32(255, 210, 70, 230), ImDrawFlags_None, 2.0f);
+        }
+        if (explore.has_click && activity.valid) {
+            dl->AddLine(centre({activity.grid_x, activity.grid_y}),
+                        centre(explore.click), IM_COL32(80, 220, 230, 230), 2.0f);
+        }
         if (combat.engaged && combat.has_move) {
             const ImVec2 from =
                 to_screen(static_cast<float>(activity.grid_x) + 0.5f,
@@ -1186,6 +1292,8 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
         }
         ImGui::Checkbox("follow", &view.follow);
         ImGui::SameLine();
+        ImGui::Checkbox("coverage", &view.coverage);
+        ImGui::SameLine();
         bool camera = align_camera != nullptr && *align_camera;
         if (ImGui::Checkbox("camera", &camera)) {
             if (align_camera != nullptr) {
@@ -1258,7 +1366,7 @@ void draw(const sim::FrameSnapshot& snap,
     const float status_h =
         ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y;
     if (ImGui::BeginChild("##hud_body", ImVec2(0.0f, -status_h))) {
-        ImGui::TextDisabled("F10 overlay · F11 map");
+        ImGui::TextDisabled("F9 auto-play · F10 overlay · F11 map");
         if (!ImGui::BeginTabBar("##hud_tabs")) {
             ImGui::EndChild();
             ImGui::End();
@@ -1441,7 +1549,7 @@ void draw(const sim::FrameSnapshot& snap,
         }
 
         if (ImGui::BeginTabItem("Auto-play")) {
-            draw_auto_play(snap.combat, skills, sim);
+            draw_auto_play(snap.explore, snap.combat, skills, sim);
             ImGui::EndTabItem();
         }
 
