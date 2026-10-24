@@ -163,7 +163,7 @@ struct PilotSnapshot {
 // One decision a tick, in this order:
 //   leave   damage at danger_leave: away from the monsters, nothing attacked
 //   attack  the focus is in range and an attack may go out
-//   stay    a Kill focus would be left behind: stand in range of it, in the
+//   stay    a Kill focus not hit yet, or one that would be left behind: stand in range of it, in the
 //           time between attacks strafing round it (never delaying one)
 //   route   on along the route, with the movement skills
 // At danger_space a stay keeps further out, budgets halve, and travel skills
@@ -213,6 +213,10 @@ class Pilot {
         std::chrono::steady_clock::time_point hit{};
         std::int32_t life_at_hit = 0;
         bool gave_up = false;
+        // Length of the walk there when no straight line leads to it, and when
+        // that was planned.
+        float way = 0.0f;
+        std::chrono::steady_clock::time_point way_at{};
         // The last decision logged for it, so a log line is a change.
         const char* why = "";
         // Its life over time since the first hit, newest last.
@@ -224,10 +228,10 @@ class Pilot {
                std::chrono::steady_clock::time_point now);
     void sense_danger(const LifeSnapshot* life,
                       std::chrono::steady_clock::time_point now);
-    // Wanted, in reach, not given up; budgets checked (and spent ones given
+    // Wanted, in reach (a way there within range), not given up; budgets checked (and spent ones given
     // up) on the way. Null when nothing.
     std::pair<std::int32_t, const Track*> choose_focus(
-        const PilotConfig& cfg, bool spaced,
+        const PilotConfig& cfg, bool spaced, const NavGrid& nav, GridPoint pos,
         std::chrono::steady_clock::time_point now);
     // Life per second taken off `t` over the window, unknown (< 0) until a
     // full window has passed since the first hit.

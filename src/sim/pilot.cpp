@@ -42,6 +42,8 @@ constexpr auto kDangerWindow = std::chrono::milliseconds(2000);
 constexpr auto kTrackForget = std::chrono::milliseconds(500);
 constexpr float kKillNear = 0.75f;
 constexpr float kNever = 1e6f;
+// How often a monster without a straight line to it has its way there planned.
+constexpr auto kWayEvery = std::chrono::milliseconds(500);
 // Location cells from a travel skill's stretch that count as in the way.
 constexpr float kCrowd = 12.0f;
 // UseSkill returns before the actor's current action exists.
@@ -82,6 +84,32 @@ float to_segment(GridPoint p, GridPoint a, GridPoint b) {
     const double dx = a.x + vx * t - p.x;
     const double dy = a.y + vy * t - p.y;
     return static_cast<float>(std::sqrt(dx * dx + dy * dy));
+}
+
+float path_length(const std::vector<GridPoint>& path) {
+    float len = 0.0f;
+    for (std::size_t i = 1; i < path.size(); ++i) {
+        len += dist(path[i - 1], path[i]);
+    }
+    return len;
+}
+
+// Where to walk to get to `goal`: itself on a straight open line, else the
+// furthest point of the planned path on one within kAimCap. Empty when there
+// is no way.
+std::optional<GridPoint> step_toward(const NavGrid& nav, GridPoint pos,
+                                     GridPoint goal) {
+    if (nav.line_open(pos, goal)) {
+        return goal;
+    }
+    const auto path = find_path(nav, pos, goal);
+    for (std::size_t i = path.size(); i-- > 0;) {
+        if (dist(path[i], pos) <= static_cast<float>(kAimCap) &&
+            nav.line_open(pos, path[i])) {
+            return path[i];
+        }
+    }
+    return std::nullopt;
 }
 
 const SkillSnapshot* find_attack(const SkillsSnapshot& skills,
@@ -209,7 +237,8 @@ float Pilot::eta(const Track& t, Clock::time_point now) const {
 }
 
 std::pair<std::int32_t, const Pilot::Track*> Pilot::choose_focus(
-    const PilotConfig& cfg, bool spaced, Clock::time_point now) {
+    const PilotConfig& cfg, bool spaced, const NavGrid& nav, GridPoint pos,
+    Clock::time_point now) {
     const float range = static_cast<float>(clamp_attack_range(cfg.range_cells));
     std::int32_t best_id = 0;
     const Track* best = nullptr;
@@ -237,9 +266,23 @@ std::pair<std::int32_t, const Pilot::Track*> Pilot::choose_focus(
             continue;
         }
         const bool kill = rule.policy == TargetPolicy::Kill;
-        if (t.dist > range * (kill ? kLeash : kInRange)) {
+        const float reach = range * (kill ? kLeash : kInRange);
+        if (t.dist > reach) {
             why(id, t, "out of reach");
             continue;
+        }
+        // Not through walls: without a straight line, by the way the walk
+        // grid allows (planned now and then).
+        if (!nav.line_open(pos, t.at)) {
+            if (now - t.way_at >= kWayEvery) {
+                const auto path = find_path(nav, pos, t.at);
+                t.way = path.empty() ? kNever : path_length(path);
+                t.way_at = now;
+            }
+            if (t.way > reach) {
+                why(id, t, "no way there");
+                continue;
+            }
         }
         if (kill && rule.budget_s > 0.0f) {
             const float budget = spaced ? rule.budget_s * 0.5f : rule.budget_s;
@@ -476,7 +519,13 @@ PilotSnapshot Pilot::decide(const PilotConfig& cfg,
     }
 
     const bool spaced = danger_ >= cfg.danger_space;
-    const auto [focus_id, focus] = choose_focus(cfg, spaced, now);
+    const NavGrid* nav = route.nav();
+    if (nav == nullptr) {
+        s.mode = "waiting";
+        s.note = "no walk grid";
+        return s;
+    }
+    const auto [focus_id, focus] = choose_focus(cfg, spaced, *nav, pos, now);
     focus_ = focus_id;
     if (focus != nullptr) {
         s.has_focus = true;
@@ -511,7 +560,7 @@ PilotSnapshot Pilot::decide(const PilotConfig& cfg,
         const bool can_attack =
             attack != nullptr && attack->flags != 0 && attack->usable &&
             !attack->in_use && !attack->on_cooldown && now >= next_attack_ &&
-            focus->dist <= range * kInRange;
+            focus->dist <= range * kInRange && nav->line_open(pos, focus->at);
         if (can_attack) {
             actions.use_skill(game, player,
                               aimed_skill_use(*attack, focus->at.x, focus->at.y));
@@ -540,7 +589,10 @@ PilotSnapshot Pilot::decide(const PilotConfig& cfg,
         const float fx = static_cast<float>(focus->at.x - pos.x);
         const float fy = static_cast<float>(focus->at.y - pos.y);
         const bool ahead = fx * route_dx_ + fy * route_dy_ > 0.0f;
-        if (kill && !ahead && focus->dist > range * kKeepUp) {
+        // A Kill focus not hit yet is stayed for even when ahead: a travel skill
+        // or blink along the route would carry past it out of range.
+        const bool unhit = focus->hit == Clock::time_point{};
+        if (kill && (unhit || (!ahead && focus->dist > range * kKeepUp))) {
             // Stay: within range of it, out of its face, strafing between
             // attacks.
             const float d = (std::max)(focus->dist, 1.0f);
@@ -549,16 +601,28 @@ PilotSnapshot Pilot::decide(const PilotConfig& cfg,
             const float hi = range * kStayHi;
             const float lo = range * (spaced ? kStayLoSpaced : kStayLo);
             s.mode = spaced ? "space" : "stay";
+            // Closing in goes round walls; with no straight line to the focus
+            // it is the focus itself that is walked to.
+            const auto close_to = [&](GridPoint goal, const char* note) {
+                if (const auto aim = step_toward(*nav, pos, goal)) {
+                    go(*aim, {!(spaced && crowded(activity, pos, *aim)), true});
+                    s.note = note;
+                } else {
+                    s.note = "no way there";
+                }
+            };
+            if (!nav->line_open(pos, focus->at)) {
+                close_to(focus->at, "closing in");
+                return s;
+            }
             if (d > hi) {
-                go(offset(focus->at, ux * hi * 0.85f, uy * hi * 0.85f),
-                   {false, true});
-                s.note = "closing in";
+                close_to(offset(focus->at, ux * hi * 0.85f, uy * hi * 0.85f),
+                         "closing in");
                 return s;
             }
             if (d < lo) {
                 const float mid = (lo + hi) * 0.5f;
-                go(offset(focus->at, ux * mid, uy * mid), {false, true});
-                s.note = "backing off";
+                close_to(offset(focus->at, ux * mid, uy * mid), "backing off");
                 return s;
             }
             float wait = seconds(next_attack_ - now);
