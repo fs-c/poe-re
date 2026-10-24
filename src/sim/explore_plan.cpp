@@ -1,11 +1,13 @@
 #include "sim/explore_plan.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <climits>
 #include <cmath>
 #include <cstdlib>
 #include <functional>
 #include <queue>
+#include <thread>
 #include <utility>
 
 namespace poe::sim {
@@ -32,6 +34,13 @@ constexpr float kWallTime = 0.06f;
 constexpr int kCells = kNavBlock * kNavBlock;
 static_assert(kCells * 4 == 64);
 constexpr unsigned kAllFloor = (1u << kCells) - 1;
+
+// Bucket-queue slots; a link between nodes of neighbouring blocks costs less
+// (at most 2 * kNavBlock - 1 cells either way, so 98 at 4 cells).
+constexpr std::size_t kBuckets = 128;
+static_assert(kStraight * (2 * kNavBlock - 1) +
+                  (kDiagonal - kStraight) * (2 * kNavBlock - 1) <
+              static_cast<int>(kBuckets));
 
 // Orthogonal first.
 constexpr int kDirs[8][2] = {{1, 0},  {-1, 0}, {0, 1},  {0, -1},
@@ -720,9 +729,10 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
         return tour;
     }
 
-    // Time between stops, in milliseconds: a Dijkstra over the node graph from
-    // each stop, ended once every stop is settled, priced by the model. Stops
-    // are few (tens), so exact distances are affordable.
+    // Time between stops, in milliseconds. The graph distances are symmetric,
+    // so stop a searches (a Dijkstra over the node graph, ended once every
+    // later stop is settled) only for the stops after it. The searches are
+    // independent and run in parallel.
     const int k = static_cast<int>(stops.size()) + 1;
     std::vector<int> stop_node(static_cast<std::size_t>(k));
     stop_node[0] = start_node;
@@ -730,50 +740,92 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
         stop_node[static_cast<std::size_t>(s)] =
             nav.node_at(stops[static_cast<std::size_t>(s - 1)].at);
     }
-    std::vector<std::uint8_t> is_stop(static_cast<std::size_t>(nav.nodes()), 0);
-    for (const int n : stop_node) {
-        is_stop[static_cast<std::size_t>(n)] = 1;
-    }
-    const int distinct = static_cast<int>(
-        std::count(is_stop.begin(), is_stop.end(), std::uint8_t{1}));
     std::vector<int> dmat(static_cast<std::size_t>(k) * k, kFar);
-    std::vector<int> dist(static_cast<std::size_t>(nav.nodes()));
-    for (int a = 0; a < k; ++a) {
-        if (cancelled(cancel)) {
-            return std::nullopt;
-        }
+    const auto search = [&](int a, std::vector<int>& dist,
+                            std::vector<std::vector<int>>& buckets,
+                            std::vector<std::uint8_t>& wanted) {
         std::fill(dist.begin(), dist.end(), kFar);
-        MinHeap heap;
+        int unsettled = 0;
+        for (int b = a + 1; b < k; ++b) {
+            auto& w = wanted[static_cast<std::size_t>(
+                stop_node[static_cast<std::size_t>(b)])];
+            unsettled += w == 0;
+            w = 1;
+        }
+        // Bucket queue: a link costs less than kBuckets, so the live
+        // distances span fewer than that many values.
+        std::size_t queued = 1;
         const int src = stop_node[static_cast<std::size_t>(a)];
         dist[static_cast<std::size_t>(src)] = 0;
-        heap.push({0, src});
-        int unsettled = distinct;
-        while (!heap.empty() && unsettled > 0) {
-            const auto [dc, i] = heap.top();
-            heap.pop();
-            if (dc > dist[static_cast<std::size_t>(i)]) {
-                continue;
-            }
-            unsettled -= is_stop[static_cast<std::size_t>(i)];
-            const GridPoint p = nav.node_point(i);
-            const int m = nav.links(i, links);
-            for (int e = 0; e < m; ++e) {
-                const int j = links[e];
-                const int nd = dc + octile(p, nav.node_point(j));
-                if (nd < dist[static_cast<std::size_t>(j)]) {
-                    dist[static_cast<std::size_t>(j)] = nd;
-                    heap.push({nd, j});
+        buckets[0].push_back(src);
+        int links[NavGrid::kMaxLinks];
+        for (int dc = 0; queued > 0 && unsettled > 0; ++dc) {
+            auto& bucket = buckets[static_cast<std::size_t>(dc) % kBuckets];
+            for (std::size_t h = 0; h < bucket.size(); ++h) {
+                const int i = bucket[h];
+                --queued;
+                if (dc > dist[static_cast<std::size_t>(i)]) {
+                    continue;
+                }
+                unsettled -= wanted[static_cast<std::size_t>(i)];
+                const GridPoint p = nav.node_point(i);
+                const int m = nav.links(i, links);
+                for (int e = 0; e < m; ++e) {
+                    const int j = links[e];
+                    const int nd = dc + octile(p, nav.node_point(j));
+                    if (nd < dist[static_cast<std::size_t>(j)]) {
+                        dist[static_cast<std::size_t>(j)] = nd;
+                        buckets[static_cast<std::size_t>(nd) % kBuckets]
+                            .push_back(j);
+                        ++queued;
+                    }
                 }
             }
+            bucket.clear();
         }
-        for (int b = 0; b < k; ++b) {
-            const int d = dist[static_cast<std::size_t>(
-                stop_node[static_cast<std::size_t>(b)])];
-            dmat[static_cast<std::size_t>(a) * k + b] =
-                d >= kFar ? kFar
-                          : static_cast<int>(std::lround(
-                                1000.0f * model.time(static_cast<float>(d) / kStraight)));
+        for (auto& bucket : buckets) {
+            bucket.clear();
         }
+        for (int b = a + 1; b < k; ++b) {
+            const int node = stop_node[static_cast<std::size_t>(b)];
+            wanted[static_cast<std::size_t>(node)] = 0;
+            const int d = dist[static_cast<std::size_t>(node)];
+            const int t = d >= kFar
+                              ? kFar
+                              : static_cast<int>(std::lround(
+                                    1000.0f * model.time(static_cast<float>(d) /
+                                                         kStraight)));
+            dmat[static_cast<std::size_t>(a) * k + b] = t;
+            dmat[static_cast<std::size_t>(b) * k + a] = t;
+        }
+    };
+    for (int a = 0; a < k; ++a) {
+        dmat[static_cast<std::size_t>(a) * k + a] = 0;
+    }
+    std::atomic<int> next{0};
+    const auto work = [&] {
+        std::vector<int> dist(static_cast<std::size_t>(nav.nodes()));
+        std::vector<std::vector<int>> buckets(kBuckets);
+        std::vector<std::uint8_t> wanted(static_cast<std::size_t>(nav.nodes()), 0);
+        for (int a = next++; a < k - 1; a = next++) {
+            if (cancelled(cancel)) {
+                return;
+            }
+            search(a, dist, buckets, wanted);
+        }
+    };
+    const int workers = std::clamp(
+        static_cast<int>(std::thread::hardware_concurrency()), 1, 8);
+    std::vector<std::thread> pool;
+    for (int w = 1; w < workers; ++w) {
+        pool.emplace_back(work);
+    }
+    work();
+    for (auto& t : pool) {
+        t.join();
+    }
+    if (cancelled(cancel)) {
+        return std::nullopt;
     }
 
     const auto order = order_open_path(dmat, k, cancel);
