@@ -4,7 +4,6 @@
 #include "game/game.hpp"
 #include "game/player.hpp"
 #include "sim/combat.hpp"
-#include "sim/explore.hpp"
 #include "sim/flask_auto.hpp"
 #include "sim/low_life_pause.hpp"
 #include "sim/skill_auto.hpp"
@@ -14,10 +13,6 @@
 #include <functional>
 #include <mutex>
 #include <optional>
-
-namespace poe {
-class Actions;
-}
 
 namespace poe::sim {
 
@@ -42,9 +37,8 @@ class Sim {
     void set_pause_config(LowLifePauseConfig cfg);
     ActivityConfig activity_config() const;
     void set_activity_config(ActivityConfig cfg);
-    void explore(bool start);
-    ExploreConfig explore_config() const;
-    void set_explore_config(ExploreConfig cfg);
+    // Auto-play. Turned off again on area change.
+    void fight(bool on);
     CombatConfig combat_config() const;
     void set_combat_config(CombatConfig cfg);
 
@@ -66,11 +60,9 @@ class Sim {
     LowLifePauser low_life_pauser_;
     ActivityConfig activity_cfg_{};
     ActivityTracker activity_tracker_;
-    Explorer explorer_;
     Combat combat_;
     CombatConfig combat_cfg_{};
-    ExploreConfig explore_cfg_{};
-    ExploreCommand explore_cmd_ = ExploreCommand::None;
+    bool fight_ = false;
     FrameSnapshot snap_;
     std::uintptr_t last_session_ = 0;
     bool config_dirty_ = false;

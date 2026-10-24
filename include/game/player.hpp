@@ -9,14 +9,10 @@
 #include <mutex>
 #include <optional>
 #include <string>
-#include <vector>
 
 namespace poe {
 
 struct PlayerSnapshot {
-    std::uintptr_t address = 0;
-    std::uintptr_t vtable = 0;
-    std::uintptr_t handle_ptr = 0;
     GameObjectHandle handle{};
     std::wstring name;
     std::optional<LifeSnapshot> life;
@@ -51,8 +47,8 @@ class LocalPlayerLocator {
    private:
     std::uintptr_t image_base_ = 0;
     std::uintptr_t escape_vtable_ = 0;
-    std::vector<std::uintptr_t> session_holder_globals_;
-    std::vector<std::uintptr_t> the_game_globals_;
+    std::uintptr_t session_holder_global_ = 0;
+    std::uintptr_t the_game_global_ = 0;
     std::atomic<bool> ready_{false};
     std::mutex mu_;
 };

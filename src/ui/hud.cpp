@@ -7,9 +7,6 @@
 
 #include "imgui.h"
 
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -22,22 +19,6 @@
 
 namespace poe::ui {
 namespace {
-
-std::string utf8_from_wide(std::wstring_view wide) {
-    if (wide.empty()) {
-        return {};
-    }
-    const int bytes = WideCharToMultiByte(CP_UTF8, 0, wide.data(),
-                                          static_cast<int>(wide.size()),
-                                          nullptr, 0, nullptr, nullptr);
-    if (bytes <= 0) {
-        return {};
-    }
-    std::string out(static_cast<std::size_t>(bytes), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()),
-                        out.data(), bytes, nullptr, nullptr);
-    return out;
-}
 
 const char* poi_name(poe::MapPoiKind kind) {
     switch (kind) {
@@ -144,6 +125,50 @@ void draw_vital(const char* label,
     ImGui::Dummy(size);
 }
 
+ImU32 hostile_color(std::uint8_t rarity) {
+    if (rarity == poe::kRarityUnique) {
+        return IM_COL32(230, 150, 50, 255);
+    }
+    if (rarity == poe::kRarityRare) {
+        return IM_COL32(230, 210, 70, 255);
+    }
+    if (rarity == poe::kRarityMagic) {
+        return IM_COL32(80, 140, 230, 255);
+    }
+    return IM_COL32(220, 70, 55, 255);
+}
+
+// Remaining over total, or just the remaining seconds when the total is
+// unknown. `full` is the fill shown without a total.
+void draw_timer_bar(float remaining, float duration, float full,
+                    const ImVec4& color) {
+    char overlay[48];
+    float ratio = full;
+    if (duration > 0.02f) {
+        std::snprintf(overlay, sizeof(overlay), "%.1f / %.1fs", remaining,
+                      duration);
+        ratio = remaining / duration;
+    } else {
+        std::snprintf(overlay, sizeof(overlay), "%.1fs", remaining);
+    }
+    ImGui::PushStyleColor(ImGuiCol_PlotHistogram, color);
+    ImGui::ProgressBar(ratio, ImVec2(-1.0f, 0.0f), overlay);
+    ImGui::PopStyleColor();
+}
+
+// Buff timer (unless `show_effect` is false) and cooldown under a skill row.
+void draw_skill_bars(const poe::SkillSnapshot& s, bool show_effect) {
+    if (show_effect && s.effect_active && s.effect_remaining > 0.02f) {
+        draw_timer_bar(s.effect_remaining, s.effect_duration, 1.0f,
+                       ImVec4(0.55f, 0.72f, 0.38f, 1.0f));
+    }
+    if (s.on_cooldown || s.cooldown_remaining > 0.02f) {
+        draw_timer_bar(s.cooldown_remaining, s.cooldown_duration,
+                       s.on_cooldown ? 1.0f : 0.0f,
+                       ImVec4(0.72f, 0.45f, 0.22f, 1.0f));
+    }
+}
+
 void draw_radar(const poe::ActivitySnapshot& activity) {
     ImGui::TextDisabled("%d hostiles · %d rare · %d unique · %d tiles",
                         activity.enemy_count, activity.rare_count,
@@ -184,34 +209,13 @@ void draw_radar(const poe::ActivitySnapshot& activity) {
         }
         const ImVec2 p(center.x + (dx / world_r) * radius,
                        center.y - (dy / world_r) * radius);
-        ImU32 color = IM_COL32(220, 70, 55, 255);
-        if (h.rarity == poe::kRarityUnique) {
-            color = IM_COL32(230, 150, 50, 255);
-        } else if (h.rarity == poe::kRarityRare) {
-            color = IM_COL32(230, 210, 70, 255);
-        } else if (h.rarity == poe::kRarityMagic) {
-            color = IM_COL32(80, 140, 230, 255);
-        }
-        dl->AddCircleFilled(p, 3.0f, color);
+        dl->AddCircleFilled(p, 3.0f, hostile_color(h.rarity));
     }
     dl->AddCircleFilled(center, 4.0f, IM_COL32(120, 200, 230, 255));
     dl->AddCircle(center, 4.5f, IM_COL32(230, 240, 250, 220));
     ImGui::TextDisabled(
         "you = cyan  magic = blue  rares = yellow  uniques = orange  +x right, "
         "+y up");
-}
-
-ImU32 hostile_color(std::uint8_t rarity) {
-    if (rarity == poe::kRarityUnique) {
-        return IM_COL32(230, 150, 50, 255);
-    }
-    if (rarity == poe::kRarityRare) {
-        return IM_COL32(230, 210, 70, 255);
-    }
-    if (rarity == poe::kRarityMagic) {
-        return IM_COL32(80, 140, 230, 255);
-    }
-    return IM_COL32(220, 70, 55, 255);
 }
 
 bool pick_skill(const char* label,
@@ -313,16 +317,14 @@ void draw_combat_controls(const std::optional<poe::SkillsSnapshot>& skills,
     }
 }
 
-void draw_auto_play(const poe::sim::ExploreSnapshot& explore,
-                    const poe::sim::CombatSnapshot& combat,
+void draw_auto_play(const poe::sim::CombatSnapshot& combat,
                     const std::optional<poe::SkillsSnapshot>& skills,
                     poe::sim::Sim& sim) {
-    if (ImGui::Button(explore.running ? "Stop" : "Explore exits")) {
-        sim.explore(!explore.running);
+    if (ImGui::Button(combat.running ? "Stop" : "Fight")) {
+        sim.fight(!combat.running);
     }
-    if (!explore.note.empty()) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", explore.note.c_str());
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Stops on area change");
     }
     if (!combat.note.empty()) {
         ImGui::SameLine();
@@ -332,17 +334,6 @@ void draw_auto_play(const poe::sim::ExploreSnapshot& explore,
     if (ImGui::CollapsingHeader("Configuration",
                                 ImGuiTreeNodeFlags_DefaultOpen)) {
         draw_combat_controls(skills, sim);
-        auto cfg = sim.explore_config();
-        ImGui::SetNextItemWidth(-1.0f);
-        if (ImGui::SliderInt("POI distance", &cfg.poi_distance,
-                             poe::sim::kPoiDistanceMin,
-                             poe::sim::kPoiDistanceMax)) {
-            sim.set_explore_config(cfg);
-            mark_settings_dirty();
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Location cells around you that count as covered");
-        }
     }
 }
 
@@ -387,13 +378,12 @@ void draw_status_effects(const std::optional<poe::BuffsSnapshot>& buffs) {
 }
 
 void draw_skills(const std::optional<poe::SkillsSnapshot>& skills,
-                 const std::function<void(SkillUseRequest)>& on_use) {
+                 const std::function<void(SkillUse)>& on_use) {
     if (!skills) {
         ImGui::TextDisabled("Skills unreadable");
         return;
     }
-    ImGui::TextDisabled("%zu · %s", skills->skills.size(),
-                        skills->source != nullptr ? skills->source : "?");
+    ImGui::TextDisabled("%zu bound", skills->skills.size());
     if (skills->using_skill) {
         const char* using_name = nullptr;
         for (const auto& s : skills->skills) {
@@ -455,49 +445,15 @@ void draw_skills(const std::optional<poe::SkillsSnapshot>& skills,
         }
         const char* btn = s.aura ? (s.aura_active ? "off" : "on") : "use";
         if (ImGui::SmallButton(btn) && on_use) {
-            on_use(SkillUseRequest{s.address, s.control, s.action_index});
+            on_use(SkillUse{s.address, s.control, s.action_index});
         }
-        if (s.effect_active && s.effect_remaining > 0.02f && !s.aura &&
-            !s.warcry) {
-            char overlay[48];
-            if (s.effect_duration > 0.02f) {
-                std::snprintf(overlay, sizeof(overlay), "%.1f / %.1fs",
-                              s.effect_remaining, s.effect_duration);
-            } else {
-                std::snprintf(overlay, sizeof(overlay), "%.1fs",
-                              s.effect_remaining);
-            }
-            const float ratio = s.effect_duration > 0.02f
-                                    ? s.effect_remaining / s.effect_duration
-                                    : 1.0f;
-            ImGui::PushStyleColor(ImGuiCol_PlotHistogram,
-                                  ImVec4(0.55f, 0.72f, 0.38f, 1.0f));
-            ImGui::ProgressBar(ratio, ImVec2(-1.0f, 0.0f), overlay);
-            ImGui::PopStyleColor();
-        }
-        if (s.on_cooldown || s.cooldown_remaining > 0.02f) {
-            char overlay[48];
-            if (s.cooldown_duration > 0.02f) {
-                std::snprintf(overlay, sizeof(overlay), "%.1f / %.1fs",
-                              s.cooldown_remaining, s.cooldown_duration);
-            } else {
-                std::snprintf(overlay, sizeof(overlay), "%.1fs",
-                              s.cooldown_remaining);
-            }
-            const float ratio = s.cooldown_duration > 0.02f
-                                    ? s.cooldown_remaining / s.cooldown_duration
-                                    : (s.on_cooldown ? 1.0f : 0.0f);
-            ImGui::PushStyleColor(ImGuiCol_PlotHistogram,
-                                  ImVec4(0.72f, 0.45f, 0.22f, 1.0f));
-            ImGui::ProgressBar(ratio, ImVec2(-1.0f, 0.0f), overlay);
-            ImGui::PopStyleColor();
-        }
+        draw_skill_bars(s, !s.aura && !s.warcry);
         ImGui::PopID();
     }
 }
 
 void draw_skills_auto(const std::optional<poe::SkillsSnapshot>& skills,
-                      const std::function<void(SkillUseRequest)>& on_use,
+                      const std::function<void(SkillUse)>& on_use,
                       sim::Sim& sim) {
     if (!skills) {
         ImGui::TextDisabled("Skills unreadable");
@@ -548,43 +504,9 @@ void draw_skills_auto(const std::optional<poe::SkillsSnapshot>& skills,
         }
         const char* btn = s.aura ? (s.aura_active ? "off" : "on") : "use";
         if (ImGui::SmallButton(btn) && on_use) {
-            on_use(SkillUseRequest{s.address, s.control, s.action_index});
+            on_use(SkillUse{s.address, s.control, s.action_index});
         }
-
-        if (s.effect_active && s.effect_remaining > 0.02f && !s.warcry) {
-            char overlay[48];
-            if (s.effect_duration > 0.02f) {
-                std::snprintf(overlay, sizeof(overlay), "%.1f / %.1fs",
-                              s.effect_remaining, s.effect_duration);
-            } else {
-                std::snprintf(overlay, sizeof(overlay), "%.1fs",
-                              s.effect_remaining);
-            }
-            const float ratio = s.effect_duration > 0.02f
-                                    ? s.effect_remaining / s.effect_duration
-                                    : 1.0f;
-            ImGui::PushStyleColor(ImGuiCol_PlotHistogram,
-                                  ImVec4(0.55f, 0.72f, 0.38f, 1.0f));
-            ImGui::ProgressBar(ratio, ImVec2(-1.0f, 0.0f), overlay);
-            ImGui::PopStyleColor();
-        }
-        if (s.on_cooldown || s.cooldown_remaining > 0.02f) {
-            char overlay[48];
-            if (s.cooldown_duration > 0.02f) {
-                std::snprintf(overlay, sizeof(overlay), "%.1f / %.1fs",
-                              s.cooldown_remaining, s.cooldown_duration);
-            } else {
-                std::snprintf(overlay, sizeof(overlay), "%.1fs",
-                              s.cooldown_remaining);
-            }
-            const float ratio = s.cooldown_duration > 0.02f
-                                    ? s.cooldown_remaining / s.cooldown_duration
-                                    : (s.on_cooldown ? 1.0f : 0.0f);
-            ImGui::PushStyleColor(ImGuiCol_PlotHistogram,
-                                  ImVec4(0.72f, 0.45f, 0.22f, 1.0f));
-            ImGui::ProgressBar(ratio, ImVec2(-1.0f, 0.0f), overlay);
-            ImGui::PopStyleColor();
-        }
+        draw_skill_bars(s, !s.warcry);
 
         poe::SkillAutoRule rule = sim.skill_config().rule_for(s.id_name);
         int mode = poe::skill_auto_combo_index(rule.mode);
@@ -837,7 +759,6 @@ void draw_status_bar(std::string_view status,
 void draw_map(const sim::FrameSnapshot& snap, float* opacity,
               bool* align_camera) {
     const auto& activity = snap.activity;
-    const auto& explore = snap.explore;
     const auto& combat = snap.combat;
 
     struct View {
@@ -848,7 +769,6 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
         // across areas so the same share of the map stays on screen.
         float zoom_rel = 0.0f;
         bool follow = true;
-        bool coverage = true;
         int seen_w = -1;
         int seen_h = -1;
         float canvas_w = 0.0f;
@@ -860,11 +780,6 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
         std::clamp(opacity != nullptr ? *opacity : 0.60f, 0.20f, 1.0f);
     const int terrain_a =
         std::clamp(static_cast<int>(op * 255.0f + 0.5f), 0, 255);
-    const auto scale_alpha = [](ImU32 color, float opacity_scale) {
-        ImVec4 v = ImGui::ColorConvertU32ToFloat4(color);
-        v.w *= opacity_scale;
-        return ImGui::ColorConvertFloat4ToU32(v);
-    };
     const bool ctrl = ImGui::GetIO().KeyCtrl;
 
     const ImVec2 display = ImGui::GetIO().DisplaySize;
@@ -1161,90 +1076,6 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
             flush();
         }
 
-        if (view.coverage && explore.covered_w > 0 && explore.covered_h > 0 &&
-            !explore.walkable.empty()) {
-            const int csz = explore.coarse > 0 ? explore.coarse : 8;
-            const auto bit_at = [&](const std::vector<std::uint8_t>& bits, int cx,
-                                    int cy) {
-                if (cx < 0 || cy < 0 || cx >= explore.covered_w ||
-                    cy >= explore.covered_h) {
-                    return false;
-                }
-                const int i = cy * explore.covered_w + cx;
-                const auto byte = static_cast<std::size_t>(i >> 3);
-                if (byte >= bits.size()) {
-                    return false;
-                }
-                return (bits[byte] & static_cast<std::uint8_t>(1u << (i & 7))) != 0;
-            };
-            const int cx0 = snap_down(x_first, csz) / csz;
-            const int cx1 = x_last / csz;
-            const int cy0 = snap_down(y_first, csz) / csz;
-            const int cy1 = y_last / csz;
-            for (int cy = cy0; cy <= cy1; ++cy) {
-                int run_x = 0;
-                int run_len = 0;
-                int run_kind = 0;
-                const auto flush_cov = [&]() {
-                    if (run_len <= 0 || run_kind == 0) {
-                        return;
-                    }
-                    const float x0 = static_cast<float>(run_x * csz);
-                    const float x1 =
-                        static_cast<float>((run_x + run_len) * csz);
-                    const float y0 = static_cast<float>(cy * csz);
-                    const float y1 = static_cast<float>((cy + 1) * csz);
-                    const ImU32 col = run_kind == 2 ? IM_COL32(230, 140, 50, 100)
-                                                    : IM_COL32(70, 130, 210, 80);
-                    dl->AddQuadFilled(to_screen(x0, y1), to_screen(x1, y1),
-                                      to_screen(x1, y0), to_screen(x0, y0),
-                                      scale_alpha(col, op));
-                };
-                for (int cx = cx0; cx <= cx1; ++cx) {
-                    int kind = 0;
-                    if (bit_at(explore.walkable, cx, cy)) {
-                        kind = bit_at(explore.covered, cx, cy) ? 1 : 2;
-                    }
-                    if (run_len > 0 && kind == run_kind && cx == run_x + run_len) {
-                        ++run_len;
-                        continue;
-                    }
-                    flush_cov();
-                    run_x = cx;
-                    run_kind = kind;
-                    run_len = kind == 0 ? 0 : 1;
-                }
-                flush_cov();
-            }
-        }
-
-        if (explore.path.size() >= 2) {
-            std::vector<ImVec2> line;
-            line.reserve(explore.path.size());
-            for (const auto& point : explore.path) {
-                line.push_back(to_screen(static_cast<float>(point.x) + 0.5f,
-                                         static_cast<float>(point.y) + 0.5f));
-            }
-            dl->AddPolyline(line.data(), static_cast<int>(line.size()),
-                            IM_COL32(255, 210, 70, 230), ImDrawFlags_None, 2.0f);
-        }
-        if (!explore.path.empty()) {
-            const auto& goal = explore.path.back();
-            const ImVec2 g = to_screen(static_cast<float>(goal.x) + 0.5f,
-                                       static_cast<float>(goal.y) + 0.5f);
-            dl->AddCircle(g, (std::max)(view.zoom * 1.4f, 4.0f),
-                          IM_COL32(255, 210, 70, 255), 16, 1.5f);
-        }
-        if (explore.has_click && activity.valid) {
-            const ImVec2 from =
-                to_screen(static_cast<float>(activity.grid_x) + 0.5f,
-                          static_cast<float>(activity.grid_y) + 0.5f);
-            const ImVec2 to = to_screen(static_cast<float>(explore.click.x) + 0.5f,
-                                        static_cast<float>(explore.click.y) + 0.5f);
-            dl->AddLine(from, to, IM_COL32(80, 220, 230, 230), 2.0f);
-            dl->AddCircle(to, (std::max)(view.zoom * 1.2f, 3.5f),
-                          IM_COL32(80, 220, 230, 255), 16, 1.5f);
-        }
         if (combat.engaged && combat.has_move) {
             const ImVec2 from =
                 to_screen(static_cast<float>(activity.grid_x) + 0.5f,
@@ -1354,8 +1185,6 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
             view.follow = true;
         }
         ImGui::Checkbox("follow", &view.follow);
-        ImGui::SameLine();
-        ImGui::Checkbox("coverage", &view.coverage);
         ImGui::SameLine();
         bool camera = align_camera != nullptr && *align_camera;
         if (ImGui::Checkbox("camera", &camera)) {
@@ -1599,8 +1428,8 @@ void draw(const sim::FrameSnapshot& snap,
                     ImGui::BeginDisabled();
                 }
                 if (ImGui::SmallButton("now") && cb.use_skill && can_press) {
-                    cb.use_skill(SkillUseRequest{mines.skill, mines.control,
-                                                 poe::off::kDetonateMinesAction});
+                    cb.use_skill(SkillUse{mines.skill, mines.control,
+                                          poe::off::kDetonateMinesAction});
                 }
                 if (!can_press) {
                     ImGui::EndDisabled();
@@ -1612,7 +1441,7 @@ void draw(const sim::FrameSnapshot& snap,
         }
 
         if (ImGui::BeginTabItem("Auto-play")) {
-            draw_auto_play(snap.explore, snap.combat, skills, sim);
+            draw_auto_play(snap.combat, skills, sim);
             ImGui::EndTabItem();
         }
 

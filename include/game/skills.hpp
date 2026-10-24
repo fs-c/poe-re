@@ -40,7 +40,6 @@ struct SkillSnapshot {
 struct SkillsSnapshot {
     std::uintptr_t actor = 0;
     std::uintptr_t bound_table = 0;
-    const char* source = nullptr;
     // Actor CurrentAction: UsingAbility and not Move. Stays set until the
     // action is destroyed, which is the full attack, not one tick.
     bool using_skill = false;

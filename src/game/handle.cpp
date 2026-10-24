@@ -35,24 +35,14 @@ bool plausible_session_disp(std::int32_t disp) {
     return disp >= 0x100 && disp < 0x20000 && (disp & 7) == 0;
 }
 
-bool plausible_ptr(std::uintptr_t p) {
-    return p >= 0x10000 && (p >> 47) == 0 && (p & 7) == 0;
-}
-
 bool learn_session_offsets(const Game& game) {
-    const auto pattern = BytePattern::parse(off::kUseFlaskSlotAob);
-    if (!pattern) {
-        return false;
-    }
-    const auto hits = game.find_pattern(
-        *pattern, game.executable_image_regions(), 1, "UseFlaskSlot");
-    if (hits.size() != 1) {
-        dbg("UseFlaskSlot AOB hits=%zu", hits.size());
+    const auto hit = game.find_unique_code(off::kUseFlaskSlotAob, "UseFlaskSlot");
+    if (!hit) {
         return false;
     }
 
     const auto area =
-        game.read<std::int32_t>(hits[0] + off::kUseFlaskSlotAreaDisp);
+        game.read<std::int32_t>(*hit + off::kUseFlaskSlotAreaDisp);
     if (!area || !plausible_session_disp(*area)) {
         dbg("UseFlaskSlot area disp=%d rejected", area ? *area : -1);
         return false;
@@ -63,7 +53,7 @@ bool learn_session_offsets(const Game& game) {
         return false;
     }
     std::uint8_t buf[off::kUseFlaskSlotScanBytes];
-    if (!game.read(hits[0], buf, sizeof(buf))) {
+    if (!game.read(*hit, buf, sizeof(buf))) {
         dbg("UseFlaskSlot body read failed");
         return false;
     }
@@ -137,13 +127,7 @@ bool ensure_component_getters(const Game& game) {
     g_session_local_player = 0;
     g_image_base = game.image_base();
 
-    const auto pattern = BytePattern::parse(off::kGetComponentThunkAob);
-    if (!pattern) {
-        dbg("GetComponent thunk AOB parse failed");
-        return false;
-    }
-    const auto hits = game.find_pattern(
-        *pattern, game.executable_image_regions(), 1, "GetComponent");
+    const auto hits = game.find_code(off::kGetComponentThunkAob, "GetComponent");
 
     for (const auto hit : hits) {
         const auto name_va =
@@ -204,6 +188,7 @@ struct ComponentMapEntry {
 };
 
 static_assert(sizeof(ComponentMapEntry) == off::kComponentMapEntrySize);
+static_assert(offsetof(ComponentMapEntry, key) == off::kComponentMapKey);
 static_assert(offsetof(ComponentMapEntry, slot) == off::kComponentMapSlot);
 
 ComponentSet read_components(const Game& game, const GameObjectHandle& handle) {
@@ -250,7 +235,7 @@ ComponentSet read_components(const Game& game, const GameObjectHandle& handle) {
         for (std::size_t t = 0; t < keys.size(); ++t) {
             if (slot_of[t] == -1 && keys[t] != 0 &&
                 entries[i].key == keys[t]) {
-                slot_of[t] = entries[i].slot < 0 ? -2 : entries[i].slot;
+                slot_of[t] = entries[i].slot;
             }
         }
     }

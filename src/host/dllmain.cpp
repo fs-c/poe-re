@@ -1,5 +1,5 @@
 #include "host/crash.hpp"
-#include "host/log.hpp"
+#include "game/log.hpp"
 #include "host/overlay.hpp"
 
 #define WIN32_LEAN_AND_MEAN
@@ -18,7 +18,7 @@ DWORD WINAPI boot(LPVOID) {
         }
         Sleep(200);
     }
-    poe::overlay::dbg("overlay install gave up");
+    poe::dbg("overlay install gave up");
     return 1;
 }
 

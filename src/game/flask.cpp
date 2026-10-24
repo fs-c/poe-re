@@ -1,20 +1,12 @@
 #include "game/flask.hpp"
 #include "game/buffs.hpp"
-#include "game/inventory.hpp"
+#include "game/std_map.hpp"
 #include "game/offsets.hpp"
-
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
 
 #include <string>
 
 namespace poe {
 namespace {
-
-std::optional<GameObjectHandle> handle_from_item(const Game& game,
-                                                 std::uintptr_t item) {
-    return read_handle(game, item);
-}
 
 std::optional<std::uintptr_t> flask_inventory_from_session(
     const Game& game,
@@ -54,22 +46,6 @@ std::optional<std::uintptr_t> flask_inventory_from_session(
     return std::nullopt;
 }
 
-std::string utf8_from_wide(std::wstring_view wide) {
-    if (wide.empty()) {
-        return {};
-    }
-    const int bytes = WideCharToMultiByte(CP_UTF8, 0, wide.data(),
-                                          static_cast<int>(wide.size()),
-                                          nullptr, 0, nullptr, nullptr);
-    if (bytes <= 0) {
-        return {};
-    }
-    std::string out(static_cast<std::size_t>(bytes), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()),
-                        out.data(), bytes, nullptr, nullptr);
-    return out;
-}
-
 std::string read_wchar_string(const Game& game, std::uintptr_t ptr) {
     if (ptr == 0) {
         return {};
@@ -96,13 +72,11 @@ std::string read_ptr_name(const Game& game,
     return read_wchar_string(game, *p);
 }
 
-std::string read_item_type_name(const Game& game,
-                               const GameObjectHandle& handle) {
-    const auto base = get_component(game, handle, Component::Base);
-    if (!base || *base == 0) {
+std::string read_item_type_name(const Game& game, std::uintptr_t base) {
+    if (base == 0) {
         return {};
     }
-    const auto inner = game.read<std::uintptr_t>(*base + off::kBaseInner);
+    const auto inner = game.read<std::uintptr_t>(base + off::kBaseInner);
     if (!inner || *inner == 0) {
         return {};
     }
@@ -125,24 +99,23 @@ std::string read_item_type_name(const Game& game,
 }
 
 std::string read_item_display_name(const Game& game,
-                                  const GameObjectHandle& handle,
-                                  const std::string& type_name) {
+                                   std::uintptr_t mods,
+                                   const std::string& type_name) {
     // FlaskBar caches the magic/rare label on Mods once it has drawn the slot.
-    if (const auto mods = get_component(game, handle, Component::Mods)) {
-        if (*mods != 0) {
-            const auto ready =
-                game.read<std::uint8_t>(*mods + off::kModsNameReady);
-            if (ready && *ready != 0) {
-                if (auto wide = read_std_wstring(
-                        game, *mods, off::kModsDisplayName,
-                        off::kModsDisplayNameSize, off::kModsDisplayNameCap);
-                    wide && !wide->empty()) {
-                    return utf8_from_wide(*wide);
-                }
-            }
-        }
+    if (mods == 0) {
+        return type_name;
     }
-    return type_name;
+    const auto ready = game.read<std::uint8_t>(mods + off::kModsNameReady);
+    if (!ready || *ready == 0) {
+        return type_name;
+    }
+    const auto wide =
+        read_std_wstring(game, mods, off::kModsDisplayName,
+                         off::kModsDisplayNameSize, off::kModsDisplayNameCap);
+    if (!wide || wide->empty()) {
+        return type_name;
+    }
+    return utf8_from_wide(*wide);
 }
 
 void fill_slot_from_item(const Game& game,
@@ -151,17 +124,18 @@ void fill_slot_from_item(const Game& game,
     slot.occupied = true;
     slot.item = item;
 
-    const auto handle = handle_from_item(game, item);
+    const auto handle = read_handle(game, item);
     if (!handle) {
         return;
     }
-    slot.base_name = read_item_type_name(game, *handle);
-    slot.name = read_item_display_name(game, *handle, slot.base_name);
+    const auto comps = read_components(game, *handle);
+    slot.base_name = read_item_type_name(game, comps.get(Component::Base));
+    slot.name = read_item_display_name(game, comps.get(Component::Mods),
+                                       slot.base_name);
 
-    if (const auto flask = get_component(game, *handle, Component::Flask)) {
-        slot.flask = *flask;
+    if (const auto flask = comps.get(Component::Flask); flask != 0) {
         if (const auto type =
-                game.read<std::uintptr_t>(*flask + off::kFlaskTypePtr);
+                game.read<std::uintptr_t>(flask + off::kFlaskTypePtr);
             type && *type != 0) {
             slot.flask_type = *type;
             if (const auto def =
@@ -174,22 +148,18 @@ void fill_slot_from_item(const Game& game,
             game.read<std::int32_t>(handle->game_object + off::kGameObjectId)) {
         slot.entity_id = *id;
     }
-    if (const auto tincture = get_component(game, *handle, Component::Tincture);
-        tincture && *tincture != 0) {
-        slot.tincture = true;
-    }
-    const auto charges = get_component(game, *handle, Component::Charges);
-    if (!charges || *charges == 0) {
+    slot.tincture = comps.get(Component::Tincture) != 0;
+    const auto charges = comps.get(Component::Charges);
+    if (charges == 0) {
         return;
     }
-    slot.charges = *charges;
 
     if (const auto current =
-            game.read<std::int32_t>(*charges + off::kChargesCurrent)) {
+            game.read<std::int32_t>(charges + off::kChargesCurrent)) {
         slot.current = *current;
     }
     if (const auto stats =
-            game.read<std::uintptr_t>(*charges + off::kChargesStats)) {
+            game.read<std::uintptr_t>(charges + off::kChargesStats)) {
         if (*stats != 0) {
             if (const auto max =
                     game.read<std::int32_t>(*stats + off::kChargesStatsMax)) {
@@ -208,38 +178,40 @@ void fill_slot_from_item(const Game& game,
 
 }  // namespace
 
-std::optional<FlaskBarSnapshot> read_flask_bar(
-    const Game& game,
-    const GameObjectHandle& player_handle,
-    std::uintptr_t session) {
-    (void)player_handle;
+std::optional<FlaskBarSnapshot> read_flask_bar(const Game& game,
+                                               std::uintptr_t session) {
     FlaskBarSnapshot snap{};
     for (int i = 0; i < static_cast<int>(off::kFlaskBarSlots); ++i) {
         snap.slots[static_cast<std::size_t>(i)].index = i;
     }
 
-    auto inventory = flask_inventory_from_session(game, session);
+    const auto inventory = flask_inventory_from_session(game, session);
     if (!inventory) {
         return std::nullopt;
     }
-
-    snap.inventory = *inventory;
-    if (const auto header =
-            game.read<std::uintptr_t>(*inventory + off::kInventoryItemTree)) {
-        snap.item_tree = *header;
+    const auto tree =
+        game.read<std::uintptr_t>(*inventory + off::kInventoryItemTree);
+    if (!tree) {
+        return snap;
     }
 
-    const auto items = read_inventory_items(game, *inventory);
-    for (const auto& item : items) {
-        const int index = item.slot_index;
-        if (index < 0 || index >= static_cast<int>(off::kFlaskBarSlots)) {
-            continue;
+    // FlaskBar_UpdateSlotFromItem: holder = node value, item = *holder,
+    // slot = *(int*)(holder+8).
+    walk_std_map(game, *tree, 16, [&](const StdMapNode& node) {
+        if (node.value == 0) {
+            return;
         }
-        fill_slot_from_item(game, snap.slots[static_cast<std::size_t>(index)],
-                            item.entity);
-        snap.slots[static_cast<std::size_t>(index)].index = index;
-    }
-
+        const auto item =
+            game.read<std::uintptr_t>(node.value + off::kInvHolderItem);
+        const auto slot =
+            game.read<std::int32_t>(node.value + off::kInvHolderSlot);
+        if (!item || *item == 0 || !slot || *slot < 0 ||
+            *slot >= static_cast<int>(off::kFlaskBarSlots)) {
+            return;
+        }
+        fill_slot_from_item(game, snap.slots[static_cast<std::size_t>(*slot)],
+                            *item);
+    });
     return snap;
 }
 
@@ -264,11 +236,7 @@ void apply_flask_effects(FlaskBarSnapshot& flasks, const BuffsSnapshot& buffs) {
                 slot.buff_def != 0 && buff.definition == slot.buff_def;
             const bool src_match =
                 slot.entity_id != 0 && buff.source_id == slot.entity_id;
-            if (def_match) {
-                if (!buff.timed() && !(buff.timer > 0.05f)) {
-                    continue;
-                }
-            } else if (!(src_match && buff.timed())) {
+            if (!def_match && !src_match) {
                 continue;
             }
             if (slot.effect_active && from_def[i] && !def_match) {

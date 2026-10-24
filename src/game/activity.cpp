@@ -2,6 +2,7 @@
 
 #include "game/buffs.hpp"
 #include "game/offsets.hpp"
+#include "game/std_map.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -21,47 +22,16 @@ constexpr auto kSampleInterval = std::chrono::milliseconds(80);
 constexpr auto kMapInterval = std::chrono::milliseconds(1000);
 constexpr auto kWalkRefresh = std::chrono::milliseconds(5000);
 
-#pragma pack(push, 1)
-struct MapNode {
-    std::uintptr_t left = 0;
-    std::uintptr_t parent = 0;
-    std::uintptr_t right = 0;
-    std::uint8_t color = 0;
-    std::uint8_t is_nil = 1;
-    std::uint8_t pad[6]{};
-    std::int32_t key_a = 0;
-    std::int32_t key_b = 0;
-    std::uintptr_t value = 0;
-};
-#pragma pack(pop)
-static_assert(sizeof(MapNode) == 0x30);
-static_assert(offsetof(MapNode, is_nil) == off::kTreeIsNil);
-static_assert(offsetof(MapNode, value) == off::kTreeHolderPtr);
-
 struct Grid {
     std::int32_t x = 0;
     std::int32_t y = 0;
 };
+static_assert(off::kLocationGridY == off::kLocationGridX + 4);
 
 struct Vec2 {
     float x = 0.0f;
     float y = 0.0f;
 };
-
-bool plausible_ptr(std::uintptr_t p) {
-    return p >= 0x10000 && (p >> 47) == 0 && (p & 7) == 0;
-}
-
-std::optional<MapNode> read_node(const Game& game, std::uintptr_t node) {
-    if (!plausible_ptr(node)) {
-        return std::nullopt;
-    }
-    return game.read<MapNode>(node);
-}
-
-bool node_nil(const MapNode& node) {
-    return node.is_nil != 0;
-}
 
 bool cached_static(const std::unordered_map<std::int32_t, PoiClass>* cache,
                    std::int32_t id,
@@ -86,40 +56,6 @@ void mark_not_monster(std::unordered_map<std::int32_t, PoiClass>* cache,
     }
     slot.address = address;
     slot.not_monster = true;
-}
-
-std::uintptr_t tree_successor(const Game& game,
-                              std::uintptr_t node,
-                              const MapNode& cur) {
-    if (const auto right = read_node(game, cur.right);
-        right && !node_nil(*right)) {
-        auto addr = cur.right;
-        auto next = *right;
-        for (int i = 0; i < 64; ++i) {
-            const auto left = read_node(game, next.left);
-            if (!left || node_nil(*left)) {
-                return addr;
-            }
-            addr = next.left;
-            next = *left;
-        }
-        return 0;
-    }
-
-    auto addr = node;
-    auto next = cur;
-    for (int i = 0; i < 64; ++i) {
-        const auto parent = read_node(game, next.parent);
-        if (!parent || node_nil(*parent)) {
-            return next.parent;
-        }
-        if (parent->right != addr) {
-            return next.parent;
-        }
-        addr = next.parent;
-        next = *parent;
-    }
-    return 0;
 }
 
 bool grid_set(Grid g) {
@@ -242,12 +178,8 @@ void note_poi(const Game& game,
             game.read<std::int32_t>(handle.address + off::kGameObjectId)) {
         entity_id = *id;
     }
-        if (poi_class != nullptr && entity_id != 0) {
-        const auto it = poi_class->find(entity_id);
-        if (it != poi_class->end() && it->second.address == handle.address &&
-            !it->second.is_poi && it->second.not_monster) {
-            return;
-        }
+    if (cached_static(poi_class, entity_id, handle.address)) {
+        return;
     }
 
     std::optional<MapPoiKind> kind;
@@ -318,20 +250,6 @@ std::optional<std::uint16_t> read_alliance(const Game& game,
         return std::nullopt;
     }
     return game.read<std::uint16_t>(*loc + off::kLocationAlliance);
-}
-
-std::optional<Vec2> read_render_xy(const Game& game,
-                                   const GameObjectHandle& handle) {
-    const auto render =
-        get_component(game, handle, Component::Render);
-    if (!render || *render == 0) {
-        return std::nullopt;
-    }
-    const auto xy = game.read<Vec2>(*render + off::kRenderWorldXY);
-    if (!xy || !std::isfinite(xy->x) || !std::isfinite(xy->y)) {
-        return std::nullopt;
-    }
-    return xy;
 }
 
 bool life_alive(const Game& game, std::uintptr_t life) {
@@ -427,7 +345,6 @@ void fill_rare_debuffs(const Game& game, const GameObjectHandle& handle,
         d.name = b.name;
         d.remaining = b.timer;
         d.duration = b.max_time;
-        d.buff = b.address;
         d.source_id = b.source_id;
         rare.debuffs.push_back(std::move(d));
     }
@@ -479,6 +396,28 @@ std::shared_ptr<const WalkMap> read_walk_map(const Game& game,
     return map;
 }
 
+std::uintptr_t read_session_area(const Game& game, std::uintptr_t session) {
+    const auto area_off = session_area_offset();
+    if (area_off == 0 || session == 0) {
+        return 0;
+    }
+    const auto area = game.read<std::uintptr_t>(session + area_off);
+    if (!area || !plausible_ptr(*area)) {
+        return 0;
+    }
+    return *area;
+}
+
+std::int32_t read_entity_id(const Game& game, std::uintptr_t entity) {
+    return game.read<std::int32_t>(entity + off::kGameObjectId).value_or(0);
+}
+
+// Bit 0 of the entity flags: position not set yet.
+bool position_unset(const Game& game, std::uintptr_t entity) {
+    const auto flags = game.read<std::uint8_t>(entity + off::kGameObjectFlags);
+    return flags && (*flags & 1) != 0;
+}
+
 }  // namespace
 
 ActivitySnapshot read_activity(
@@ -493,20 +432,15 @@ ActivitySnapshot read_activity(
     nearby_grid_range =
         std::clamp(nearby_grid_range, kNearbyGridRangeMin, kNearbyGridRangeMax);
     snap.nearby_range = nearby_grid_range;
-    if (player.address == 0 || session == 0) {
+    if (player.address == 0) {
+        return snap;
+    }
+    const auto area = read_session_area(game, session);
+    if (area == 0) {
         return snap;
     }
 
-    const auto area_off = session_area_offset();
-    if (area_off == 0) {
-        return snap;
-    }
-    const auto area = game.read<std::uintptr_t>(session + area_off);
-    if (!area || !plausible_ptr(*area)) {
-        return snap;
-    }
-
-    const auto manager = *area + off::kAreaEntityManager;
+    const auto manager = area + off::kAreaEntityManager;
     const auto head =
         game.read<std::uintptr_t>(manager + off::kEntityMgrAwakeMap);
     const auto size =
@@ -516,8 +450,8 @@ ActivitySnapshot read_activity(
     }
     snap.awake_count = static_cast<int>(*size);
 
-    const auto pos = read_render_xy(game, player);
-    if (pos) {
+    const auto render = get_component(game, player, Component::Render);
+    if (const auto pos = render_xy_at(game, render.value_or(0))) {
         snap.has_pos = true;
         snap.x = pos->x;
         snap.y = pos->y;
@@ -532,62 +466,40 @@ ActivitySnapshot read_activity(
     if (player_alliance) {
         snap.alliance = *player_alliance;
     }
-    if (const auto id =
-            game.read<std::int32_t>(player.game_object + off::kGameObjectId)) {
-        snap.player_id = *id;
-    }
+    snap.player_id = read_entity_id(game, player.game_object);
     if (!player_grid || !grid_set(*player_grid) || !player_alliance) {
         snap.valid = true;
         return snap;
     }
 
-    const auto head_node = read_node(game, *head);
-    auto node_addr = head_node ? head_node->left : 0;
-    auto node = read_node(game, node_addr);
-    for (int n = 0; n < kMaxAwake && node && node_addr != 0 &&
-                    node_addr != *head && !node_nil(*node);
-         ++n) {
-        const auto entity = node->value;
-        const auto next = tree_successor(game, node_addr, *node);
-        node_addr = next;
-        node = read_node(game, next);
+    const int range_sq = nearby_grid_range * nearby_grid_range;
+    walk_std_map(game, *head, kMaxAwake, [&](const StdMapNode& node) {
+        const auto entity = node.value;
         if (!plausible_ptr(entity) || entity == player.address) {
-            continue;
+            return;
         }
         ++snap.walked_count;
-        const auto flags =
-            game.read<std::uint8_t>(entity + off::kGameObjectFlags);
-        if (flags && (*flags & 1) != 0) {
-            continue;
+        if (position_unset(game, entity)) {
+            return;
         }
         const auto grid = read_grid(game, entity);
         if (!grid || !grid_set(*grid)) {
-            continue;
+            return;
         }
-        const int dist = grid_dist_sq(*grid, *player_grid);
-        if (snap.min_dist_sq < 0 || dist < snap.min_dist_sq) {
-            snap.min_dist_sq = dist;
-        }
-        const bool in_range = dist <= nearby_grid_range * nearby_grid_range;
+        const bool in_range = grid_dist_sq(*grid, *player_grid) <= range_sq;
         if (in_range) {
             ++snap.nearby_count;
+        } else if (!map_pass) {
+            return;
+        } else if (cached_static(poi_class, read_entity_id(game, entity),
+                                 entity)) {
+            note_seen(scan, game, entity);
+            return;
         }
-        if (!map_pass && !in_range) {
-            continue;
-        }
-        if (map_pass && !in_range) {
-            if (const auto id =
-                    game.read<std::int32_t>(entity + off::kGameObjectId);
-                id && cached_static(poi_class, *id, entity)) {
-                note_seen(scan, game, entity);
-                continue;
-            }
-        }
-        auto handle = read_handle(game, entity);
+        const auto handle = read_handle(game, entity);
         if (!handle) {
-            continue;
+            return;
         }
-        ++snap.handle_count;
         if (map_pass) {
             note_seen(scan, game, handle->address);
             note_poi(game, snap, *handle, *grid, true, scan, poi_class);
@@ -595,34 +507,28 @@ ActivitySnapshot read_activity(
         const auto comps = read_components(game, *handle);
         if (comps.get(Component::Monster) == 0) {
             if (map_pass) {
-                if (const auto id = game.read<std::int32_t>(
-                        handle->address + off::kGameObjectId)) {
-                    mark_not_monster(poi_class, *id, handle->address);
-                }
+                mark_not_monster(poi_class,
+                                 read_entity_id(game, handle->address),
+                                 handle->address);
             }
-            continue;
+            return;
         }
-        ++snap.monster_count;
         if (comps.get(Component::PetAi) != 0 ||
             comps.get(Component::Player) != 0) {
-            continue;
+            return;
         }
         const auto life = comps.get(Component::Life);
         if (!life_alive(game, life)) {
-            continue;
+            return;
+        }
+        const auto alliance = read_alliance(game, handle->address);
+        if (!alliance || !hostile_to(*alliance, *player_alliance) ||
+            !attackable(game, comps.get(Component::Targetable))) {
+            return;
         }
         const auto pool = life_pool_max(game, life);
-        const auto alliance = read_alliance(game, handle->address);
-        if (!alliance || !hostile_to(*alliance, *player_alliance)) {
-            continue;
-        }
-        const auto tgt = comps.get(Component::Targetable);
-        const bool ok = attackable(game, tgt);
         const auto rarity =
             rarity_at(game, comps.get(Component::ObjectMagicProperties));
-        if (!ok) {
-            continue;
-        }
         if (map_pass &&
             snap.map_hostiles.size() <
                 static_cast<std::size_t>(kMaxMapHostiles)) {
@@ -634,7 +540,7 @@ ActivitySnapshot read_activity(
             snap.map_hostiles.push_back(mark);
         }
         if (!in_range) {
-            continue;
+            return;
         }
         ++snap.enemy_count;
         snap.enemies_nearby = true;
@@ -643,18 +549,14 @@ ActivitySnapshot read_activity(
         } else if (rarity == kRarityRare) {
             ++snap.rare_count;
         }
-        const auto render = comps.get(Component::Render);
+        const auto world = render_xy_at(game, comps.get(Component::Render));
         if (rarity >= kRarityRare &&
             snap.rares.size() < static_cast<std::size_t>(kMaxNearbyRares)) {
             NearbyRare rare{};
             rare.rarity = rarity;
             rare.grid_x = grid->x;
             rare.grid_y = grid->y;
-            if (const auto id = game.read<std::int32_t>(handle->game_object +
-                                                        off::kGameObjectId)) {
-                rare.entity_id = *id;
-            }
-            if (const auto world = render_xy_at(game, render)) {
+            if (world) {
                 rare.x = world->x;
                 rare.y = world->y;
                 rare.has_world = true;
@@ -669,7 +571,7 @@ ActivitySnapshot read_activity(
             h.grid_y = grid->y;
             h.rarity = rarity;
             h.life_max = pool;
-            if (const auto world = render_xy_at(game, render)) {
+            if (world) {
                 h.x = world->x;
                 h.y = world->y;
                 h.has_world = true;
@@ -679,7 +581,7 @@ ActivitySnapshot read_activity(
             }
             snap.hostiles.push_back(h);
         }
-    }
+    });
 
     if (map_pass) {
         const auto sleep_head =
@@ -688,50 +590,30 @@ ActivitySnapshot read_activity(
             game.read<std::uint64_t>(manager + off::kEntityMgrSleepSize);
         if (sleep_head && sleep_size && plausible_ptr(*sleep_head) &&
             *sleep_size <= static_cast<std::uint64_t>(kMaxSleep)) {
-            if (*sleep_size > 0) {
-                const auto sleep_head_node = read_node(game, *sleep_head);
-                auto sleep_addr = sleep_head_node ? sleep_head_node->left : 0;
-                auto sleep_node = read_node(game, sleep_addr);
-                for (int n = 0;
-                     n < kMaxSleep && sleep_node && sleep_addr != 0 &&
-                     sleep_addr != *sleep_head && !node_nil(*sleep_node);
-                     ++n) {
-                    const auto entity = sleep_node->value;
-                    const auto next =
-                        tree_successor(game, sleep_addr, *sleep_node);
-                    sleep_addr = next;
-                    sleep_node = read_node(game, next);
-                    if (!plausible_ptr(entity) || entity == player.address) {
-                        continue;
-                    }
-                    const auto flags = game.read<std::uint8_t>(
-                        entity + off::kGameObjectFlags);
-                    if (flags && (*flags & 1) != 0) {
-                        continue;
-                    }
-                    if (const auto id = game.read<std::int32_t>(
-                            entity + off::kGameObjectId);
-                        id && cached_static(poi_class, *id, entity)) {
-                        note_seen(scan, game, entity);
-                        continue;
-                    }
-                    const auto grid = read_grid(game, entity);
-                    if (!grid || !grid_set(*grid)) {
-                        continue;
-                    }
-                    auto handle = read_handle(game, entity);
-                    if (!handle) {
-                        continue;
-                    }
-                    note_seen(scan, game, handle->address);
-                    note_poi(game, snap, *handle, *grid, false, scan,
-                             poi_class);
-                    if (const auto id = game.read<std::int32_t>(
-                            handle->address + off::kGameObjectId)) {
-                        mark_not_monster(poi_class, *id, handle->address);
-                    }
+            walk_std_map(game, *sleep_head, kMaxSleep,
+                         [&](const StdMapNode& node) {
+                const auto entity = node.value;
+                if (!plausible_ptr(entity) || entity == player.address ||
+                    position_unset(game, entity)) {
+                    return;
                 }
-            }
+                const auto id = read_entity_id(game, entity);
+                if (cached_static(poi_class, id, entity)) {
+                    note_seen(scan, game, entity);
+                    return;
+                }
+                const auto grid = read_grid(game, entity);
+                if (!grid || !grid_set(*grid)) {
+                    return;
+                }
+                const auto handle = read_handle(game, entity);
+                if (!handle) {
+                    return;
+                }
+                note_seen(scan, game, handle->address);
+                note_poi(game, snap, *handle, *grid, false, scan, poi_class);
+                mark_not_monster(poi_class, id, handle->address);
+            });
         }
     }
 
@@ -755,18 +637,6 @@ void ActivityTracker::reset() {
     poi_cache_.clear();
     poi_class_.clear();
     poi_area_ = 0;
-}
-
-std::uintptr_t read_session_area(const Game& game, std::uintptr_t session) {
-    const auto area_off = session_area_offset();
-    if (area_off == 0 || session == 0) {
-        return 0;
-    }
-    const auto area = game.read<std::uintptr_t>(session + area_off);
-    if (!area || !plausible_ptr(*area)) {
-        return 0;
-    }
-    return *area;
 }
 
 void ActivityTracker::refresh_walk(

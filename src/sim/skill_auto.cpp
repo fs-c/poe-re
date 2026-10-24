@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <string_view>
+#include <unordered_set>
 
 namespace poe {
 namespace {
@@ -141,13 +143,12 @@ const NearbyRare* pick_keep_up_rare(const ActivitySnapshot& activity,
     return best;
 }
 
-SkillUseIntent targeted_intent(const SkillSnapshot& skill,
-                               const NearbyRare& rare) {
-    SkillUseIntent i{};
-    i.skill = skill.address;
-    i.control = skill.control;
-    i.action_index = skill.action_index;
-    i.skill_id = skill.flags;
+SkillUse untargeted_use(const SkillSnapshot& skill) {
+    return SkillUse{skill.address, skill.control, skill.action_index};
+}
+
+SkillUse targeted_use(const SkillSnapshot& skill, const NearbyRare& rare) {
+    SkillUse i = untargeted_use(skill);
     i.grid_x = rare.grid_x;
     i.grid_y = rare.grid_y;
     if (rare.has_world) {
@@ -238,13 +239,13 @@ float SkillAutomator::sample_delay(float sigma_s) {
     return std::clamp(dist(rng_), -cap, cap);
 }
 
-std::vector<SkillUseIntent> SkillAutomator::evaluate(
+std::vector<SkillUse> SkillAutomator::evaluate(
     const SkillAutoConfig& cfg, const SkillsSnapshot& skills,
     std::chrono::steady_clock::time_point now,
     const ActivitySnapshot& activity, float jitter_sigma_s,
     const LifeSnapshot* life) {
-    std::vector<SkillUseIntent> fire;
-    std::unordered_map<std::string, bool> seen;
+    std::vector<SkillUse> fire;
+    std::unordered_set<std::string_view> seen;
     seen.reserve(skills.skills.size());
     const bool near_hostiles = activity.near_hostiles();
     const float min_mana = std::clamp(cfg.min_mana, kSkillAutoMinManaMin,
@@ -296,7 +297,7 @@ std::vector<SkillUseIntent> SkillAutomator::evaluate(
         if (skill.id_name.empty() || skill.id == off::kSkillIdMove) {
             continue;
         }
-        seen[skill.id_name] = true;
+        seen.insert(skill.id_name);
         const auto rule = cfg.rule_for(skill.id_name);
         Watch& w = watch_[skill.id_name];
         if (skill.address != w.skill) {
@@ -329,8 +330,7 @@ std::vector<SkillUseIntent> SkillAutomator::evaluate(
             }
             w.last_fire = now;
             w.fired = true;
-            fire.push_back(
-                SkillUseIntent{skill.address, skill.control, skill.action_index});
+            fire.push_back(untargeted_use(skill));
             continue;
         }
 
@@ -375,8 +375,7 @@ std::vector<SkillUseIntent> SkillAutomator::evaluate(
             w.hit_at = {};
             w.fired = true;
             damage_ignore_until_ = now + kDamageTakenCostGuard;
-            fire.push_back(SkillUseIntent{skill.address, skill.control,
-                                          skill.action_index});
+            fire.push_back(untargeted_use(skill));
             skip("fire");
             continue;
         }
@@ -468,7 +467,7 @@ std::vector<SkillUseIntent> SkillAutomator::evaluate(
             }
             w.last_fire = now;
             w.fired = true;
-            fire.push_back(targeted_intent(skill, *target));
+            fire.push_back(targeted_use(skill, *target));
             rares_note(debug_note_, skill, activity, w.seen_effect, w.fired,
                        "fire");
             continue;
@@ -505,8 +504,7 @@ std::vector<SkillUseIntent> SkillAutomator::evaluate(
             w.last_fire = now;
             w.fired = true;
             keep_log("aura fire");
-            fire.push_back(
-                SkillUseIntent{skill.address, skill.control, skill.action_index});
+            fire.push_back(untargeted_use(skill));
             continue;
         }
 
@@ -542,8 +540,7 @@ std::vector<SkillUseIntent> SkillAutomator::evaluate(
             w.last_fire = now;
             w.fired = true;
             keep_log("warcry fire");
-            fire.push_back(
-                SkillUseIntent{skill.address, skill.control, skill.action_index});
+            fire.push_back(untargeted_use(skill));
             continue;
         }
 
@@ -576,8 +573,7 @@ std::vector<SkillUseIntent> SkillAutomator::evaluate(
                 w.last_fire = now;
                 w.fired = true;
                 keep_log("buff fire");
-                fire.push_back(SkillUseIntent{skill.address, skill.control,
-                                              skill.action_index});
+                fire.push_back(untargeted_use(skill));
                 continue;
             }
             keep_log("buff up");
@@ -590,9 +586,7 @@ std::vector<SkillUseIntent> SkillAutomator::evaluate(
             // No associated effect. Recast only after this cast's cooldown
             // was observed, so a skill with neither a buff nor a cooldown
             // is not repeated. Warcries never reach here.
-            const bool cooling =
-                skill.on_cooldown || skill.cooldown_remaining > 0.05f;
-            if (cooling) {
+            if (skill.on_cooldown || skill.cooldown_remaining > 0.05f) {
                 w.fired = false;
                 keep_log("cd cooling");
                 continue;
@@ -601,14 +595,12 @@ std::vector<SkillUseIntent> SkillAutomator::evaluate(
                 keep_log("cd latch");
                 continue;
             }
-            const bool wait_anim =
-                rule.wait_for_animation && skills.using_skill;
             const bool pad =
                 w.last_fire != std::chrono::steady_clock::time_point{} &&
                 now - w.last_fire < kRecastCooldown;
-            if (!can_use(skill) || pad || wait_anim || low_mana || gated) {
+            if (!can_use(skill) || pad || rule_anim || low_mana || gated) {
                 keep_log(gated        ? "cd hostiles"
-                         : wait_anim  ? "cd anim"
+                         : rule_anim  ? "cd anim"
                          : low_mana   ? "cd mana"
                          : pad        ? "cd pad"
                                       : "cd unusable");
@@ -617,8 +609,7 @@ std::vector<SkillUseIntent> SkillAutomator::evaluate(
             w.last_fire = now;
             w.fired = true;
             keep_log("cd fire");
-            fire.push_back(SkillUseIntent{skill.address, skill.control,
-                                          skill.action_index});
+            fire.push_back(untargeted_use(skill));
             continue;
         }
         if (w.fired) {
@@ -649,12 +640,11 @@ std::vector<SkillUseIntent> SkillAutomator::evaluate(
         w.fired = true;
         w.seen_effect = false;
         keep_log("drop fire");
-        fire.push_back(
-            SkillUseIntent{skill.address, skill.control, skill.action_index});
+        fire.push_back(untargeted_use(skill));
     }
 
     for (auto it = watch_.begin(); it != watch_.end();) {
-        if (seen.find(it->first) == seen.end()) {
+        if (!seen.contains(it->first)) {
             it = watch_.erase(it);
         } else {
             ++it;
@@ -669,8 +659,8 @@ std::vector<SkillUseIntent> SkillAutomator::evaluate(
         mines.control != 0 && !detonating &&
         now - last_detonate_ >= kDetonateRepeat) {
         last_detonate_ = now;
-        fire.push_back(SkillUseIntent{mines.skill, mines.control,
-                                       off::kDetonateMinesAction});
+        fire.push_back(
+            SkillUse{mines.skill, mines.control, off::kDetonateMinesAction});
     }
     return fire;
 }

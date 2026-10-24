@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
 project(poe-re LANGUAGES C CXX)
 
+# The game-side code relies on MSVC structured exception handling (__try).
+if (NOT MSVC)
+    message(FATAL_ERROR "poe-re builds with MSVC or clang-cl only")
+endif()
+
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}")
@@ -37,17 +42,20 @@ target_include_directories(imgui PUBLIC
 )
 target_compile_features(imgui PUBLIC cxx_std_20)
 target_compile_definitions(imgui PRIVATE UNICODE _UNICODE)
-if (NOT MSVC)
-    target_compile_options(imgui PRIVATE -w)
-endif()
 
-add_library(poe-inproc SHARED
+function(poe_target name)
+    target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(${name} PRIVATE cxx_std_20)
+    target_compile_definitions(${name} PRIVATE UNICODE _UNICODE)
+    target_compile_options(${name} PRIVATE /W4 /permissive- /utf-8)
+endfunction()
+
+set(POE_INPROC_SOURCES
     src/game/game.cpp
     src/game/pattern.cpp
     src/game/handle.cpp
     src/game/life.cpp
     src/game/player.cpp
-    src/game/inventory.cpp
     src/game/flask.cpp
     src/game/activity.cpp
     src/game/buffs.cpp
@@ -55,8 +63,6 @@ add_library(poe-inproc SHARED
     src/game/actions.cpp
     src/sim/flask_auto.cpp
     src/sim/skill_auto.cpp
-    src/sim/explore_plan.cpp
-    src/sim/explore.cpp
     src/sim/combat.cpp
     src/sim/sim.cpp
     src/ui/hud.cpp
@@ -65,52 +71,23 @@ add_library(poe-inproc SHARED
     src/host/overlay.cpp
     src/host/crash.cpp
 )
+
+add_library(poe-inproc SHARED ${POE_INPROC_SOURCES})
 set_target_properties(poe-inproc PROPERTIES
     PREFIX ""
     OUTPUT_NAME "poe-inproc"
 )
+poe_target(poe-inproc)
 target_link_libraries(poe-inproc PRIVATE imgui minhook d3d11 d3d12 dxgi d3dcompiler dwmapi dbghelp)
-target_include_directories(poe-inproc PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${minhook_SOURCE_DIR}/include"
-)
-target_compile_features(poe-inproc PRIVATE cxx_std_20)
-target_compile_definitions(poe-inproc PRIVATE UNICODE _UNICODE)
-if (MSVC)
-    target_compile_options(poe-inproc PRIVATE /W4 /permissive- /utf-8 /Zi)
-    target_link_options(poe-inproc PRIVATE /DEBUG)
-else()
-    target_compile_options(poe-inproc PRIVATE -Wall -Wextra -Wpedantic)
-endif()
+target_include_directories(poe-inproc PRIVATE "${minhook_SOURCE_DIR}/include")
+target_compile_options(poe-inproc PRIVATE /Zi)
+target_link_options(poe-inproc PRIVATE /DEBUG)
 
-add_executable(explore-plan-test
-    src/sim/explore_plan.cpp
-    src/sim/explore_plan_test.cpp)
 add_executable(rf-stand-test src/sim/rf_stand_test.cpp)
-target_include_directories(rf-stand-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_compile_features(rf-stand-test PRIVATE cxx_std_20)
-if (MSVC)
-    target_compile_options(rf-stand-test PRIVATE /W4 /permissive- /utf-8)
-else()
-    target_compile_options(rf-stand-test PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-target_include_directories(explore-plan-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_compile_features(explore-plan-test PRIVATE cxx_std_20)
-if (MSVC)
-    target_compile_options(explore-plan-test PRIVATE /W4 /permissive- /utf-8)
-else()
-    target_compile_options(explore-plan-test PRIVATE -Wall -Wextra -Wpedantic)
-endif()
+poe_target(rf-stand-test)
 
 add_executable(poe-load src/load.cpp)
-target_include_directories(poe-load PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_compile_features(poe-load PRIVATE cxx_std_20)
-if (MSVC)
-    target_compile_options(poe-load PRIVATE /W4 /permissive- /utf-8)
-    target_compile_definitions(poe-load PRIVATE UNICODE _UNICODE)
-else()
-    target_compile_options(poe-load PRIVATE -Wall -Wextra -Wpedantic)
-endif()
+poe_target(poe-load)
 
 # Visual Studio does not write compile_commands.json. Emit one for clangd.
 function(poe_cc_path out path)
@@ -134,14 +111,7 @@ endfunction()
 
 set(poe_cc_entries "")
 set(poe_inc "${CMAKE_SOURCE_DIR}/include")
-foreach(src IN ITEMS
-        src/game/game.cpp src/game/pattern.cpp src/game/handle.cpp
-        src/game/life.cpp src/game/player.cpp src/game/inventory.cpp
-        src/game/flask.cpp src/game/activity.cpp src/game/buffs.cpp
-        src/game/skills.cpp src/game/actions.cpp
-        src/sim/flask_auto.cpp src/sim/skill_auto.cpp src/sim/explore_plan.cpp src/sim/explore.cpp src/sim/combat.cpp src/sim/sim.cpp
-        src/ui/hud.cpp src/ui/settings.cpp
-        src/host/dllmain.cpp src/host/overlay.cpp src/host/crash.cpp)
+foreach(src IN LISTS POE_INPROC_SOURCES)
     poe_cc_entry(entry "${src}" INCLUDES
         "${poe_inc}"
         "${imgui_SOURCE_DIR}"
@@ -151,6 +121,6 @@ foreach(src IN ITEMS
 endforeach()
 poe_cc_entry(entry src/load.cpp INCLUDES "${poe_inc}")
 string(APPEND poe_cc_entries "${entry},\n")
-poe_cc_entry(entry src/sim/explore_plan_test.cpp INCLUDES "${poe_inc}")
+poe_cc_entry(entry src/sim/rf_stand_test.cpp INCLUDES "${poe_inc}")
 string(APPEND poe_cc_entries "${entry}\n")
 file(WRITE "${CMAKE_BINARY_DIR}/compile_commands.json" "[\n${poe_cc_entries}]\n")

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/actions.hpp"
 #include "game/activity.hpp"
 #include "game/life.hpp"
 #include "game/skills.hpp"
@@ -191,19 +192,6 @@ struct SkillAutoConfig {
     }
 };
 
-struct SkillUseIntent {
-    std::uintptr_t skill = 0;
-    std::uintptr_t control = 0;
-    std::uint32_t action_index = 0;
-    std::uint16_t skill_id = 0;
-    std::int32_t target_id = 0;
-    std::int32_t grid_x = 0;
-    std::int32_t grid_y = 0;
-    float world_x = 0.0f;
-    float world_y = 0.0f;
-    bool targeted = false;
-};
-
 class SkillAutomator {
    public:
     void reset();
@@ -236,7 +224,7 @@ class SkillAutomator {
     // `cfg.detonate_mines` presses the granted detonate-mines skill while
     // Actor+0x219 bit 0x8 is set and the skill is usable. It does not wait
     // on animation, mana, or hostiles.
-    [[nodiscard]] std::vector<SkillUseIntent> evaluate(
+    [[nodiscard]] std::vector<SkillUse> evaluate(
         const SkillAutoConfig& cfg, const SkillsSnapshot& skills,
         std::chrono::steady_clock::time_point now,
         const ActivitySnapshot& activity, float jitter_sigma_s,

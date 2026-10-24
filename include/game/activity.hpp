@@ -107,13 +107,11 @@ struct NearbyDebuff {
     std::string name;
     float remaining = 0.0f;
     float duration = 0.0f;
-    std::uintptr_t buff = 0;
     std::int32_t source_id = 0;
 };
 
 struct NearbyRare {
     std::uint8_t rarity = 0;
-    std::int32_t entity_id = 0;
     std::int32_t grid_x = 0;
     std::int32_t grid_y = 0;
     float x = 0.0f;
@@ -132,13 +130,10 @@ struct ActivitySnapshot {
     int enemy_count = 0;
     int awake_count = 0;
     int walked_count = 0;
-    int handle_count = 0;
     int nearby_count = 0;
-    int monster_count = 0;
     int rare_count = 0;
     int unique_count = 0;
     std::int32_t player_id = 0;
-    int min_dist_sq = -1;
     int nearby_range = kNearbyGridRange;
     std::int32_t grid_x = 0;
     std::int32_t grid_y = 0;

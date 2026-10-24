@@ -9,23 +9,10 @@
 namespace poe {
 
 struct VitalPool {
-    std::uintptr_t address = 0;
-    std::uintptr_t vtable = 0;
-    std::uintptr_t owner_life = 0;
     std::int32_t reserved_flat = 0;
     std::int32_t reserved_scale = 0;  // units of 1/10000 of max
     std::int32_t max = 0;
     std::int32_t current = 0;
-
-    [[nodiscard]] bool looks_sane(std::int32_t max_cap) const {
-        if (max < 0 || max > max_cap) {
-            return false;
-        }
-        if (current < 0 || current > max + 5000) {
-            return false;
-        }
-        return true;
-    }
 
     // Matches GetVitalPoolDisplayedValue (0x1401F1590). This is the slice the
     // HUD paints as reserved overlay — not empty, but unavailable.
@@ -57,20 +44,6 @@ struct VitalPool {
         return value < 0 ? 0 : value;
     }
 
-    [[nodiscard]] float ratio() const {
-        if (max <= 0) {
-            return 0.0f;
-        }
-        return static_cast<float>(current) / static_cast<float>(max);
-    }
-
-    [[nodiscard]] float reserved_ratio() const {
-        if (max <= 0) {
-            return 0.0f;
-        }
-        return static_cast<float>(reserved()) / static_cast<float>(max);
-    }
-
     [[nodiscard]] float unreserved_ratio() const {
         const std::int32_t cap = unreserved_max();
         if (cap <= 0) {
@@ -82,9 +55,6 @@ struct VitalPool {
 
 struct LifeSnapshot {
     std::uintptr_t address = 0;
-    std::uintptr_t vtable = 0;
-    std::uintptr_t reservation_source = 0;
-    std::uintptr_t stat_source = 0;
     VitalPool life{};
     VitalPool mana{};
     VitalPool es{};
@@ -105,7 +75,6 @@ struct LifeSnapshot {
     }
 };
 
-std::optional<VitalPool> read_pool(const Game& game, std::uintptr_t pool_addr);
 std::optional<LifeSnapshot> read_life(const Game& game,
                                       std::uintptr_t life_addr);
 

@@ -1,8 +1,7 @@
 #include "game/actions.hpp"
-#include "host/log.hpp"
+#include "game/log.hpp"
 
 #include "game/offsets.hpp"
-#include "game/pattern.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -15,31 +14,22 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace poe {
-using poe::overlay::dbg;
 namespace {
 
-std::optional<std::uintptr_t> find_unique(const Game& game,
-                                          std::string_view aob,
-                                          std::size_t* hit_count,
-                                          const char* tag) {
-    const auto pattern = BytePattern::parse(aob);
-    if (!pattern) {
-        if (hit_count != nullptr) {
-            *hit_count = 0;
-        }
-        return std::nullopt;
+// Function entry `to_entry` bytes before the unique AOB hit. 0 if not found.
+std::uintptr_t find_entry(const Game& game,
+                          std::string_view aob,
+                          std::uint32_t to_entry,
+                          const char* tag) {
+    const auto hit = game.find_unique_code(aob, tag);
+    if (!hit) {
+        return 0;
     }
-    const auto hits =
-        game.find_pattern(*pattern, game.executable_image_regions(), 1, tag);
-    if (hit_count != nullptr) {
-        *hit_count = hits.size();
-    }
-    if (hits.size() != 1) {
-        return std::nullopt;
-    }
-    return hits[0];
+    const auto addr = *hit - to_entry;
+    return game.pointer_in_image(addr) ? addr : 0;
 }
 
 std::uint8_t invoke_flask(Actions::UseFlaskSlotFn fn,
@@ -47,7 +37,6 @@ std::uint8_t invoke_flask(Actions::UseFlaskSlotFn fn,
                           std::uint32_t slot,
                           bool* crashed) {
     *crashed = false;
-#if defined(_MSC_VER)
     DWORD seh = 0;
     __try {
         return fn(session, slot);
@@ -56,16 +45,12 @@ std::uint8_t invoke_flask(Actions::UseFlaskSlotFn fn,
         dbg("UseFlaskSlot seh=%08X session=%p slot=%u", seh, session, slot);
         return 0;
     }
-#else
-    return fn(session, slot);
-#endif
 }
 
 bool invoke_pop(Actions::PopGameStateFn fn,
                 void* game,
                 std::uint32_t count,
                 bool deferred) {
-#if defined(_MSC_VER)
     DWORD seh = 0;
     __try {
         fn(game, count, deferred);
@@ -75,10 +60,28 @@ bool invoke_pop(Actions::PopGameStateFn fn,
             count, deferred ? 1 : 0);
         return false;
     }
-#else
-    fn(game, count, deferred);
-    return true;
-#endif
+}
+
+// UseFlaskSlot, QueueSkill and UseSkillAtTarget load session+area and vcall
+// it. The area is null or freed during an instance swap, so its vtable must be
+// in the image. Returns why the area is not usable, or nullptr.
+const char* area_not_live(const Game& game, std::uintptr_t session) {
+    if (session == 0) {
+        return "no session";
+    }
+    const auto area_off = session_area_offset();
+    if (area_off == 0) {
+        return "no area offset";
+    }
+    const auto area = game.read<std::uintptr_t>(session + area_off);
+    if (!area || *area == 0) {
+        return "no area";
+    }
+    const auto area_vt = game.read<std::uintptr_t>(*area);
+    if (!area_vt || !game.pointer_in_image(*area_vt)) {
+        return "area not live";
+    }
+    return nullptr;
 }
 
 bool invoke_clear_hover(Actions::ClearHoverEntityFn fn,
@@ -88,7 +91,6 @@ bool invoke_clear_hover(Actions::ClearHoverEntityFn fn,
     if (seh_out != nullptr) {
         *seh_out = 0;
     }
-#if defined(_MSC_VER)
     DWORD seh = 0;
     __try {
         fn(hover, entity);
@@ -99,10 +101,6 @@ bool invoke_clear_hover(Actions::ClearHoverEntityFn fn,
         }
         return false;
     }
-#else
-    fn(hover, entity);
-    return true;
-#endif
 }
 
 bool invoke_skill_at_target(Actions::UseSkillAtTargetFn fn,
@@ -116,7 +114,6 @@ bool invoke_skill_at_target(Actions::UseSkillAtTargetFn fn,
     if (seh_out != nullptr) {
         *seh_out = 0;
     }
-#if defined(_MSC_VER)
     DWORD seh = 0;
     __try {
         fn(session, skill_key, entity_id, grid, flags, extra);
@@ -127,10 +124,6 @@ bool invoke_skill_at_target(Actions::UseSkillAtTargetFn fn,
         }
         return false;
     }
-#else
-    fn(session, skill_key, entity_id, grid, flags, extra);
-    return true;
-#endif
 }
 
 bool invoke_queue_skill(Actions::QueueSkillFn fn,
@@ -141,7 +134,6 @@ bool invoke_queue_skill(Actions::QueueSkillFn fn,
     if (seh_out != nullptr) {
         *seh_out = 0;
     }
-#if defined(_MSC_VER)
     DWORD seh = 0;
     __try {
         fn(controller, action, skill);
@@ -152,10 +144,6 @@ bool invoke_queue_skill(Actions::QueueSkillFn fn,
         }
         return false;
     }
-#else
-    fn(controller, action, skill);
-    return true;
-#endif
 }
 
 // TheGame vector<shared_ptr> at `vec`: begin+0, end+8, cap+16.
@@ -192,7 +180,6 @@ OverlayPauseStatus overlay_open_escape(void* the_game,
                                        void* obj,
                                        void* control) {
     OverlayPauseStatus status = OverlayPauseStatus::Seh;
-#if defined(_MSC_VER)
     DWORD seh = 0;
     __try {
         auto* const g = static_cast<std::uint8_t*>(the_game);
@@ -220,27 +207,6 @@ OverlayPauseStatus overlay_open_escape(void* the_game,
         dbg("overlay_open_escape seh=%08X game=%p obj=%p", seh, the_game, obj);
         status = OverlayPauseStatus::Seh;
     }
-#else
-    auto* const g = static_cast<std::uint8_t*>(the_game);
-    auto* const primary = g + off::kTheGameStateStackBegin;
-    auto* const tick = g + off::kTheGameTickStackBegin;
-    const auto reent =
-        *reinterpret_cast<std::intptr_t*>(g + off::kTheGameStateReentrancy);
-    if (!vector_has_room(primary) || (reent == 0 && !vector_has_room(tick))) {
-        return OverlayPauseStatus::NoRoom;
-    }
-    append_shared(primary, obj, control);
-    if (reent == 0) {
-        append_shared(tick, obj, control);
-    } else {
-        *(g + off::kTheGameStateDirty) = 1;
-    }
-    void** const vt = *reinterpret_cast<void***>(obj);
-    const auto open = reinterpret_cast<GameStateOpenFn>(
-        vt[off::kGameStateVfuncOpen / sizeof(void*)]);
-    open(obj);
-    status = OverlayPauseStatus::Ok;
-#endif
     return status;
 }
 
@@ -249,10 +215,6 @@ struct SharedPtrAbi {
     void* control = nullptr;
 };
 
-bool plausible_heap_ptr(std::uintptr_t p) {
-    return p >= 0x10000 && (p >> 47) == 0 && (p & 7) == 0;
-}
-
 std::optional<std::uintptr_t> skill_hover(const Game& game,
                                           std::uintptr_t the_game) {
     if (the_game == 0) {
@@ -260,27 +222,27 @@ std::optional<std::uintptr_t> skill_hover(const Game& game,
     }
     const auto sc =
         game.read<std::uintptr_t>(the_game + off::kTheGameStateController);
-    if (!sc || !plausible_heap_ptr(*sc)) {
+    if (!sc || !plausible_ptr(*sc)) {
         return std::nullopt;
     }
     const auto inner =
         game.read<std::uintptr_t>(*sc + off::kStateControllerInputRoot);
-    if (!inner || !plausible_heap_ptr(*inner)) {
+    if (!inner || !plausible_ptr(*inner)) {
         return std::nullopt;
     }
     const auto sic =
         game.read<std::uintptr_t>(*inner + off::kInputRootSkillInput);
-    if (!sic || !plausible_heap_ptr(*sic)) {
+    if (!sic || !plausible_ptr(*sic)) {
         return std::nullopt;
     }
     const auto owner =
         game.read<std::uintptr_t>(*sic + off::kSkillInputHoverOwner);
-    if (!owner || !plausible_heap_ptr(*owner)) {
+    if (!owner || !plausible_ptr(*owner)) {
         return std::nullopt;
     }
     const auto hover =
         game.read<std::uintptr_t>(*owner + off::kHoverOwnerHover);
-    if (!hover || !plausible_heap_ptr(*hover)) {
+    if (!hover || !plausible_ptr(*hover)) {
         return std::nullopt;
     }
     return hover;
@@ -371,87 +333,47 @@ bool Actions::resolve(const Game& game) {
         }
     }
 
-    std::size_t flask_hits = 0;
-    std::size_t pop_hits = 0;
-    std::size_t skill_hits = 0;
-    std::size_t clear_hits = 0;
-    std::size_t target_hits = 0;
     if (flask_fn == nullptr) {
-        if (const auto flask =
-                find_unique(game, off::kUseFlaskSlotAob, &flask_hits,
-                            "UseFlaskSlot")) {
-            flask_fn = reinterpret_cast<UseFlaskSlotFn>(*flask);
-        }
+        flask_fn = reinterpret_cast<UseFlaskSlotFn>(
+            find_entry(game, off::kUseFlaskSlotAob, 0, "UseFlaskSlot"));
     }
     if (pop_fn == nullptr) {
-        if (const auto hit =
-                find_unique(game, off::kPopGameStateAob, &pop_hits,
-                            "PopGameState")) {
-            const auto addr = *hit - off::kPopGameStateAobToEntry;
-            if (game.pointer_in_image(addr)) {
-                pop_fn = reinterpret_cast<PopGameStateFn>(addr);
-            }
-        }
+        pop_fn = reinterpret_cast<PopGameStateFn>(
+            find_entry(game, off::kPopGameStateAob,
+                       off::kPopGameStateAobToEntry, "PopGameState"));
     }
     if (skill_fn == nullptr) {
-        if (const auto hit = find_unique(
-                game, off::kQueueSkillFromStateControllerAob, &skill_hits,
-                "QueueSkill")) {
-            const auto addr =
-                *hit - off::kQueueSkillFromStateControllerAobToEntry;
-            if (game.pointer_in_image(addr)) {
-                skill_fn = reinterpret_cast<QueueSkillFn>(addr);
-            }
-        }
+        skill_fn = reinterpret_cast<QueueSkillFn>(find_entry(
+            game, off::kQueueSkillFromStateControllerAob,
+            off::kQueueSkillFromStateControllerAobToEntry, "QueueSkill"));
     }
     if (clear_fn == nullptr) {
-        if (const auto hit = find_unique(game, off::kHoverSetEntityAob,
-                                         &clear_hits, "Hover_SetEntity")) {
-            const auto addr = *hit - off::kHoverSetEntityAobToEntry;
-            if (game.pointer_in_image(addr)) {
-                clear_fn = reinterpret_cast<ClearHoverEntityFn>(addr);
-            }
-        }
+        clear_fn = reinterpret_cast<ClearHoverEntityFn>(
+            find_entry(game, off::kHoverSetEntityAob,
+                       off::kHoverSetEntityAobToEntry, "Hover_SetEntity"));
     }
     if (target_fn == nullptr) {
-        if (const auto hit = find_unique(game, off::kUseSkillAtTargetAob,
-                                         &target_hits, "UseSkillAtTarget")) {
-            const auto addr = *hit - off::kUseSkillAtTargetAobToEntry;
-            if (game.pointer_in_image(addr)) {
-                target_fn = reinterpret_cast<UseSkillAtTargetFn>(addr);
-            }
+        target_fn = reinterpret_cast<UseSkillAtTargetFn>(
+            find_entry(game, off::kUseSkillAtTargetAob,
+                       off::kUseSkillAtTargetAobToEntry, "UseSkillAtTarget"));
+    }
+
+    std::string note = "resolved";
+    const std::pair<const void*, const char*> fns[] = {
+        {reinterpret_cast<const void*>(flask_fn), "flask"},
+        {reinterpret_cast<const void*>(pop_fn), "pop"},
+        {reinterpret_cast<const void*>(skill_fn), "skill"},
+        {reinterpret_cast<const void*>(clear_fn), "hover"},
+        {reinterpret_cast<const void*>(target_fn), "target"},
+    };
+    for (const auto& [fn, name] : fns) {
+        if (fn == nullptr) {
+            note += note == "resolved" ? ", missing " : " ";
+            note += name;
         }
     }
-
-    char buf[192];
-    if (flask_fn == nullptr || pop_fn == nullptr || skill_fn == nullptr) {
-        std::snprintf(buf, sizeof(buf),
-                      "AOB: flask %zu  pop %zu  skill %zu  target %zu",
-                      flask_hits, pop_hits, skill_hits, target_hits);
-        dbg("action AOB flask=%zu/%p pop=%zu/%p skill=%zu/%p clear=%zu/%p "
-            "target=%zu/%p",
-            flask_hits, reinterpret_cast<void*>(flask_fn), pop_hits,
-            reinterpret_cast<void*>(pop_fn), skill_hits,
-            reinterpret_cast<void*>(skill_fn), clear_hits,
-            reinterpret_cast<void*>(clear_fn), target_hits,
-            reinterpret_cast<void*>(target_fn));
-    } else if (target_fn == nullptr) {
-        std::snprintf(buf, sizeof(buf), "resolved (no UseSkillAtTarget, %zu)",
-                      target_hits);
-        dbg("actions resolved flask=%p pop=%p skill=%p clear=%p target=null "
-            "hits=%zu",
-            reinterpret_cast<void*>(flask_fn), reinterpret_cast<void*>(pop_fn),
-            reinterpret_cast<void*>(skill_fn),
-            reinterpret_cast<void*>(clear_fn), target_hits);
-    } else {
-        std::snprintf(buf, sizeof(buf), "resolved");
-        dbg("actions resolved flask=%p pop=%p skill=%p clear=%p target=%p",
-            reinterpret_cast<void*>(flask_fn), reinterpret_cast<void*>(pop_fn),
-            reinterpret_cast<void*>(skill_fn),
-            reinterpret_cast<void*>(clear_fn),
-            reinterpret_cast<void*>(target_fn));
-    }
-
+    const bool ready =
+        flask_fn != nullptr && pop_fn != nullptr && skill_fn != nullptr;
     {
         std::lock_guard<std::mutex> lock(mu_);
         use_flask_ = flask_fn;
@@ -459,15 +381,13 @@ bool Actions::resolve(const Game& game) {
         queue_skill_ = skill_fn;
         clear_hover_ = clear_fn;
         use_at_target_ = target_fn;
-        note_ = buf;
+        note_ = note;
     }
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now() - t0)
                         .count();
-    dbg("actions resolve %lldms ready=%d", static_cast<long long>(ms),
-        (flask_fn != nullptr && pop_fn != nullptr && skill_fn != nullptr) ? 1
-                                                                         : 0);
-    return flask_fn != nullptr && pop_fn != nullptr && skill_fn != nullptr;
+    dbg("actions %s (%lldms)", note.c_str(), static_cast<long long>(ms));
+    return ready;
 }
 
 void Actions::use_flask(const Game& game,
@@ -482,23 +402,8 @@ void Actions::use_flask(const Game& game,
             return;
         }
     }
-    if (player.session == 0) {
-        set_note("no session (not in instance)");
-        return;
-    }
-    const auto area_off = session_area_offset();
-    if (area_off == 0) {
-        set_note("UseFlaskSlot skipped (no area offset)");
-        return;
-    }
-    const auto area = game.read<std::uintptr_t>(player.session + area_off);
-    if (!area || *area == 0) {
-        set_note("UseFlaskSlot skipped (no area)");
-        return;
-    }
-    const auto area_vt = game.read<std::uintptr_t>(*area);
-    if (!area_vt || !game.pointer_in_image(*area_vt)) {
-        set_note("UseFlaskSlot skipped (area not live)");
+    if (const char* why = area_not_live(game, player.session)) {
+        set_note(std::string("UseFlaskSlot skipped (") + why + ")");
         return;
     }
     bool crashed = false;
@@ -517,7 +422,7 @@ void Actions::use_flask(const Game& game,
 
 void Actions::use_skill(const Game& game,
                        const PlayerSnapshot& player,
-                       SkillUse use) {
+                       const SkillUse& use) {
     QueueSkillFn fn = nullptr;
     ClearHoverEntityFn clear_fn = nullptr;
     {
@@ -554,29 +459,14 @@ void Actions::use_skill(const Game& game,
         set_note("QueueSkill skipped (null skill)");
         return;
     }
-    if (player.the_game == 0 || player.session == 0) {
-        set_note("no session (not in instance)");
+    if (const char* why = area_not_live(game, player.session)) {
+        set_note(std::string("QueueSkill skipped (") + why + ")");
         return;
     }
     const auto controller = game.read<std::uintptr_t>(
         player.the_game + off::kTheGameStateController);
-    if (!controller || *controller == 0) {
+    if (player.the_game == 0 || !controller || *controller == 0) {
         set_note("QueueSkill skipped (no StateController)");
-        return;
-    }
-    const auto area_off = session_area_offset();
-    if (area_off == 0) {
-        set_note("QueueSkill skipped (no area offset)");
-        return;
-    }
-    const auto area = game.read<std::uintptr_t>(player.session + area_off);
-    if (!area || *area == 0) {
-        set_note("QueueSkill skipped (no area)");
-        return;
-    }
-    const auto area_vt = game.read<std::uintptr_t>(*area);
-    if (!area_vt || !game.pointer_in_image(*area_vt)) {
-        set_note("QueueSkill skipped (area not live)");
         return;
     }
     SharedPtrAbi skill{reinterpret_cast<void*>(use.skill),
@@ -620,23 +510,8 @@ void Actions::move_to_grid(const Game& game,
         set_note("move skipped (no Move skill)");
         return;
     }
-    if (player.session == 0) {
-        set_note("move skipped (no session)");
-        return;
-    }
-    const auto area_off = session_area_offset();
-    if (area_off == 0) {
-        set_note("move skipped (no area offset)");
-        return;
-    }
-    const auto area = game.read<std::uintptr_t>(player.session + area_off);
-    if (!area || *area == 0) {
-        set_note("move skipped (no area)");
-        return;
-    }
-    const auto area_vt = game.read<std::uintptr_t>(*area);
-    if (!area_vt || !game.pointer_in_image(*area_vt)) {
-        set_note("move skipped (area not live)");
+    if (const char* why = area_not_live(game, player.session)) {
+        set_note(std::string("move skipped (") + why + ")");
         return;
     }
     const std::int32_t grid[2] = {grid_x, grid_y};

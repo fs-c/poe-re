@@ -246,9 +246,9 @@ bool Combat::attack_busy(const poe::SkillsSnapshot* skills,
 CombatAction Combat::evaluate(const CombatConfig& cfg,
                               const poe::ActivitySnapshot& activity,
                               const poe::SkillsSnapshot* skills,
-                              bool exploring,
+                              bool running,
                               std::chrono::steady_clock::time_point now) {
-    if (!exploring) {
+    if (!running) {
         orbit_set_ = false;
         waiting_attack_ = false;
         saw_attack_ = false;
@@ -506,7 +506,7 @@ CombatAction Combat::righteous_fire(const CombatConfig& cfg,
         return action;
     };
 
-    // A wall we cannot close on. The coverage walk routes around it.
+    // A wall we cannot close on. Wait before picking a stand again.
     if (now < rf_yield_until_) {
         return hold_cast();
     }
@@ -552,7 +552,7 @@ CombatAction Combat::righteous_fire(const CombatConfig& cfg,
             rf_goal_at_ = now;
         } else if (now - rf_goal_at_ >= kRfStuck) {
             // Hull collision stops us short of the cell. Stay if the burn
-            // already reaches the monster; otherwise let explore path around.
+            // already reaches the monster; otherwise back off for a moment.
             const bool burning =
                 dist_sq(px, py, stand.anchor_x, stand.anchor_y) <= aura_sq;
             if (burning) {

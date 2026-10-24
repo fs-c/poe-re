@@ -15,8 +15,9 @@ void Sim::reset_automators() {
     skill_automator_.reset();
     low_life_pauser_.reset();
     activity_tracker_.reset();
-    explorer_.reset();
     combat_.reset();
+    std::lock_guard<std::mutex> lock(mu_);
+    fight_ = false;
 }
 
 void Sim::publish(FrameSnapshot snap) {
@@ -91,21 +92,9 @@ void Sim::set_activity_config(ActivityConfig cfg) {
     activity_cfg_ = cfg;
 }
 
-void Sim::explore(bool start) {
+void Sim::fight(bool on) {
     std::lock_guard<std::mutex> lock(mu_);
-    explore_cmd_ = start ? ExploreCommand::Start : ExploreCommand::Stop;
-}
-
-ExploreConfig Sim::explore_config() const {
-    std::lock_guard<std::mutex> lock(mu_);
-    return explore_cfg_;
-}
-
-void Sim::set_explore_config(ExploreConfig cfg) {
-    cfg.poi_distance =
-        std::clamp(cfg.poi_distance, kPoiDistanceMin, kPoiDistanceMax);
-    std::lock_guard<std::mutex> lock(mu_);
-    explore_cfg_ = cfg;
+    fight_ = on;
 }
 
 CombatConfig Sim::combat_config() const {
@@ -182,7 +171,7 @@ void Sim::tick(Actions& actions, const std::function<void()>& request_pause) {
         }
     }
 
-    snap.flasks = read_flask_bar(game_, player->handle, player->session);
+    snap.flasks = read_flask_bar(game_, player->session);
     snap.buffs = read_buffs(game_, player->handle);
     if (snap.flasks && snap.buffs) {
         apply_flask_effects(*snap.flasks, *snap.buffs);
@@ -223,40 +212,24 @@ void Sim::tick(Actions& actions, const std::function<void()>& request_pause) {
                  skill_cfg, *snap.skills, now, snap.activity,
                  cfg.jitter_sigma_s,
                  player->life ? &*player->life : nullptr)) {
-            actions.use_skill(
-                game_, *player,
-                Actions::SkillUse{use.skill, use.control, use.action_index,
-                                  use.skill_id, use.target_id, use.grid_x,
-                                  use.grid_y, use.world_x, use.world_y,
-                                  use.targeted});
+            actions.use_skill(game_, *player, use);
         }
         snap.skill_auto_note = skill_automator_.debug_note();
     } else {
         skill_automator_.reset();
     }
 
-    ExploreCommand explore_cmd = ExploreCommand::None;
-    ExploreConfig explore_cfg;
     CombatConfig combat_cfg;
+    bool fight = false;
     {
         std::lock_guard<std::mutex> lock(mu_);
-        explore_cmd = explore_cmd_;
-        explore_cmd_ = ExploreCommand::None;
-        explore_cfg = explore_cfg_;
         combat_cfg = combat_cfg_;
+        fight = fight_;
     }
-    explorer_.set_poi_distance(explore_cfg.poi_distance);
-    const bool exploring =
-        (explorer_.running() && explore_cmd != ExploreCommand::Stop) ||
-        explore_cmd == ExploreCommand::Start;
     const CombatAction combat = combat_.evaluate(
         combat_cfg, snap.activity, snap.skills ? &*snap.skills : nullptr,
-        exploring, now);
-    snap.combat = combat.snapshot();
-    snap.explore = explorer_.update(explore_cmd, snap.activity,
-                                    snap.skills ? &*snap.skills : nullptr,
-                                    actions, game_, *player, now,
-                                    combat.engaged);
+        fight, now);
+    snap.combat = combat.snapshot(fight);
     if (combat.attack) {
         actions.move_to_grid(game_, *player, combat.skill_key, combat.aim_x,
                              combat.aim_y, "attack");

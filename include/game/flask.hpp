@@ -17,9 +17,7 @@ struct FlaskSlotSnapshot {
     std::string name;
     std::string base_name;
     std::uintptr_t item = 0;
-    std::uintptr_t flask = 0;
     std::uintptr_t flask_type = 0;
-    std::uintptr_t charges = 0;
     std::int32_t current = 0;
     std::int32_t max = 0;
     std::int32_t per_use = 0;
@@ -38,19 +36,6 @@ enum class FlaskEquiv : int {
     FlaskType,
     BuffDef,
 };
-
-[[nodiscard]] inline const char* flask_equiv_label(FlaskEquiv e) {
-    switch (e) {
-        case FlaskEquiv::BaseName:
-            return "base name";
-        case FlaskEquiv::FlaskType:
-            return "flask type";
-        case FlaskEquiv::BuffDef:
-            return "buff def";
-        default:
-            return "none";
-    }
-}
 
 [[nodiscard]] inline FlaskEquiv flask_equiv(const FlaskSlotSnapshot& a,
                                             const FlaskSlotSnapshot& b) {
@@ -71,17 +56,13 @@ enum class FlaskEquiv : int {
 }
 
 struct FlaskBarSnapshot {
-    std::uintptr_t inventory = 0;
-    std::uintptr_t item_tree = 0;
     std::array<FlaskSlotSnapshot, 5> slots{};
 };
 
 struct BuffsSnapshot;
 
-std::optional<FlaskBarSnapshot> read_flask_bar(
-    const Game& game,
-    const GameObjectHandle& player_handle,
-    std::uintptr_t session);
+std::optional<FlaskBarSnapshot> read_flask_bar(const Game& game,
+                                               std::uintptr_t session);
 
 // Apply each timed flask buff to every slot of that flask type (two
 // Quicksilvers share one movement buff). Source id still binds a buff to a

@@ -1,7 +1,6 @@
 #include "game/pattern.hpp"
 
 #include <cctype>
-#include <cstdio>
 #include <cstring>
 
 namespace poe {
@@ -98,48 +97,6 @@ std::optional<BytePattern> BytePattern::parse(std::string_view text) {
     return out;
 }
 
-BytePattern BytePattern::from_bytes(std::vector<std::uint8_t> bytes,
-                                    std::vector<std::uint8_t> mask) {
-    BytePattern out;
-    out.bytes_ = std::move(bytes);
-    out.mask_ = std::move(mask);
-    if (out.mask_.size() != out.bytes_.size()) {
-        out.mask_.assign(out.bytes_.size(), 0xFF);
-    }
-    out.recompute_probe();
-    return out;
-}
-
-std::string BytePattern::to_string() const {
-    std::string s;
-    s.reserve(bytes_.size() * 3);
-    for (std::size_t i = 0; i < bytes_.size(); ++i) {
-        if (i != 0) {
-            s.push_back(' ');
-        }
-        if (mask_[i] == 0) {
-            s += "??";
-        } else {
-            char buf[3];
-            std::snprintf(buf, sizeof(buf), "%02X", bytes_[i]);
-            s += buf;
-        }
-    }
-    return s;
-}
-
-void BytePattern::put_u64(std::size_t offset, std::uint64_t value) {
-    if (offset + 8 > bytes_.size()) {
-        bytes_.resize(offset + 8, 0);
-        mask_.resize(offset + 8, 0);
-    }
-    for (int i = 0; i < 8; ++i) {
-        bytes_[offset + i] = static_cast<std::uint8_t>(value >> (8 * i));
-        mask_[offset + i] = 0xFF;
-    }
-    recompute_probe();
-}
-
 bool BytePattern::matches_at(std::span<const std::uint8_t> haystack,
                              std::size_t pos) const {
     if (pos + bytes_.size() > haystack.size()) {
@@ -154,19 +111,15 @@ bool BytePattern::matches_at(std::span<const std::uint8_t> haystack,
 }
 
 std::vector<std::size_t> BytePattern::find_all(
-    std::span<const std::uint8_t> haystack,
-    std::size_t alignment) const {
+    std::span<const std::uint8_t> haystack) const {
     std::vector<std::size_t> hits;
     if (bytes_.empty() || haystack.size() < bytes_.size()) {
         return hits;
     }
-    if (alignment == 0) {
-        alignment = 1;
-    }
 
     if (!has_probe_) {
         for (std::size_t pos = 0; pos + bytes_.size() <= haystack.size();
-             pos += alignment) {
+             ++pos) {
             hits.push_back(pos);
         }
         return hits;
@@ -186,7 +139,7 @@ std::vector<std::size_t> BytePattern::find_all(
             break;
         }
         const auto pos = static_cast<std::size_t>(found - probe_off_ - start);
-        if (pos % alignment == 0 && matches_at(haystack, pos)) {
+        if (matches_at(haystack, pos)) {
             hits.push_back(pos);
         }
         search = found + 1;

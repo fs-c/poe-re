@@ -23,10 +23,6 @@ inline constexpr std::string_view kGetComponentThunkAob =
     "8D 4B 28 E8 ?? ?? ?? ?? 48 8B 10 48 3B 53 30";
 inline constexpr std::uint32_t kGetComponentThunkLea = 30;
 
-inline constexpr std::string_view kLifeCtorAob =
-    "C7 81 58 01 00 00 00 00 00 00 48 8D 05 ?? ?? ?? ?? 48 89 01 48 8D 05 ?? "
-    "?? ?? ?? 48 89 41 18";
-
 // GameObjectHandle: object = *(*(handle+8)+0x28). Do not call
 // ResolveGameObject — it stamps object_ref +0xE8/+0xF0.
 inline constexpr std::uint32_t kHandleObjectRef = 0x08;
@@ -69,12 +65,8 @@ inline constexpr std::uint32_t kPoolOwnerLife = 0x08;
 // overlay uses this.
 inline constexpr std::uint32_t kPoolReservedFlat = 0x10;
 inline constexpr std::uint32_t kPoolReservedScale = 0x14;
-inline constexpr std::uint32_t kPoolDisplayedAddend = kPoolReservedFlat;
-inline constexpr std::uint32_t kPoolDisplayedScale = kPoolReservedScale;
 inline constexpr std::uint32_t kPoolMax = 0x2C;
 inline constexpr std::uint32_t kPoolCurrent = 0x30;
-
-inline constexpr std::uint32_t kLifeScanBytes = 0x280;
 
 // Player component
 inline constexpr std::uint32_t kPlayerHandle = 0x08;
@@ -264,7 +256,6 @@ inline constexpr std::uint32_t kObjectMagicRarity = 0x144;
 inline constexpr std::uint32_t kBuffsListBegin = 0x160;
 inline constexpr std::uint32_t kBuffsListEnd = 0x168;
 inline constexpr std::uint32_t kBuffsListCap = 0x170;
-inline constexpr std::uint32_t kBuffsScanBytes = 0x180;
 
 // Buff instance (DumpBuff 0x141E10220). Definition handle is {row*, loader*} at
 // +0x08.
@@ -293,7 +284,6 @@ inline constexpr std::uint8_t kBuffFlagHidden =
     0x10;  // HUD / dump skip subsequent entries
 inline constexpr std::uint32_t kBuffMagnitudesBegin = 0x130;
 inline constexpr std::uint32_t kBuffMagnitudesEnd = 0x138;
-inline constexpr std::uint32_t kBuffScanBytes = 0x140;
 
 // BuffDefinitions.dat row (size 0x13A). First pointer is the Id string.
 inline constexpr std::uint32_t kBuffDefNamePtr = 0x00;
@@ -460,12 +450,6 @@ inline constexpr std::string_view kPopGameStateAob =
     "8B "
     "41 10 48 39 41 08";
 inline constexpr std::uint32_t kPopGameStateAobToEntry = 0x24;
-
-// SessionUnpause. Decrements pause-count; at 0 sends opcode 0x1d4.
-inline constexpr std::string_view kSessionUnpauseAob =
-    "40 53 48 83 EC 40 48 8B D9 48 8B 89 ?? ?? ?? ?? E8 ?? ?? ?? ?? 84 C0 74 "
-    "?? "
-    "8B 83 ?? ?? ?? ??";
 
 inline constexpr wchar_t kPoeWindowClass[] = L"POEWindowClass";
 

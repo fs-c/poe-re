@@ -11,7 +11,7 @@
 
 namespace poe::sim {
 
-// How exploration fights. Add new values at the end — the saved int must stay
+// How auto-play fights. Add new values at the end — the saved int must stay
 // stable. A style looks at the world and returns at most one action for this
 // tick: a move and an attack both go through UseSkillAtTarget, and the second
 // call cancels the first.
@@ -110,7 +110,7 @@ inline int rf_aura_cells(float world) {
     return clamp_rf_aura(static_cast<int>(std::lround(cells)));
 }
 
-// How far a pack pulls the walk off the coverage path.
+// How far away a pack is engaged.
 inline constexpr int kRfEngageCells = 10 * poe::off::kLocationCellsPerTile;
 
 inline PlayStyle play_style_from_int(int v) {
@@ -140,6 +140,7 @@ struct CombatConfig {
 };
 
 struct CombatSnapshot {
+    bool running = false;
     bool engaged = false;
     bool has_move = false;
     std::int32_t move_x = 0;
@@ -162,8 +163,9 @@ struct CombatAction {
     const char* move_label = "kite";
     std::string note;
 
-    [[nodiscard]] CombatSnapshot snapshot() const {
+    [[nodiscard]] CombatSnapshot snapshot(bool running) const {
         CombatSnapshot out;
+        out.running = running;
         out.engaged = engaged;
         out.has_move = has_move;
         out.move_x = move_x;
@@ -173,13 +175,15 @@ struct CombatAction {
     }
 };
 
+// Started and stopped from the Auto-play tab, and stopped on area change.
+// Not saved. Off, it issues nothing.
 class Combat {
    public:
     void reset();
     CombatAction evaluate(const CombatConfig& cfg,
                           const poe::ActivitySnapshot& activity,
                           const poe::SkillsSnapshot* skills,
-                          bool exploring,
+                          bool running,
                           std::chrono::steady_clock::time_point now);
 
    private:
@@ -211,7 +215,7 @@ class Combat {
     bool ignore_live_ = false;
     bool step_due_ = false;
     // Righteous fire: last cell we tried to reach, and how far we were.
-    // A goal we cannot close on yields the coverage walk so a wall does not
+    // A goal we cannot close on is dropped for a moment so a wall does not
     // hold it. 0x7fffffff means there is no goal yet.
     std::int32_t rf_goal_x_ = 0;
     std::int32_t rf_goal_y_ = 0;

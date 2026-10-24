@@ -13,8 +13,8 @@
 
 namespace poe {
 
-// Per-slot flask policy. Add new modes at the end — saved ints must stay stable.
-// KeepUp is 2: 1 was "recast when expired" and is still accepted as KeepUp.
+// Per-slot flask policy. Add new modes at the end — saved ints must stay
+// stable. 1 was a removed mode.
 enum class FlaskAutoMode : int {
     Off = 0,
     KeepUp = 2,
@@ -33,8 +33,7 @@ inline constexpr float kFlaskAutoRetriggerMax = 8.00f;
 inline constexpr float kFlaskAutoRetriggerDefault = 1.00f;
 
 [[nodiscard]] inline FlaskAutoMode flask_auto_sanitize(int v) {
-    // Saved int 1 was a removed mode; treat as KeepUp so old inis stay on.
-    if (v == 1 || v == static_cast<int>(FlaskAutoMode::KeepUp)) {
+    if (v == static_cast<int>(FlaskAutoMode::KeepUp)) {
         return FlaskAutoMode::KeepUp;
     }
     if (v == static_cast<int>(FlaskAutoMode::OnLowLife)) {
@@ -145,55 +144,45 @@ struct FlaskAutoConfig {
     }
 
     void set_mode(const FlaskSlotSnapshot& item, FlaskAutoMode mode) {
-        if (item.index < 0 || item.index >= static_cast<int>(slot.size())) {
-            return;
+        if (auto* r = edit(item)) {
+            r->mode = flask_auto_sanitize(static_cast<int>(mode));
         }
-        const auto i = static_cast<std::size_t>(item.index);
-        if (!known[i]) {
-            slot[i].mode = flask_auto_default(item);
-        }
-        slot[i].mode = flask_auto_sanitize(static_cast<int>(mode));
-        known[i] = true;
     }
 
     void set_threshold(const FlaskSlotSnapshot& item, float threshold) {
-        if (item.index < 0 || item.index >= static_cast<int>(slot.size())) {
-            return;
+        if (auto* r = edit(item)) {
+            r->threshold = std::clamp(threshold, kFlaskAutoThresholdMin,
+                                      kFlaskAutoThresholdMax);
         }
-        const auto i = static_cast<std::size_t>(item.index);
-        if (!known[i]) {
-            slot[i].mode = flask_auto_default(item);
-        }
-        slot[i].threshold = std::clamp(threshold, kFlaskAutoThresholdMin, kFlaskAutoThresholdMax);
-        slot[i].mode = flask_auto_sanitize(static_cast<int>(slot[i].mode));
-        known[i] = true;
     }
 
     void set_retrigger(const FlaskSlotSnapshot& item, float retrigger_s) {
-        if (item.index < 0 || item.index >= static_cast<int>(slot.size())) {
-            return;
+        if (auto* r = edit(item)) {
+            r->retrigger_s = std::clamp(retrigger_s, kFlaskAutoRetriggerMin,
+                                        kFlaskAutoRetriggerMax);
         }
-        const auto i = static_cast<std::size_t>(item.index);
-        if (!known[i]) {
-            slot[i].mode = flask_auto_default(item);
-        }
-        slot[i].retrigger_s =
-            std::clamp(retrigger_s, kFlaskAutoRetriggerMin, kFlaskAutoRetriggerMax);
-        slot[i].mode = flask_auto_sanitize(static_cast<int>(slot[i].mode));
-        known[i] = true;
     }
 
     void set_near_enemies(const FlaskSlotSnapshot& item, bool only_near) {
+        if (auto* r = edit(item)) {
+            r->near_enemies = only_near;
+        }
+    }
+
+   private:
+    // The slot's rule, seeded from the type default the first time it is
+    // edited. Null for an out-of-range slot.
+    FlaskAutoRule* edit(const FlaskSlotSnapshot& item) {
         if (item.index < 0 || item.index >= static_cast<int>(slot.size())) {
-            return;
+            return nullptr;
         }
         const auto i = static_cast<std::size_t>(item.index);
         if (!known[i]) {
+            slot[i] = {};
             slot[i].mode = flask_auto_default(item);
+            known[i] = true;
         }
-        slot[i].near_enemies = only_near;
-        slot[i].mode = flask_auto_sanitize(static_cast<int>(slot[i].mode));
-        known[i] = true;
+        return &slot[i];
     }
 };
 

@@ -1,9 +1,8 @@
 #include "host/overlay.hpp"
-#include "host/log.hpp"
+#include "game/log.hpp"
 
 #include "game/actions.hpp"
 #include "game/offsets.hpp"
-#include "game/pattern.hpp"
 #include "sim/sim.hpp"
 #include "ui/hud.hpp"
 #include "ui/settings.hpp"
@@ -91,7 +90,7 @@ std::thread g_scan_thread;
 std::atomic<std::uint32_t> g_pending_flasks{0};
 std::atomic<bool> g_pending_pause{false};
 std::mutex g_pending_skill_mu;
-std::vector<poe::ui::SkillUseRequest> g_pending_skills;
+std::vector<poe::SkillUse> g_pending_skills;
 std::atomic<bool> g_ui_mouse{false};
 std::atomic<bool> g_area_tick_hooked{false};
 std::atomic<bool> g_in_sim_tick{false};
@@ -147,7 +146,6 @@ void drop(T*& p) {
     }
 }
 
-#if !defined(NDEBUG)
 HMODULE module_from_addr(const void* p) {
     HMODULE mod = nullptr;
     if (p == nullptr) {
@@ -168,13 +166,8 @@ const char* file_base(const char* path) {
     }
     return base;
 }
-#endif
 
 void dbg_mod(const char* tag, const void* p) {
-#if defined(NDEBUG)
-    (void)tag;
-    (void)p;
-#else
     if (p == nullptr) {
         dbg("%s nullptr", tag);
         return;
@@ -187,7 +180,6 @@ void dbg_mod(const char* tag, const void* p) {
     char path[MAX_PATH]{};
     GetModuleFileNameA(mod, path, MAX_PATH);
     dbg("%s %p %s", tag, p, file_base(path));
-#endif
 }
 
 bool swap_desc1(IDXGISwapChain* swap, DXGI_SWAP_CHAIN_DESC1* out) {
@@ -380,7 +372,7 @@ void drain_ui_actions() {
                                 static_cast<std::uint32_t>(i));
         }
     }
-    poe::ui::SkillUseRequest skill{};
+    poe::SkillUse skill{};
     bool have_skill = false;
     {
         std::lock_guard<std::mutex> lock(g_pending_skill_mu);
@@ -391,10 +383,7 @@ void drain_ui_actions() {
         }
     }
     if (have_skill) {
-        g_actions.use_skill(
-            g_game, *player,
-            poe::Actions::SkillUse{skill.skill, skill.control,
-                                   skill.action_index});
+        g_actions.use_skill(g_game, *player, skill);
     }
 }
 
@@ -421,16 +410,12 @@ void hk_area_tick(void* area, float dt) {
     if (g_unloading.load() || g_in_sim_tick.exchange(true)) {
         return;
     }
-#if defined(_MSC_VER)
     DWORD seh = 0;
     __try {
         on_sim_tick();
     } __except (seh = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
         dbg("sim tick raised seh=%08X", seh);
     }
-#else
-    on_sim_tick();
-#endif
     g_in_sim_tick.store(false);
 }
 
@@ -438,18 +423,11 @@ bool hook_area_tick(const poe::Game& game) {
     if (g_area_tick_hooked.load()) {
         return true;
     }
-    const auto pattern = poe::BytePattern::parse(poe::off::kAreaTickAob);
-    if (!pattern) {
+    const auto hit = game.find_unique_code(poe::off::kAreaTickAob, "Area_Tick");
+    if (!hit) {
         return false;
     }
-    const auto hits =
-        game.find_pattern(*pattern, game.executable_image_regions(), 1,
-                          "Area_Tick");
-    if (hits.size() != 1) {
-        dbg("Area_Tick AOB hits=%zu", hits.size());
-        return false;
-    }
-    auto* const target = reinterpret_cast<void*>(hits[0]);
+    auto* const target = reinterpret_cast<void*>(*hit);
     if (!hook_fn(target, reinterpret_cast<void*>(&hk_area_tick),
                  reinterpret_cast<void**>(&orig_area_tick), "Area_Tick")) {
         return false;
@@ -1164,7 +1142,7 @@ void draw_overlay(IDXGISwapChain* swap) {
                         g_pending_flasks.fetch_or(1u << slot);
                     }
                 },
-                [](poe::ui::SkillUseRequest use) {
+                [](poe::SkillUse use) {
                     std::lock_guard<std::mutex> lock(g_pending_skill_mu);
                     if (g_pending_skills.size() < 8) {
                         g_pending_skills.push_back(use);

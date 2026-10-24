@@ -9,6 +9,18 @@
 
 namespace poe {
 
+// QueueSkill input. `targeted` writes the hover world XY first (area curses).
+struct SkillUse {
+    std::uintptr_t skill = 0;
+    std::uintptr_t control = 0;
+    std::uint32_t action_index = 0;
+    std::int32_t grid_x = 0;
+    std::int32_t grid_y = 0;
+    float world_x = 0.0f;
+    float world_y = 0.0f;
+    bool targeted = false;
+};
+
 class Actions {
    public:
     using UseFlaskSlotFn = std::uint8_t (*)(void* session, std::uint32_t slot);
@@ -27,26 +39,13 @@ class Actions {
                                         std::uint16_t flags,
                                         std::uint8_t extra);
 
-    struct SkillUse {
-        std::uintptr_t skill = 0;
-        std::uintptr_t control = 0;
-        std::uint32_t action_index = 0;
-        std::uint16_t skill_id = 0;
-        std::int32_t target_id = 0;
-        std::int32_t grid_x = 0;
-        std::int32_t grid_y = 0;
-        float world_x = 0.0f;
-        float world_y = 0.0f;
-        bool targeted = false;  // write hover world XY, then QueueSkill
-    };
-
     bool resolve(const Game& game);
     void use_flask(const Game& game,
                    const PlayerSnapshot& player,
                    std::uint32_t slot);
     void use_skill(const Game& game,
                    const PlayerSnapshot& player,
-                   SkillUse use);
+                   const SkillUse& use);
     // Ground-target Session_UseSkillAtTarget. skill_key is Skill+0x40.
     // entity id 0 uses grid as absolute Location cells.
     void move_to_grid(const Game& game,

@@ -1,9 +1,7 @@
 #include "ui/settings.hpp"
 
-#include "host/log.hpp"
+#include "game/log.hpp"
 #include "sim/sim.hpp"
-
-#include "sim/skill_auto.hpp"
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -20,7 +18,6 @@
 #include <vector>
 
 namespace poe::ui {
-using poe::overlay::dbg;
 namespace {
 
 struct OverlaySettings {
@@ -33,7 +30,6 @@ struct OverlaySettings {
     LowLifePauseConfig pause{};
     ActivityConfig activity{};
     sim::CombatConfig combat{};
-    sim::ExploreConfig explore{};
 };
 
 sim::Sim* g_sim = nullptr;
@@ -44,7 +40,6 @@ bool* g_map_camera = nullptr;
 OverlaySettings g_loaded{};
 
 constexpr int kMaxSavedSkills = 48;
-constexpr int kMaxSavedFlasks = 32;
 
 struct SavedSkillRule {
     std::string id;
@@ -52,39 +47,20 @@ struct SavedSkillRule {
     float interval = kSkillAutoIntervalDefault;
     bool wait_anim = true;
     bool only_near = true;
-    bool near_set = false;
 };
 
+// Flask rules are per slot. A slot with no saved line keeps its type default.
 struct SavedFlaskRule {
-    std::string id;
-    std::string base;
     int mode = 0;
     float threshold = kFlaskAutoThresholdDefault;
     float retrigger = kFlaskAutoRetriggerDefault;
     bool only_near = true;
-    bool near_set = false;
-    bool has_id = false;
     bool has_mode = false;
 };
 
 std::array<SavedSkillRule, kMaxSavedSkills> g_saved_skills{};
-std::array<SavedFlaskRule, kMaxSavedFlasks> g_saved_flasks{};
-bool g_saved_require_activity = true;
-
-std::string utf8_from_wide(const wchar_t* wide) {
-    if (wide == nullptr || wide[0] == L'\0') {
-        return {};
-    }
-    const int bytes =
-        WideCharToMultiByte(CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr);
-    if (bytes <= 1) {
-        return {};
-    }
-    std::string out(static_cast<std::size_t>(bytes - 1), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, wide, -1, out.data(), bytes, nullptr,
-                        nullptr);
-    return out;
-}
+std::array<SavedFlaskRule, std::tuple_size_v<decltype(FlaskAutoConfig::slot)>>
+    g_saved_flasks{};
 
 std::wstring ini_path_wide() {
     wchar_t appdata[MAX_PATH]{};
@@ -116,7 +92,6 @@ void clear_all(ImGuiContext*, ImGuiSettingsHandler*) {
     g_loaded = OverlaySettings{};
     g_saved_skills = {};
     g_saved_flasks = {};
-    g_saved_require_activity = true;
 }
 
 void* read_open(ImGuiContext*, ImGuiSettingsHandler*, const char* name) {
@@ -125,7 +100,6 @@ void* read_open(ImGuiContext*, ImGuiSettingsHandler*, const char* name) {
     }
     g_saved_skills = {};
     g_saved_flasks = {};
-    g_saved_require_activity = true;
     g_loaded.flask = {};
     return &g_loaded;
 }
@@ -149,6 +123,15 @@ bool parse_int(const char* s, int* out) {
     }
     *out = static_cast<int>(v);
     return true;
+}
+
+// Ini lines can carry a trailing CR or spaces.
+std::string trimmed(const char* s) {
+    std::string out = s;
+    while (!out.empty() && (out.back() == '\r' || out.back() == ' ')) {
+        out.pop_back();
+    }
+    return out;
 }
 
 bool parse_float(const char* s, float* out) {
@@ -196,11 +179,7 @@ void read_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
         return;
     }
     if (const char* attack = value_after(line, "AttackSkill")) {
-        std::string id = attack;
-        while (!id.empty() && (id.back() == '\r' || id.back() == ' ')) {
-            id.pop_back();
-        }
-        g_loaded.combat.attack_id = std::move(id);
+        g_loaded.combat.attack_id = trimmed(attack);
         return;
     }
     if (parse_int(value_after(line, "PlayStyle"), &v)) {
@@ -208,11 +187,7 @@ void read_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
         return;
     }
     if (const char* heavy = value_after(line, "HeavySkill")) {
-        std::string id = heavy;
-        while (!id.empty() && (id.back() == '\r' || id.back() == ' ')) {
-            id.pop_back();
-        }
-        g_loaded.combat.heavy_skill_id = std::move(id);
+        g_loaded.combat.heavy_skill_id = trimmed(heavy);
         return;
     }
     if (parse_int(value_after(line, "KeepRange"), &v)) {
@@ -227,18 +202,9 @@ void read_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
         g_loaded.combat.weave = v != 0;
         return;
     }
-    if (parse_int(value_after(line, "PoiDistance"), &v)) {
-        g_loaded.explore.poi_distance =
-            std::clamp(v, sim::kPoiDistanceMin, sim::kPoiDistanceMax);
-        return;
-    }
     if (parse_int(value_after(line, "NearbyRange"), &v)) {
         g_loaded.activity.nearby_grid_range =
             std::clamp(v, kNearbyGridRangeMin, kNearbyGridRangeMax);
-        return;
-    }
-    if (parse_int(value_after(line, "RequireActivity"), &v)) {
-        g_saved_require_activity = v != 0;
         return;
     }
     if (parse_int(value_after(line, "WaitForAnimation"), &v)) {
@@ -266,7 +232,7 @@ void read_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
         }
         auto& slot = g_saved_skills[static_cast<std::size_t>(idx)];
         if (std::strncmp(idx_end, "Id=", 3) == 0) {
-            slot.id = idx_end + 3;
+            slot.id = trimmed(idx_end + 3);
             return;
         }
         if (std::strncmp(idx_end, "Mode=", 5) == 0 &&
@@ -287,7 +253,6 @@ void read_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
         if (std::strncmp(idx_end, "Near=", 5) == 0 &&
             parse_int(idx_end + 5, &v)) {
             slot.only_near = v != 0;
-            slot.near_set = true;
         }
         return;
     }
@@ -296,28 +261,11 @@ void read_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
     }
     char* slot_end = nullptr;
     const long slot = std::strtol(line + 5, &slot_end, 10);
-    if (slot_end == line + 5 || slot < 0 || slot >= kMaxSavedFlasks) {
+    if (slot_end == line + 5 || slot < 0 ||
+        slot >= static_cast<long>(g_saved_flasks.size())) {
         return;
     }
-    const auto i = static_cast<std::size_t>(slot);
-    auto& saved = g_saved_flasks[i];
-    if (std::strncmp(slot_end, "Id=", 3) == 0) {
-        saved.id = slot_end + 3;
-        while (!saved.id.empty() &&
-               (saved.id.back() == '\r' || saved.id.back() == ' ')) {
-            saved.id.pop_back();
-        }
-        saved.has_id = !saved.id.empty();
-        return;
-    }
-    if (std::strncmp(slot_end, "Base=", 5) == 0) {
-        saved.base = slot_end + 5;
-        while (!saved.base.empty() &&
-               (saved.base.back() == '\r' || saved.base.back() == ' ')) {
-            saved.base.pop_back();
-        }
-        return;
-    }
+    auto& saved = g_saved_flasks[static_cast<std::size_t>(slot)];
     if (std::strncmp(slot_end, "Mode=", 5) == 0 && parse_int(slot_end + 5, &v)) {
         saved.mode = v;
         saved.has_mode = true;
@@ -325,7 +273,6 @@ void read_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
     }
     if (std::strncmp(slot_end, "Near=", 5) == 0 && parse_int(slot_end + 5, &v)) {
         saved.only_near = v != 0;
-        saved.near_set = true;
         saved.has_mode = true;
         return;
     }
@@ -341,11 +288,6 @@ void read_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
         saved.retrigger =
             std::clamp(f, kFlaskAutoRetriggerMin, kFlaskAutoRetriggerMax);
         saved.has_mode = true;
-        return;
-    }
-    if (*slot_end == '=' && slot <= 4 && parse_int(slot_end + 1, &v)) {
-        saved.mode = v;
-        saved.has_mode = true;
     }
 }
 
@@ -360,8 +302,7 @@ void apply_all(ImGuiContext*, ImGuiSettingsHandler*) {
         rule.interval_s = std::clamp(slot.interval, kSkillAutoIntervalMin,
                                      kSkillAutoIntervalMax);
         rule.wait_for_animation = slot.wait_anim;
-        rule.near_enemies =
-            slot.near_set ? slot.only_near : g_saved_require_activity;
+        rule.near_enemies = slot.only_near;
         if (rule.mode == SkillAutoMode::Off &&
             rule.interval_s == kSkillAutoIntervalDefault &&
             rule.near_enemies && rule.wait_for_animation) {
@@ -369,32 +310,17 @@ void apply_all(ImGuiContext*, ImGuiSettingsHandler*) {
         }
         g_loaded.skill.rules[slot.id] = rule;
     }
-    bool flask_keyed = false;
-    for (const auto& saved : g_saved_flasks) {
-        if (saved.has_id) {
-            flask_keyed = true;
-            break;
+    for (std::size_t n = 0; n < g_saved_flasks.size(); ++n) {
+        const auto& saved = g_saved_flasks[n];
+        if (!saved.has_mode) {
+            continue;
         }
-    }
-    // Id-keyed lines are not slot rules (one line was shared by every flask
-    // of that base). Leave those slots unknown so each flask gets its own
-    // type default.
-    if (!flask_keyed) {
-        for (int n = 0; n < static_cast<int>(g_loaded.flask.slot.size()); ++n) {
-            const auto& saved = g_saved_flasks[static_cast<std::size_t>(n)];
-            if (!saved.has_mode) {
-                continue;
-            }
-            auto& rule = g_loaded.flask.slot[static_cast<std::size_t>(n)];
-            rule.mode = flask_auto_sanitize(saved.mode);
-            rule.threshold = std::clamp(saved.threshold, kFlaskAutoThresholdMin,
-                                        kFlaskAutoThresholdMax);
-            rule.retrigger_s = std::clamp(saved.retrigger, kFlaskAutoRetriggerMin,
-                                          kFlaskAutoRetriggerMax);
-            rule.near_enemies =
-                saved.near_set ? saved.only_near : g_saved_require_activity;
-            g_loaded.flask.known[static_cast<std::size_t>(n)] = true;
-        }
+        auto& rule = g_loaded.flask.slot[n];
+        rule.mode = flask_auto_sanitize(saved.mode);
+        rule.threshold = saved.threshold;
+        rule.retrigger_s = saved.retrigger;
+        rule.near_enemies = saved.only_near;
+        g_loaded.flask.known[n] = true;
     }
     if (g_visible != nullptr) {
         *g_visible = g_loaded.visible;
@@ -414,7 +340,6 @@ void apply_all(ImGuiContext*, ImGuiSettingsHandler*) {
         g_sim->set_pause_config(g_loaded.pause);
         g_sim->set_activity_config(g_loaded.activity);
         g_sim->set_combat_config(g_loaded.combat);
-        g_sim->set_explore_config(g_loaded.explore);
     }
 }
 
@@ -440,7 +365,6 @@ void write_all(ImGuiContext*,
         s.pause = g_sim->pause_config();
         s.activity = g_sim->activity_config();
         s.combat = g_sim->combat_config();
-        s.explore = g_sim->explore_config();
     }
     buf->appendf("[%s][Config]\n", handler->TypeName);
     buf->appendf("Visible=%d\n", s.visible ? 1 : 0);
@@ -451,7 +375,6 @@ void write_all(ImGuiContext*,
     buf->appendf("PauseThreshold=%.4f\n", s.pause.threshold);
     buf->appendf("JitterSigma=%.4f\n", s.flask.jitter_sigma_s);
     buf->appendf("NearbyRange=%d\n", s.activity.nearby_grid_range);
-    buf->appendf("PoiDistance=%d\n", s.explore.poi_distance);
     buf->appendf("AttackSkill=%s\n", s.combat.attack_id.c_str());
     buf->appendf("PlayStyle=%d\n", static_cast<int>(s.combat.style));
     buf->appendf("HeavySkill=%s\n", s.combat.heavy_skill_id.c_str());

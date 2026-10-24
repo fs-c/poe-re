@@ -56,12 +56,12 @@ std::size_t keep_up_group(const FlaskAutoConfig& cfg, const FlaskBarSnapshot& fl
     return n;
 }
 
-} // namespace
-
 void apply_default(FlaskAutoRule& rule, const FlaskSlotSnapshot& slot) {
     rule = {};
     rule.mode = flask_auto_default(slot);
 }
+
+} // namespace
 
 bool FlaskAutomator::follow(FlaskAutoConfig& cfg, const FlaskBarSnapshot& bar) {
     std::array<std::int32_t, 5> now_id{};

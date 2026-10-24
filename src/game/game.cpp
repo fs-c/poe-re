@@ -1,5 +1,6 @@
 #include "game/game.hpp"
 #include "game/log.hpp"
+#include "game/pattern.hpp"
 #include "host/crash.hpp"
 
 #include <algorithm>
@@ -14,7 +15,6 @@
 namespace poe {
 namespace {
 
-#if defined(_MSC_VER)
 bool safe_copy_seh(const void* src, void* dst, std::size_t bytes) {
     __try {
         std::memcpy(dst, src, bytes);
@@ -30,12 +30,6 @@ bool safe_copy(const void* src, void* dst, std::size_t bytes) {
     crash_probe_leave();
     return ok;
 }
-#else
-bool safe_copy(const void* src, void* dst, std::size_t bytes) {
-    std::memcpy(dst, src, bytes);
-    return true;
-}
-#endif
 
 bool region_executable(const MEMORY_BASIC_INFORMATION& mbi) {
     if (mbi.State != MEM_COMMIT) {
@@ -53,16 +47,14 @@ struct InPlaceScan {
     const BytePattern* pattern;
     const std::uint8_t* data;
     std::size_t size;
-    std::size_t alignment;
     std::vector<std::size_t>* hits;
 };
 
 void in_place_scan_run(InPlaceScan* job) {
     *job->hits = job->pattern->find_all(
-        std::span<const std::uint8_t>(job->data, job->size), job->alignment);
+        std::span<const std::uint8_t>(job->data, job->size));
 }
 
-#if defined(_MSC_VER)
 int in_place_scan_seh(InPlaceScan* job) {
     __try {
         in_place_scan_run(job);
@@ -71,14 +63,36 @@ int in_place_scan_seh(InPlaceScan* job) {
         return 0;
     }
 }
-#else
-int in_place_scan_seh(InPlaceScan* job) {
-    in_place_scan_run(job);
-    return 1;
+
+bool printable_ascii(std::string_view s) {
+    if (s.empty()) {
+        return false;
+    }
+    for (unsigned char ch : s) {
+        if (ch < 32 || ch > 126) {
+            return false;
+        }
+    }
+    return true;
 }
-#endif
 
 }  // namespace
+
+std::string utf8_from_wide(std::wstring_view wide) {
+    if (wide.empty()) {
+        return {};
+    }
+    const int bytes = WideCharToMultiByte(CP_UTF8, 0, wide.data(),
+                                          static_cast<int>(wide.size()),
+                                          nullptr, 0, nullptr, nullptr);
+    if (bytes <= 0) {
+        return {};
+    }
+    std::string out(static_cast<std::size_t>(bytes), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()),
+                        out.data(), bytes, nullptr, nullptr);
+    return out;
+}
 
 void Game::collect_exec_regions() {
     exec_regions_.clear();
@@ -210,40 +224,74 @@ std::optional<std::wstring> Game::read_utf16(std::uintptr_t address,
     return out;
 }
 
+std::string Game::read_dat_string(std::uintptr_t address,
+                                  std::size_t max_chars) const {
+    const auto b0 = read<std::uint8_t>(address);
+    const auto b1 = read<std::uint8_t>(address + 1);
+    if (!b0 || *b0 == 0) {
+        return {};
+    }
+    if (b1 && *b1 == 0) {
+        const auto wide = read_utf16(address, max_chars);
+        if (!wide || wide->empty()) {
+            return {};
+        }
+        for (wchar_t ch : *wide) {
+            if (ch < 32 && ch != 9) {
+                return {};
+            }
+        }
+        return utf8_from_wide(*wide);
+    }
+    const auto ascii = read_ascii(address, max_chars);
+    if (!ascii || !printable_ascii(*ascii)) {
+        return {};
+    }
+    return *ascii;
+}
+
 bool Game::pointer_in_image(std::uintptr_t p) const {
     return p >= image_base_ && p < image_base_ + image_size_;
 }
 
-std::vector<std::uintptr_t> Game::find_pattern(
-    const BytePattern& pattern,
-    const std::vector<MemoryRegion>& regions,
-    std::size_t alignment,
-    const char* tag) const {
+std::optional<std::uintptr_t> Game::find_unique_code(std::string_view aob,
+                                                     const char* tag) const {
+    const auto hits = find_code(aob, tag);
+    if (hits.size() != 1) {
+        dbg("%s AOB hits=%zu", tag, hits.size());
+        return std::nullopt;
+    }
+    return hits[0];
+}
+
+std::vector<std::uintptr_t> Game::find_code(std::string_view aob,
+                                            const char* tag) const {
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<std::uintptr_t> hits;
-    if (pattern.empty()) {
+    const auto pattern = BytePattern::parse(aob);
+    if (!pattern) {
+        dbg("%s AOB parse failed", tag);
         return hits;
     }
 
     std::size_t scanned = 0;
     std::size_t seh_fail = 0;
-    for (const auto& region : regions) {
-        if (region.size < pattern.size()) {
+    for (const auto& region : exec_regions_) {
+        if (region.size < pattern->size()) {
             continue;
         }
         scanned += region.size;
         std::vector<std::size_t> local;
-        InPlaceScan job{&pattern,
+        InPlaceScan job{&*pattern,
                         reinterpret_cast<const std::uint8_t*>(region.start),
-                        region.size, alignment, &local};
+                        region.size, &local};
         crash_probe_enter();
         const int scan_ok = in_place_scan_seh(&job);
         crash_probe_leave();
         if (scan_ok == 0) {
             ++seh_fail;
-            dbg("find_pattern seh region=%p size=%zu tag=%s",
-                reinterpret_cast<void*>(region.start), region.size,
-                tag != nullptr ? tag : "?");
+            dbg("find_code seh region=%p size=%zu tag=%s",
+                reinterpret_cast<void*>(region.start), region.size, tag);
             continue;
         }
         hits.reserve(hits.size() + local.size());
@@ -255,10 +303,10 @@ std::vector<std::uintptr_t> Game::find_pattern(
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now() - t0)
                         .count();
-    dbg("find_pattern %s len=%zu regions=%zu scanned=%zu hits=%zu seh_fail=%zu "
+    dbg("find_code %s len=%zu regions=%zu scanned=%zu hits=%zu seh_fail=%zu "
         "%lldms",
-        tag != nullptr ? tag : "?", pattern.size(), regions.size(), scanned,
-        hits.size(), seh_fail, static_cast<long long>(ms));
+        tag, pattern->size(), exec_regions_.size(), scanned, hits.size(),
+        seh_fail, static_cast<long long>(ms));
     return hits;
 }
 
