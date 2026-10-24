@@ -460,6 +460,7 @@ PilotSnapshot Pilot::decide(const PilotConfig& cfg,
         waiting_attack_ = false;
         saw_attack_ = false;
         ignore_live_ = false;
+        looter_.reset();
         s.mode = "off";
         return s;
     }
@@ -548,7 +549,11 @@ PilotSnapshot Pilot::decide(const PilotConfig& cfg,
     // A swing in progress: moving would cancel it. A travel skill's action is
     // not one: the Mover finishes it along the route, clicking Move or
     // blinking out of its end.
-    if (!mover_.travelling() && attack_busy(*skills, now)) {
+    // Walking to an item to pick it up is no swing: a monster worth fighting
+    // still takes precedence.
+    const bool picking = skills->current_action != 0 &&
+                         skills->current_skill_id == off::kSkillIdInteract;
+    if (!mover_.travelling() && !picking && attack_busy(*skills, now)) {
         s.mode = "attack";
         s.note = "swinging";
         return s;
@@ -648,6 +653,21 @@ PilotSnapshot Pilot::decide(const PilotConfig& cfg,
                 }
             }
             s.note = "in range";
+            return s;
+        }
+    }
+
+    if (!mover_.travelling()) {
+        if (const auto item = looter_.tick(cfg.loot, activity, pos, picking, now)) {
+            actions.pick_up(game, player, item->id, item->grid_x, item->grid_y);
+            mover_.interrupted();
+            s.mode = "loot";
+            s.note = item->name;
+            return s;
+        }
+        if (!looter_.note().empty() && !looter_.stopped()) {
+            s.mode = "loot";
+            s.note = looter_.note();
             return s;
         }
     }

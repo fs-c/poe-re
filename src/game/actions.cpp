@@ -510,35 +510,54 @@ void Actions::move_to_grid(const Game& game,
                            std::int32_t grid_x,
                            std::int32_t grid_y,
                            const char* label) {
+    use_at_target(game, player, skill_key, 0, grid_x, grid_y,
+                  label != nullptr ? label : "move");
+}
+
+void Actions::pick_up(const Game& game,
+                      const PlayerSnapshot& player,
+                      std::int32_t entity_id,
+                      std::int32_t grid_x,
+                      std::int32_t grid_y) {
+    use_at_target(game, player, off::kSkillKeyInteract, entity_id, grid_x,
+                  grid_y, "pick up");
+}
+
+void Actions::use_at_target(const Game& game,
+                            const PlayerSnapshot& player,
+                            std::uint16_t skill_key,
+                            std::int32_t entity_id,
+                            std::int32_t grid_x,
+                            std::int32_t grid_y,
+                            const char* label) {
     UseSkillAtTargetFn fn = nullptr;
     {
         std::lock_guard<std::mutex> lock(mu_);
         fn = use_at_target_;
     }
     if (fn == nullptr) {
-        set_note("move skipped (no UseSkillAtTarget)");
+        set_note(std::string(label) + " skipped (no UseSkillAtTarget)");
         return;
     }
     if (skill_key == 0) {
-        set_note("move skipped (no Move skill)");
+        set_note(std::string(label) + " skipped (no skill key)");
         return;
     }
     if (const char* why = area_not_live(game, player.session)) {
-        set_note(std::string("move skipped (") + why + ")");
+        set_note(std::string(label) + " skipped (" + why + ")");
         return;
     }
     const std::int32_t grid[2] = {grid_x, grid_y};
     DWORD seh = 0;
     if (!invoke_skill_at_target(fn, reinterpret_cast<void*>(player.session),
-                                skill_key, 0, grid, 0, 0, &seh)) {
-        dbg("UseSkillAtTarget seh=%08X grid=%d,%d key=%u", seh, grid_x, grid_y,
-            skill_key);
+                                skill_key, entity_id, grid, 0, 0, &seh)) {
+        dbg("UseSkillAtTarget seh=%08X grid=%d,%d key=%u entity=%d", seh, grid_x,
+            grid_y, skill_key, entity_id);
         set_note("UseSkillAtTarget raised");
         return;
     }
     char buf[80];
-    std::snprintf(buf, sizeof(buf), "%s %d,%d",
-                  label != nullptr ? label : "move", grid_x, grid_y);
+    std::snprintf(buf, sizeof(buf), "%s %d,%d", label, grid_x, grid_y);
     set_note(buf);
 }
 

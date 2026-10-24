@@ -250,7 +250,6 @@ bool pick_skill(const char* label,
     }
     blob.push_back('\0');
 
-    ImGui::SetNextItemWidth(-1.0f);
     if (!ImGui::Combo(label, &current, blob.c_str())) {
         return false;
     }
@@ -263,9 +262,9 @@ void draw_pilot_controls(const std::optional<poe::SkillsSnapshot>& skills,
                          poe::sim::Sim& sim) {
     auto cfg = sim.pilot_config();
     bool changed = false;
-    changed |= pick_skill("Main attack", skills, cfg.attack_id);
+    ImGui::SeparatorText("Combat");
+    changed |= pick_skill("Attack skill", skills, cfg.attack_id);
     float range_world = poe::sim::attack_range_world(cfg.range_cells);
-    ImGui::SetNextItemWidth(-1.0f);
     if (ImGui::SliderFloat("Range", &range_world,
                            poe::sim::kAttackRangeWorldMin,
                            poe::sim::kAttackRangeWorldMax, "%.0f")) {
@@ -277,7 +276,6 @@ void draw_pilot_controls(const std::optional<poe::SkillsSnapshot>& skills,
             "World units, same scale as a skill's range. Attacks go out within "
             "it; staying by a target keeps inside it.");
     }
-    ImGui::SetNextItemWidth(-1.0f);
     changed |= ImGui::SliderFloat("Attack pause", &cfg.attack_pause_s,
                                   poe::sim::kAttackPauseMin,
                                   poe::sim::kAttackPauseMax, "%.2f s",
@@ -288,7 +286,6 @@ void draw_pilot_controls(const std::optional<poe::SkillsSnapshot>& skills,
             "triggers other skills (spellslinger). Staying by a target strafes "
             "in the time between.");
     }
-    ImGui::SetNextItemWidth(-1.0f);
     changed |= ImGui::SliderFloat("DPS window", &cfg.dps_window_s,
                                   poe::sim::kDpsWindowMin,
                                   poe::sim::kDpsWindowMax, "%.1f s",
@@ -302,6 +299,7 @@ void draw_pilot_controls(const std::optional<poe::SkillsSnapshot>& skills,
             "the first hit.");
     }
 
+    ImGui::SeparatorText("Targets");
     if (ImGui::BeginTable("rarity_rules", 3, ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("Rarity", ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableSetupColumn("Policy");
@@ -340,8 +338,8 @@ void draw_pilot_controls(const std::optional<poe::SkillsSnapshot>& skills,
 
     float space = cfg.danger_space * 100.0f;
     float leave = cfg.danger_leave * 100.0f;
-    ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::SliderFloat("Keep distance at", &space,
+    ImGui::SeparatorText("Danger (damage taken per second)");
+    if (ImGui::SliderFloat("Keep away", &space,
                            poe::sim::kDangerMin * 100.0f,
                            poe::sim::kDangerMax * 100.0f, "%.0f%%/s")) {
         cfg.danger_space = space / 100.0f;
@@ -353,8 +351,7 @@ void draw_pilot_controls(const std::optional<poe::SkillsSnapshot>& skills,
             "From here stays keep further out, budgets halve, and travel "
             "skills are not cast through monsters.");
     }
-    ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::SliderFloat("Leave at", &leave, poe::sim::kDangerMin * 100.0f,
+    if (ImGui::SliderFloat("Flee", &leave, poe::sim::kDangerMin * 100.0f,
                            poe::sim::kDangerMax * 100.0f, "%.0f%%/s")) {
         cfg.danger_leave = leave / 100.0f;
         changed = true;
@@ -363,6 +360,80 @@ void draw_pilot_controls(const std::optional<poe::SkillsSnapshot>& skills,
         ImGui::SetTooltip(
             "From here auto-play stops attacking and gets away from the "
             "monsters.");
+    }
+    if (changed) {
+        sim.set_pilot_config(cfg);
+        mark_settings_dirty();
+    }
+}
+
+void draw_loot_controls(poe::sim::Sim& sim) {
+    if (!ImGui::CollapsingHeader("Looting")) {
+        return;
+    }
+    auto cfg = sim.pilot_config();
+    bool changed = ImGui::Checkbox("Pick up loot", &cfg.loot.enabled);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Left-clicks wanted items on the ground when there is nothing to "
+            "fight, nearest first. Two pickups in a row that fail (inventory "
+            "full, item out of reach) stop looting until auto-play is started "
+            "again.");
+    }
+    changed |= ImGui::SliderInt("Pickup range", &cfg.loot.range_cells,
+                                poe::sim::kLootRangeMin,
+                                poe::sim::kLootRangeMax, "%d cells");
+    ImGui::TextDisabled(
+        "An item is picked up when a row matches it: name and metadata both "
+        "(empty is anything, * and ? wildcards, e.g. *Chaos Orb*) and its "
+        "rarity at least the one set. No rows, nothing is picked up.");
+    int remove = -1;
+    if (ImGui::BeginTable("loot_rules", 4, ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("Name");
+        ImGui::TableSetupColumn("Metadata");
+        ImGui::TableSetupColumn("Rarity", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableHeadersRow();
+        const auto text_cell = [&](const char* id, const char* hint,
+                                   std::string& value) {
+            char buf[128];
+            std::snprintf(buf, sizeof(buf), "%s", value.c_str());
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::InputTextWithHint(id, hint, buf, sizeof(buf))) {
+                value = buf;
+                return true;
+            }
+            return false;
+        };
+        for (std::size_t i = 0; i < cfg.loot.rules.size(); ++i) {
+            auto& rule = cfg.loot.rules[i];
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            changed |= text_cell("##name", "*Chaos Orb*", rule.name);
+            ImGui::TableNextColumn();
+            changed |= text_cell("##path", "*Currency*", rule.path);
+            ImGui::TableNextColumn();
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+            changed |= ImGui::Combo("##rarity", &rule.min_rarity,
+                                    "Normal Magic Rare Unique ");
+            ImGui::TableNextColumn();
+            if (ImGui::SmallButton("x")) {
+                remove = static_cast<int>(i);
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    if (remove >= 0) {
+        cfg.loot.rules.erase(cfg.loot.rules.begin() + remove);
+        changed = true;
+    }
+    if (cfg.loot.rules.size() < static_cast<std::size_t>(poe::sim::kMaxLootRules) &&
+        ImGui::Button("Add row")) {
+        // A new row is picky: rare items and up, until narrowed down.
+        cfg.loot.rules.push_back({"", "", 2});
+        changed = true;
     }
     if (changed) {
         sim.set_pilot_config(cfg);
@@ -404,92 +475,95 @@ void draw_auto_play(const poe::sim::ExploreSnapshot& explore,
             "tracked monsters (red kill, orange on the way, grey given up) and "
             "the route ahead.");
     }
-    if (explore.stop_total > 0) {
-        ImGui::TextDisabled("stop %d of %d · %d left · %d cells open",
-                            explore.stop_current, explore.stop_total,
-                            explore.stops_left, explore.open_left);
-        ImGui::TextDisabled("tour %d (%s)%s", explore.tour,
-                            explore.tour_reason.c_str(),
-                            explore.stuck > 0 ? " · stuck" : "");
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip(
-                "The order of the stops is fixed when the tour is planned (a "
-                "short walk through all of them). It is planned again only "
-                "when auto-play is started or the walk grid changes (a door "
-                "opened). Stops whose cells were seen on the way are dropped "
-                "from it, not reordered.");
-        }
-        if (explore.leg_left > 0.0f) {
-            ImGui::TextDisabled("leg: %.0f cells to go · stuck %d/3",
-                                explore.leg_left, explore.stuck);
-        }
-    }
-    if (explore.running) {
-        ImGui::TextDisabled("%s%s%s", pilot.mode.c_str(),
-                            pilot.note.empty() ? "" : " · ", pilot.note.c_str());
-        if (pilot.has_focus) {
-            if (pilot.focus_budget_s > 0.0f && pilot.focus_elapsed_s >= 0.0f) {
-                ImGui::TextDisabled("target #%d · budget %.1f/%.0fs",
-                                    pilot.focus_id, pilot.focus_elapsed_s,
-                                    pilot.focus_budget_s);
-            } else {
-                ImGui::TextDisabled("target #%d", pilot.focus_id);
+    if (ImGui::CollapsingHeader("Debug")) {
+        if (explore.stop_total > 0) {
+            ImGui::TextDisabled("stop %d of %d · %d left · %d cells open",
+                                explore.stop_current, explore.stop_total,
+                                explore.stops_left, explore.open_left);
+            ImGui::TextDisabled("tour %d (%s)%s", explore.tour,
+                                explore.tour_reason.c_str(),
+                                explore.stuck > 0 ? " · stuck" : "");
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip(
+                    "The order of the stops is fixed when the tour is planned (a "
+                    "short walk through all of them). It is planned again only "
+                    "when auto-play is started or the walk grid changes (a door "
+                    "opened). Stops whose cells were seen on the way are dropped "
+                    "from it, not reordered.");
             }
-            if (pilot.focus_eta_s >= 0.0f && pilot.focus_eta_s < 1e5f) {
-                ImGui::TextDisabled("target %s · %.0f%% · %.1fs to go",
-                                    poe::sim::kRarityNames[pilot.focus_rarity],
-                                    pilot.focus_life * 100.0f,
-                                    pilot.focus_eta_s);
-            } else {
-                ImGui::TextDisabled("target %s · %.0f%%",
-                                    poe::sim::kRarityNames[pilot.focus_rarity],
-                                    pilot.focus_life * 100.0f);
+            if (explore.leg_left > 0.0f) {
+                ImGui::TextDisabled("leg: %.0f cells to go · stuck %d/3",
+                                    explore.leg_left, explore.stuck);
             }
         }
-    }
-    ImGui::TextDisabled("damage taken %.0f%%/s · dps %.0f", pilot.danger * 100.0f,
-                        pilot.dps);
-    if (explore.running) {
-        ImGui::TextDisabled("attack %s · blink %s · travel %s%s",
-                            pilot.attack_ready ? "ready" : "waiting",
-                            pilot.model.blink.usable
-                                ? (pilot.blink_ready ? "ready" : "cooldown")
-                                : "off",
-                            pilot.model.travel.usable
-                                ? (pilot.travel_ready ? "ready" : "cooldown")
-                                : "off",
-                            pilot.travelling ? " · travelling" : "");
-        int kill = 0;
-        int way = 0;
-        int gave_up = 0;
-        for (const auto& t : pilot.tracks) {
-            if (t.gave_up) {
-                ++gave_up;
-            } else if (t.policy == poe::sim::TargetPolicy::Kill) {
-                ++kill;
-            } else if (t.policy == poe::sim::TargetPolicy::OnTheWay) {
-                ++way;
+        if (explore.running) {
+            ImGui::TextDisabled("%s%s%s", pilot.mode.c_str(),
+                                pilot.note.empty() ? "" : " · ", pilot.note.c_str());
+            if (pilot.has_focus) {
+                if (pilot.focus_budget_s > 0.0f && pilot.focus_elapsed_s >= 0.0f) {
+                    ImGui::TextDisabled("target #%d · budget %.1f/%.0fs",
+                                        pilot.focus_id, pilot.focus_elapsed_s,
+                                        pilot.focus_budget_s);
+                } else {
+                    ImGui::TextDisabled("target #%d", pilot.focus_id);
+                }
+                if (pilot.focus_eta_s >= 0.0f && pilot.focus_eta_s < 1e5f) {
+                    ImGui::TextDisabled("target %s · %.0f%% · %.1fs to go",
+                                        poe::sim::kRarityNames[pilot.focus_rarity],
+                                        pilot.focus_life * 100.0f,
+                                        pilot.focus_eta_s);
+                } else {
+                    ImGui::TextDisabled("target %s · %.0f%%",
+                                        poe::sim::kRarityNames[pilot.focus_rarity],
+                                        pilot.focus_life * 100.0f);
+                }
             }
         }
-        ImGui::TextDisabled("tracking %d to kill · %d on the way · %d given up",
-                            kill, way, gave_up);
-    }
-    ImGui::TextDisabled("walk %.0f · travel %s · blink %s cells/s",
-                        pilot.model.walk.speed,
-                        pilot.model.travel.usable ? "on" : "off",
-                        pilot.model.blink.usable ? "on" : "off");
-    if (ImGui::IsItemHovered() && pilot.model.travel.usable) {
-        ImGui::SetTooltip("Travel %.0f cells/s, reach %.0f. Blink reach %.0f, "
-                          "every %.1fs.",
-                          pilot.model.travel.speed, pilot.model.travel.reach,
-                          pilot.model.blink.reach, pilot.model.blink.cooldown_s);
+        ImGui::TextDisabled("damage taken %.0f%%/s · dps %.0f", pilot.danger * 100.0f,
+                            pilot.dps);
+        if (explore.running) {
+            ImGui::TextDisabled("attack %s · blink %s · travel %s%s",
+                                pilot.attack_ready ? "ready" : "waiting",
+                                pilot.model.blink.usable
+                                    ? (pilot.blink_ready ? "ready" : "cooldown")
+                                    : "off",
+                                pilot.model.travel.usable
+                                    ? (pilot.travel_ready ? "ready" : "cooldown")
+                                    : "off",
+                                pilot.travelling ? " · travelling" : "");
+            int kill = 0;
+            int way = 0;
+            int gave_up = 0;
+            for (const auto& t : pilot.tracks) {
+                if (t.gave_up) {
+                    ++gave_up;
+                } else if (t.policy == poe::sim::TargetPolicy::Kill) {
+                    ++kill;
+                } else if (t.policy == poe::sim::TargetPolicy::OnTheWay) {
+                    ++way;
+                }
+            }
+            ImGui::TextDisabled("tracking %d to kill · %d on the way · %d given up",
+                                kill, way, gave_up);
+        }
+        ImGui::TextDisabled("walk %.0f · travel %s · blink %s cells/s",
+                            pilot.model.walk.speed,
+                            pilot.model.travel.usable ? "on" : "off",
+                            pilot.model.blink.usable ? "on" : "off");
+        if (ImGui::IsItemHovered() && pilot.model.travel.usable) {
+            ImGui::SetTooltip("Travel %.0f cells/s, reach %.0f. Blink reach %.0f, "
+                              "every %.1fs.",
+                              pilot.model.travel.speed, pilot.model.travel.reach,
+                              pilot.model.blink.reach, pilot.model.blink.cooldown_s);
+        }
     }
 
     if (ImGui::CollapsingHeader("Configuration",
                                 ImGuiTreeNodeFlags_DefaultOpen)) {
         auto cfg = sim.explore_config();
-        ImGui::SetNextItemWidth(-1.0f);
-        if (ImGui::SliderInt("Explore radius", &cfg.radius,
+        ImGui::PushItemWidth(-ImGui::GetFontSize() * 7.0f);
+        ImGui::SeparatorText("Exploration");
+        if (ImGui::SliderInt("Radius", &cfg.radius,
                              poe::sim::kExploreRadiusMin,
                              poe::sim::kExploreRadiusMax)) {
             sim.set_explore_config(cfg);
@@ -500,8 +574,7 @@ void draw_auto_play(const poe::sim::ExploreSnapshot& explore,
                 "Location cells around you that count as explored (23 per "
                 "tile). Applies from the next start.");
         }
-        ImGui::SetNextItemWidth(-1.0f);
-        if (ImGui::SliderFloat("Manual pause", &cfg.manual_pause_s,
+        if (ImGui::SliderFloat("Input pause", &cfg.manual_pause_s,
                                poe::sim::kManualPauseMin,
                                poe::sim::kManualPauseMax, "%.1f s")) {
             sim.set_explore_config(cfg);
@@ -512,7 +585,8 @@ void draw_auto_play(const poe::sim::ExploreSnapshot& explore,
                 "A click or key press in the game hands control to you. "
                 "Auto-play waits this long after your last input.");
         }
-        if (pick_skill("Travel skill", skills, cfg.travel_id,
+        ImGui::SeparatorText("Movement");
+        if (pick_skill("Travel", skills, cfg.travel_id,
                        [](const poe::SkillSnapshot& s) { return s.travel; })) {
             sim.set_explore_config(cfg);
             mark_settings_dirty();
@@ -523,7 +597,7 @@ void draw_auto_play(const poe::sim::ExploreSnapshot& explore,
                 "instead of walking along long straight stretches, and the "
                 "route is planned with it.");
         }
-        if (pick_skill("Blink skill", skills, cfg.blink_id,
+        if (pick_skill("Blink", skills, cfg.blink_id,
                        [](const poe::SkillSnapshot& s) { return s.blink; })) {
             sim.set_explore_config(cfg);
             mark_settings_dirty();
@@ -534,6 +608,8 @@ void draw_auto_play(const poe::sim::ExploreSnapshot& explore,
                 "ready, also as the travel skill ends to skip its recovery.");
         }
         draw_pilot_controls(skills, sim);
+        draw_loot_controls(sim);
+        ImGui::PopItemWidth();
     }
 }
 

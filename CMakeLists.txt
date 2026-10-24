@@ -66,6 +66,7 @@ set(POE_INPROC_SOURCES
     src/sim/skill_auto.cpp
     src/sim/explore_plan.cpp
     src/sim/explore.cpp
+    src/sim/loot.cpp
     src/sim/mover.cpp
     src/sim/pilot.cpp
     src/sim/sim.cpp

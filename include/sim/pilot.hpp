@@ -3,6 +3,7 @@
 #include "game/activity.hpp"
 #include "game/offsets.hpp"
 #include "sim/explore.hpp"
+#include "sim/loot.hpp"
 #include "sim/mover.hpp"
 
 #include <array>
@@ -111,6 +112,7 @@ struct PilotConfig {
     // Keep more distance from at this much incoming damage, leave at this.
     float danger_space = 0.08f;
     float danger_leave = 0.25f;
+    LootConfig loot;
 };
 
 // Why the Pilot is not acting this tick.
@@ -165,6 +167,7 @@ struct PilotSnapshot {
 //   attack  the focus is in range and an attack may go out
 //   stay    a Kill focus not hit yet, or one that would be left behind: stand in range of it, in the
 //           time between attacks strafing round it (never delaying one)
+//   loot    a wanted item on the ground within reach is picked up
 //   route   on along the route, with the movement skills
 // At danger_space a stay keeps further out, budgets halve, and travel skills
 // are not cast through monsters.
@@ -251,6 +254,7 @@ class Pilot {
                                GridPoint aim) const;
 
     Mover mover_;
+    Looter looter_;
     std::unordered_map<std::int32_t, Track> tracks_;
     std::int32_t focus_ = 0;
     std::int32_t logged_focus_ = 0;

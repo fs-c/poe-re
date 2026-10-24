@@ -105,6 +105,7 @@ void* read_open(ImGuiContext*, ImGuiSettingsHandler*, const char* name) {
     g_saved_skills = {};
     g_saved_flasks = {};
     g_loaded.flask = {};
+    g_loaded.pilot.loot.rules.clear();
     return &g_loaded;
 }
 
@@ -212,6 +213,35 @@ void read_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
     }
     if (parse_float(value_after(line, "DangerLeave"), &f)) {
         g_loaded.pilot.danger_leave = f;
+        return;
+    }
+    if (parse_int(value_after(line, "LootEnabled"), &v)) {
+        g_loaded.pilot.loot.enabled = v != 0;
+        return;
+    }
+    if (parse_int(value_after(line, "LootRange"), &v)) {
+        g_loaded.pilot.loot.range_cells = v;
+        return;
+    }
+    if (std::strncmp(line, "Loot", 4) == 0) {
+        char* idx_end = nullptr;
+        const long idx = std::strtol(line + 4, &idx_end, 10);
+        if (idx_end == line + 4 || idx < 0 || idx >= sim::kMaxLootRules) {
+            return;
+        }
+        auto& rules = g_loaded.pilot.loot.rules;
+        if (rules.size() <= static_cast<std::size_t>(idx)) {
+            rules.resize(static_cast<std::size_t>(idx) + 1);
+        }
+        auto& rule = rules[static_cast<std::size_t>(idx)];
+        if (std::strncmp(idx_end, "Name=", 5) == 0) {
+            rule.name = trimmed(idx_end + 5);
+        } else if (std::strncmp(idx_end, "Path=", 5) == 0) {
+            rule.path = trimmed(idx_end + 5);
+        } else if (std::strncmp(idx_end, "Rarity=", 7) == 0 &&
+                   parse_int(idx_end + 7, &v)) {
+            rule.min_rarity = v;
+        }
         return;
     }
     if (std::strncmp(line, "Rarity", 6) == 0) {

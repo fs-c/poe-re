@@ -20,8 +20,8 @@ struct GroundItem {
     std::int32_t grid_x = 0;
     std::int32_t grid_y = 0;
     std::string name;
-    // Mods rarity: 1 Normal, 2 Magic, 3 Rare, 4 Unique (3 and 4 unconfirmed).
-    std::int32_t rarity = 0;
+    // 0 Normal, 1 Magic, 2 Rare, 3 Unique; -1 when unreadable.
+    std::int32_t rarity = -1;
     // Item metadata path, e.g. "Metadata/Items/Armours/BodyArmours/BodyStrInt7".
     std::string path;
 };

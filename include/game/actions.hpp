@@ -60,6 +60,13 @@ class Actions {
                       std::int32_t grid_x,
                       std::int32_t grid_y,
                       const char* label = "move");
+    // Left click on a ground item: walk to it and pick it up (Interact on the
+    // WorldItem entity `entity_id`).
+    void pick_up(const Game& game,
+                 const PlayerSnapshot& player,
+                 std::int32_t entity_id,
+                 std::int32_t grid_x,
+                 std::int32_t grid_y);
     void open_pause(const Game& game, const PlayerSnapshot& player);
 
     [[nodiscard]] bool ready() const;
@@ -67,6 +74,13 @@ class Actions {
 
    private:
     void set_note(std::string text);
+    void use_at_target(const Game& game,
+                       const PlayerSnapshot& player,
+                       std::uint16_t skill_key,
+                       std::int32_t entity_id,
+                       std::int32_t grid_x,
+                       std::int32_t grid_y,
+                       const char* label);
 
     UseFlaskSlotFn use_flask_ = nullptr;
     PopGameStateFn pop_state_ = nullptr;

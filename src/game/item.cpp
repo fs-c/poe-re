@@ -61,13 +61,13 @@ std::string read_item_type_name(const Game& game, std::uintptr_t base) {
 
 const char* item_rarity_name(std::int32_t rarity) {
     switch (rarity) {
-        case 1:
+        case 0:
             return "Normal";
-        case 2:
+        case 1:
             return "Magic";
-        case 3:
+        case 2:
             return "Rare";
-        case 4:
+        case 3:
             return "Unique";
         default:
             return "?";
@@ -87,13 +87,16 @@ std::optional<GroundItem> read_ground_item(const Game& game,
     }
     const auto comps = read_components(game, *handle);
     const auto mods = comps.get(Component::Mods);
-    const auto rarity =
-        mods != 0 ? game.read<std::int32_t>(mods + off::kModsRarity)
-                  : std::nullopt;
+    // Currency and the like have no Mods component and are Normal.
+    const auto rarity = mods != 0
+                            ? game.read<std::int32_t>(mods + off::kModsRarity)
+                            : std::optional<std::int32_t>(0);
 
     GroundItem item;
     item.name = read_item_type_name(game, comps.get(Component::Base));
-    item.rarity = rarity.value_or(0);
+    if (rarity && *rarity >= 0 && *rarity <= 3) {
+        item.rarity = *rarity;
+    }
     if (const auto path = read_entity_path(game, handle->address)) {
         item.path = utf8_from_wide(*path);
     }

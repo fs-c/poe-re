@@ -60,6 +60,7 @@ OBJECT_REF_GAME_OBJECT = 0x28
 GAME_OBJECT_COMPONENTS = 0x28
 GAME_OBJECT_LOCATION = 0x98
 GAME_OBJECT_ID = 0x88
+SESSION_INVENTORY_CACHE = 0xC890
 GAME_OBJECT_FLAGS = 0x8C  # bit 0: position unset
 ENTITY_DETAILS = 0x08  # -> details; std::wstring metadata path at +0x08
 
@@ -779,6 +780,62 @@ def cmd_watch(p: Poe, args) -> None:
         print(row)
 
 
+def cmd_actions(p: Poe, args) -> None:
+    """Log every player action while you act in game: skill, target, and the
+    counts of ground items and main-inventory items (a pickup, or a re-drop
+    when the inventory is full)."""
+    h = p.player_handle()
+    actor = p.component(h, "Actor")
+
+    def ground() -> int:
+        n = 0
+        for _, e in p.entities(sleeping=False):
+            if p.entity_path(e) == "Metadata/MiscellaneousObjects/WorldItem":
+                n += 1
+        return n
+
+    def inventory() -> str:
+        """Item count per inventory type (Inventories.dat id), non-empty only."""
+        cache = p.session() + SESSION_INVENTORY_CACHE
+        begin, end = p.ptr(cache + 0x168), p.ptr(cache + 0x170)
+        out = []
+        for i in range(max(0, (end - begin) // 0x18)):
+            inv = p.ptr(begin + i * 0x18 + 8)
+            n = (p.u64(inv + 0x190) or 0) if inv else 0
+            if n:
+                out.append(f"{p.u32(inv + 0x144)}:{n}")
+        return " ".join(out)
+
+    t0 = time.perf_counter()
+    last, counts, next_count = None, None, 0.0
+    print(f"watching {args.seconds:.0f}s: act in game now", flush=True)
+    while (t := time.perf_counter() - t0) < args.seconds:
+        cur = p.ptr(actor + ACTOR_CURRENT_ACTION)
+        if cur != last:
+            last = cur
+            if cur:
+                skill = p.ptr(cur + ACTION_SKILL)
+                key = p.u16(skill + SKILL_FLAGS) if skill else None
+                sid = p.i16(cur + ACTION_SKILL_ID)
+                print(f"{t:7.2f}s action {cur:#x} skill id {sid & 0xFFFF:#06x} key "
+                      f"{'-' if key is None else f'{key:#06x}'}", flush=True)
+                words = [p.u64(cur + o) or 0 for o in range(0x100, 0x160, 8)]
+                print("         +0x100.. " + " ".join(f"{w:x}" for w in words), flush=True)
+                target = words[(0x128 - 0x100) // 8]
+                if target >= 0x10000 and p.entity_path(target):
+                    print(f"         target {p.entity_path(target)} id "
+                          f"{p.u32(target + GAME_OBJECT_ID)}", flush=True)
+            else:
+                print(f"{t:7.2f}s action ended", flush=True)
+        if t >= next_count:
+            next_count = t + 0.25
+            now = (ground(), inventory())
+            if now != counts:
+                counts = now
+                print(f"{t:7.2f}s ground items {now[0]}  inventories {now[1]}", flush=True)
+        time.sleep(0.005)
+
+
 def cmd_monsters(p: Poe, args) -> None:
     for m in p.monsters(args.radius):
         print(f"{m['dist']:6.1f} id {m['id_handle']}/{m['id_object']} rarity {m['rarity']} "
@@ -843,6 +900,10 @@ def main() -> None:
     w.add_argument("--log", action="store_true", help="print the overlay's debug lines")
     w.add_argument("--grep", help="only debug lines containing this")
     w.set_defaults(fn=cmd_watch)
+    a = sub.add_parser("actions")
+    a.add_argument("seconds", type=float, nargs="?", default=60.0)
+    a.set_defaults(fn=cmd_actions)
+
     m = sub.add_parser("monsters")
     m.add_argument("radius", type=int, nargs="?", default=200)
     m.set_defaults(fn=cmd_monsters)

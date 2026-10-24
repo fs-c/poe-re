@@ -250,8 +250,9 @@ inline constexpr std::uint32_t kModsDisplayName = 0x38;
 inline constexpr std::uint32_t kModsDisplayNameSize = 0x50;
 inline constexpr std::uint32_t kModsDisplayNameCap = 0x58;
 
-// Mods rarity, int32. Confirmed live: 1 on normal items (flasks, charts), 2 on
-// magic ones. 3 and 4 (Rare, Unique) are assumed, not yet seen.
+// Mods rarity, int32, 0 Normal, 1 Magic, 2 Rare, 3 Unique (like
+// ObjectMagicProperties). Live values seen so far are 0, 1 and 2 only; Unique
+// is assumed. Items without a Mods component (currency) are Normal.
 inline constexpr std::uint32_t kModsRarity = 0xB4;
 
 // WorldItem component, on the ground entity Metadata/MiscellaneousObjects/
@@ -351,6 +352,12 @@ inline constexpr std::uint32_t kSkillUsable = 0xB0;  // uint8, non-zero if grant
 // Usable for input if +0xB0 != 0 && +0xB1 == 0 (Actor_RefreshSkillUsable).
 inline constexpr std::uint32_t kSkillInUse = 0xB1;
 inline constexpr std::int16_t kSkillIdMove = 0x2909;
+// Interact: the action a left click on a ground item (or a door, chest) runs.
+// Observed live (poe_mem actions): SkillId 0xC266, Skill+0x40 key 0x0266, no
+// entry in the skill list. Action+0x128 is the target entity handle, +0x130
+// its grid. Session_UseSkillAtTarget takes the key and the entity id.
+inline constexpr std::int16_t kSkillIdInteract = static_cast<std::int16_t>(0xC266);
+inline constexpr std::uint16_t kSkillKeyInteract = 0x0266;
 // Granted skill that appears above the skill bar once mines are placed.
 // DetonateMinesButton_OnAction (0x1401e1030) matches this id, then
 // QueueSkill action kDetonateMinesAction.

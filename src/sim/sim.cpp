@@ -169,6 +169,14 @@ void Sim::set_pilot_config(PilotConfig cfg) {
         rule.policy = target_policy_from_int(static_cast<int>(rule.policy));
         rule.budget_s = std::clamp(rule.budget_s, 0.0f, kBudgetMax);
     }
+    cfg.loot.range_cells =
+        std::clamp(cfg.loot.range_cells, kLootRangeMin, kLootRangeMax);
+    for (auto& rule : cfg.loot.rules) {
+        rule.min_rarity = std::clamp(rule.min_rarity, 0, 3);
+    }
+    if (cfg.loot.rules.size() > static_cast<std::size_t>(kMaxLootRules)) {
+        cfg.loot.rules.resize(static_cast<std::size_t>(kMaxLootRules));
+    }
     cfg.danger_space = std::clamp(cfg.danger_space, kDangerMin, kDangerMax);
     cfg.danger_leave =
         std::clamp(cfg.danger_leave, cfg.danger_space, kDangerMax);
