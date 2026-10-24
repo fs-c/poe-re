@@ -1,5 +1,6 @@
 #include "sim/explore_plan.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -50,17 +51,18 @@ NavGrid nav_of(const Map& map) {
     return NavGrid::build(map.w, map.h, &map_open, &map);
 }
 
-// Every step is to an adjacent open nav cell, and so stays on floor.
+// Every point is a node's, and each next node is linked to the one before,
+// so the walk stays on floor.
 bool path_valid(const NavGrid& nav, const std::vector<GridPoint>& path) {
+    int links[NavGrid::kMaxLinks];
     for (std::size_t i = 0; i < path.size(); ++i) {
-        if (!nav.open(path[i])) {
+        const int node = nav.node_at(path[i]);
+        if (node < 0 || nav.node_point(node) != path[i]) {
             return false;
         }
         if (i > 0) {
-            const int dx = path[i].x - path[i - 1].x;
-            const int dy = path[i].y - path[i - 1].y;
-            if (std::abs(dx) > 1 || std::abs(dy) > 1 ||
-                !nav.can_step(path[i - 1], dx, dy)) {
+            const int k = nav.links(nav.node_at(path[i - 1]), links);
+            if (std::find(links, links + k, node) == links + k) {
                 return false;
             }
         }
@@ -75,12 +77,12 @@ struct Walk {
 };
 
 // Walk the tour like the runtime does: a leg per stop, stamping coverage on
-// every nav cell, skipping stops whose targets are already covered.
+// every path point, skipping stops whose targets are already covered.
 Walk walk_tour(const NavGrid& nav, Coverage& coverage, const Tour& tour,
-               GridPoint start_nav, int radius) {
+               GridPoint start, int radius) {
     Walk walk;
-    GridPoint at = start_nav;
-    coverage.stamp(fine_from_nav(at), radius);
+    GridPoint at = start;
+    coverage.stamp(at, radius);
     for (const auto& stop : tour.stops) {
         bool live = false;
         for (const int t : stop.targets) {
@@ -89,16 +91,15 @@ Walk walk_tour(const NavGrid& nav, Coverage& coverage, const Tour& tour,
         if (!live) {
             continue;
         }
-        const auto path = find_path(nav, at, stop.nav);
+        const auto path = find_path(nav, at, stop.at);
         if (path.empty() || !path_valid(nav, path)) {
             walk.ok = false;
             return walk;
         }
         for (std::size_t i = 1; i < path.size(); ++i) {
             walk.length += std::hypot(path[i].x - path[i - 1].x,
-                                      path[i].y - path[i - 1].y) *
-                           kNavBlock;
-            coverage.stamp(fine_from_nav(path[i]), radius);
+                                      path[i].y - path[i - 1].y);
+            coverage.stamp(path[i], radius);
         }
         at = path.back();
         ++walk.stops;
@@ -118,8 +119,8 @@ int uncovered_reachable(const Coverage& coverage, const Tour& tour) {
 }
 
 // Plans, walks, and checks that everything reachable ends up covered.
-Walk explore(const char* name, const Map& map, GridPoint start_fine,
-             int radius, Coverage* coverage_out = nullptr) {
+Walk explore(const char* name, const Map& map, GridPoint start, int radius,
+             Coverage* coverage_out = nullptr) {
     const auto b0 = std::chrono::steady_clock::now();
     const NavGrid nav = nav_of(map);
     const auto build_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -131,8 +132,7 @@ Walk explore(const char* name, const Map& map, GridPoint start_fine,
         coverage = *coverage_out;
     }
     const auto t0 = std::chrono::steady_clock::now();
-    const auto tour =
-        plan_tour(nav, coverage, nav_from_fine(start_fine), radius);
+    const auto tour = plan_tour(nav, coverage, start, radius);
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now() - t0)
                         .count();
@@ -140,16 +140,16 @@ Walk explore(const char* name, const Map& map, GridPoint start_fine,
     if (!tour) {
         return {false, 0.0, 0};
     }
-    const Walk walk =
-        walk_tour(nav, coverage, *tour, nav_from_fine(start_fine), radius);
+    const Walk walk = walk_tour(nav, coverage, *tour, start, radius);
     check(walk.ok, std::string(name) + ": every leg walkable");
     const int left = uncovered_reachable(coverage, *tour);
     check(left == 0, std::string(name) + ": fully covered (" +
                          std::to_string(left) + " left)");
-    std::printf("%-14s %4zu stops  %3d walked  %8.0f cells  nav %4lldms  "
-                "plan %4lldms\n",
-                name, tour->stops.size(), walk.stops, walk.length,
-                static_cast<long long>(build_ms), static_cast<long long>(ms));
+    std::printf(
+        "%-14s %4zu stops  %3d walked  %8.0f cells  nav %4lldms  "
+        "plan %4lldms\n",
+        name, tour->stops.size(), walk.stops, walk.length,
+        static_cast<long long>(build_ms), static_cast<long long>(ms));
     if (coverage_out != nullptr) {
         *coverage_out = coverage;
     }
@@ -162,19 +162,20 @@ void test_line_and_path() {
     map.fill(196, 0, 204, 200, false);  // wall
     map.fill(196, 160, 204, 180, true);  // door near the bottom
     const NavGrid nav = nav_of(map);
-    check(!nav.line_open({10, 10}, {90, 10}), "line: wall blocks");
-    check(nav.line_open({10, 10}, {40, 30}), "line: open floor");
-    const auto path = find_path(nav, {10, 10}, {90, 10});
+    check(!nav.line_open({40, 40}, {360, 40}), "line: wall blocks");
+    check(nav.line_open({40, 40}, {160, 120}), "line: open floor");
+    const auto path = find_path(nav, {40, 40}, {360, 40});
     check(!path.empty() && path_valid(nav, path), "path: through the door");
     bool via_door = false;
     for (const auto& p : path) {
-        via_door = via_door || (p.x == 50 && p.y >= 40 && p.y < 45);
+        via_door =
+            via_door || (p.x >= 196 && p.x < 204 && p.y >= 160 && p.y < 180);
     }
     check(via_door, "path: uses the door");
     // The walk keeps off walls when there is room.
     int hugging = 0;
     for (const auto& p : path) {
-        hugging += nav.clearance(p) == 1 ? 1 : 0;
+        hugging += nav.clearance(p) <= 1 ? 1 : 0;
     }
     check(hugging < static_cast<int>(path.size()) / 2, "path: keeps off walls");
 }
@@ -238,7 +239,7 @@ void test_island() {
     const NavGrid nav = nav_of(map);
     Coverage coverage;
     coverage.reset(map.w, map.h);
-    const auto tour = plan_tour(nav, coverage, nav_from_fine({800, 800}), 175);
+    const auto tour = plan_tour(nav, coverage, {800, 800}, 175);
     check(tour.has_value(), "island: planned");
     if (tour) {
         const int island = coverage.cell_of({70, 1550});
@@ -259,7 +260,7 @@ void test_resume() {
         }
     }
     const NavGrid nav = nav_of(map);
-    const auto tour = plan_tour(nav, coverage, nav_from_fine({300, 450}), 175);
+    const auto tour = plan_tour(nav, coverage, {300, 450}, 175);
     check(tour.has_value(), "resume: planned");
     if (!tour) {
         return;
@@ -272,6 +273,148 @@ void test_resume() {
     }
     check(fresh, "resume: stops only target uncovered ground");
     explore("resume", map, {300, 450}, 175, &coverage);
+}
+
+// Floor joined only by a passage one location cell wide, which lines up
+// with no block: the far room is reachable, and gets walked.
+void narrow(const char* name, const Map& map, GridPoint start, GridPoint far) {
+    const NavGrid nav = nav_of(map);
+    Coverage coverage;
+    coverage.reset(map.w, map.h);
+    const auto tour = plan_tour(nav, coverage, start, 64);
+    const auto at = static_cast<std::size_t>(coverage.cell_of(far));
+    check(tour.has_value() && tour->reachable[at] != 0,
+          std::string(name) + ": far room reachable");
+    explore(name, map, start, 64);
+}
+
+void test_narrow() {
+    Map straight(600, 300);
+    straight.fill(20, 20, 200, 280, true);
+    straight.fill(400, 20, 580, 280, true);
+    straight.fill(200, 141, 400, 142, true);
+    narrow("narrow", straight, {100, 150}, {490, 150});
+
+    // A 4-connected staircase, one cell wide.
+    Map stairs(600, 600);
+    stairs.fill(20, 20, 200, 200, true);
+    stairs.fill(400, 400, 580, 580, true);
+    for (int i = 0; i <= 200; ++i) {
+        stairs.fill(199 + i, 199 + i, 201 + i, 200 + i, true);
+    }
+    narrow("diagonal", stairs, {100, 100}, {490, 490});
+}
+
+void test_thin_wall() {
+    // A wall one cell wide through the middle of blocks keeps the halves
+    // apart.
+    Map map(600, 300);
+    map.fill(20, 20, 580, 280, true);
+    map.fill(301, 0, 302, 300, false);
+    const NavGrid nav = nav_of(map);
+    check(find_path(nav, {100, 150}, {500, 150}).empty(),
+          "thin wall: no path through");
+    Coverage coverage;
+    coverage.reset(map.w, map.h);
+    const auto tour = plan_tour(nav, coverage, {100, 150}, 175);
+    const auto far = static_cast<std::size_t>(coverage.cell_of({500, 150}));
+    check(tour.has_value() && tour->reachable[far] == 0,
+          "thin wall: far half not a target");
+}
+
+// On noise, nodes are connected exactly when their floor is by location-cell
+// steps (a diagonal needing both side cells open).
+void test_exact(int percent_open) {
+    Map map(203, 157);  // not whole blocks
+    unsigned seed = 12345u + percent_open;
+    for (auto& c : map.open) {
+        seed = seed * 1103515245u + 12345u;
+        c = (seed >> 16) % 100 < static_cast<unsigned>(percent_open) ? 1 : 0;
+    }
+    const NavGrid nav = nav_of(map);
+
+    // Components, by location cells and by nodes.
+    std::vector<int> cell_comp(map.open.size(), -1);
+    int cell_comps = 0;
+    for (int i = 0; i < map.w * map.h; ++i) {
+        if (map.open[static_cast<std::size_t>(i)] == 0 ||
+            cell_comp[static_cast<std::size_t>(i)] >= 0) {
+            continue;
+        }
+        std::vector<int> todo{i};
+        cell_comp[static_cast<std::size_t>(i)] = cell_comps;
+        while (!todo.empty()) {
+            const int c = todo.back();
+            todo.pop_back();
+            const int x = c % map.w;
+            const int y = c / map.w;
+            for (int dy = -1; dy <= 1; ++dy) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const bool step =
+                        map.at(x + dx, y + dy) &&
+                        (dx == 0 || dy == 0 ||
+                         (map.at(x + dx, y) && map.at(x, y + dy)));
+                    const int q = (y + dy) * map.w + x + dx;
+                    if (step && cell_comp[static_cast<std::size_t>(q)] < 0) {
+                        cell_comp[static_cast<std::size_t>(q)] = cell_comps;
+                        todo.push_back(q);
+                    }
+                }
+            }
+        }
+        ++cell_comps;
+    }
+    std::vector<int> node_comp(static_cast<std::size_t>(nav.nodes()), -1);
+    int node_comps = 0;
+    int links[NavGrid::kMaxLinks];
+    for (int i = 0; i < nav.nodes(); ++i) {
+        if (node_comp[static_cast<std::size_t>(i)] >= 0) {
+            continue;
+        }
+        std::vector<int> todo{i};
+        node_comp[static_cast<std::size_t>(i)] = node_comps;
+        while (!todo.empty()) {
+            const int c = todo.back();
+            todo.pop_back();
+            const int k = nav.links(c, links);
+            for (int e = 0; e < k; ++e) {
+                if (node_comp[static_cast<std::size_t>(links[e])] < 0) {
+                    node_comp[static_cast<std::size_t>(links[e])] = node_comps;
+                    todo.push_back(links[e]);
+                }
+            }
+        }
+        ++node_comps;
+    }
+
+    // The same partition of the floor: a one-to-one match of components.
+    std::vector<int> to_node(static_cast<std::size_t>(cell_comps), -1);
+    std::vector<int> to_cell(static_cast<std::size_t>(node_comps), -1);
+    bool same = cell_comps == node_comps;
+    for (int i = 0; i < map.w * map.h; ++i) {
+        const GridPoint p{i % map.w, i / map.w};
+        const int node = nav.node_at(p);
+        if ((node >= 0) != (map.open[static_cast<std::size_t>(i)] != 0)) {
+            same = false;
+            continue;
+        }
+        if (node < 0) {
+            continue;
+        }
+        const int f = cell_comp[static_cast<std::size_t>(i)];
+        const int n = node_comp[static_cast<std::size_t>(node)];
+        auto& fn = to_node[static_cast<std::size_t>(f)];
+        auto& nf = to_cell[static_cast<std::size_t>(n)];
+        if (fn < 0 && nf < 0) {
+            fn = n;
+            nf = f;
+        }
+        same = same && fn == n && nf == f;
+    }
+    check(same, "exact " + std::to_string(percent_open) +
+                    "%: nodes connect as the floor does (" +
+                    std::to_string(cell_comps) + " vs " +
+                    std::to_string(node_comps) + " pieces)");
 }
 
 void test_large() {
@@ -298,6 +441,11 @@ int main() {
     test_line_and_path();
     test_order();
     test_island();
+    test_narrow();
+    test_thin_wall();
+    for (const int percent : {40, 55, 60, 70, 85}) {
+        test_exact(percent);
+    }
     explore("open room", open_room(), {600, 450}, 175);
     explore("serpentine", serpentine(), {60, 60}, 175);
     explore("rooms", rooms(), {800, 800}, 175);

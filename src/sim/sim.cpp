@@ -97,6 +97,14 @@ void Sim::toggle_auto_play() {
     toggle_auto_play_ = !toggle_auto_play_;
 }
 
+void Sim::note_manual_input() {
+    if (paused_.load(std::memory_order_relaxed)) {
+        return;
+    }
+    manual_at_.store(std::chrono::steady_clock::now().time_since_epoch().count(),
+                     std::memory_order_relaxed);
+}
+
 ExploreConfig Sim::explore_config() const {
     std::lock_guard<std::mutex> lock(mu_);
     return explore_cfg_;
@@ -104,6 +112,8 @@ ExploreConfig Sim::explore_config() const {
 
 void Sim::set_explore_config(ExploreConfig cfg) {
     cfg.radius = std::clamp(cfg.radius, kExploreRadiusMin, kExploreRadiusMax);
+    cfg.manual_pause_s =
+        std::clamp(cfg.manual_pause_s, kManualPauseMin, kManualPauseMax);
     std::lock_guard<std::mutex> lock(mu_);
     explore_cfg_ = cfg;
 }
@@ -172,13 +182,17 @@ void Sim::tick(Actions& actions, const std::function<void()>& request_pause) {
         return;
     }
 
+    const bool paused = escape_menu_on_stack(game_, *player);
+    paused_.store(paused, std::memory_order_relaxed);
+    if (paused) {
+        manual_at_.store(0, std::memory_order_relaxed);
+    }
     if (request_pause && player->life) {
         LowLifePauseConfig pause_cfg;
         {
             std::lock_guard<std::mutex> lock(mu_);
             pause_cfg = low_life_pause_;
         }
-        const bool paused = escape_menu_on_stack(game_, *player);
         if (low_life_pauser_.evaluate(pause_cfg, *player->life, paused)) {
             request_pause();
         }
@@ -248,16 +262,35 @@ void Sim::tick(Actions& actions, const std::function<void()>& request_pause) {
             explorer_.start();
         }
     }
+    // The player took over: neither fight nor walk until they let go.
+    float manual_left_s = 0.0f;
+    if (const auto at = manual_at_.load(std::memory_order_relaxed);
+        at != 0 && explorer_.running()) {
+        const std::chrono::duration<float> idle =
+            now - std::chrono::steady_clock::time_point(
+                      std::chrono::steady_clock::duration(at));
+        manual_left_s = std::max(0.0f, explore_cfg.manual_pause_s - idle.count());
+    }
+    const bool manual = manual_left_s > 0.0f;
+    // Neither fights nor walks while the game is paused or the player is in
+    // control. Planning carries on. Combat also waits out a travel skill the
+    // explorer cast: nothing can be attacked mid-charge, and its moves would
+    // fight the explorer's over how the charge ends.
     const auto* skills = snap.skills ? &*snap.skills : nullptr;
     const CombatAction combat = combat_.evaluate(
-        combat_cfg, snap.activity, skills, explorer_.running(), now);
+        combat_cfg, snap.activity, skills,
+        explorer_.running() && !paused && !manual && !explorer_.travelling(),
+        now);
     snap.combat = combat.snapshot();
+    const ExploreHold hold = paused           ? ExploreHold::Paused
+                             : manual         ? ExploreHold::Manual
+                             : combat.engaged ? ExploreHold::Fight
+                                              : ExploreHold::None;
     snap.explore = explorer_.update(explore_cfg, snap.activity, skills,
-                                    actions, game_, *player, now,
-                                    combat.engaged);
+                                    actions, game_, *player, now, hold);
+    snap.explore.manual_left_s = paused ? 0.0f : manual_left_s;
     if (combat.attack) {
-        actions.move_to_grid(game_, *player, combat.skill_key, combat.aim_x,
-                             combat.aim_y, "attack");
+        actions.use_skill(game_, *player, combat.attack_use);
     } else if (combat.move) {
         actions.move_to_grid(game_, *player, combat.move_key, combat.move_x,
                              combat.move_y, combat.move_label);

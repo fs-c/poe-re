@@ -287,6 +287,29 @@ bool imgui_hit_test(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     return false;
 }
 
+// Input that moves or attacks: a click, a drag with a button held, or a
+// letter / digit / space key (movement, skills, flasks). Modifiers, F-keys,
+// Esc etc. do not count.
+bool is_manual_input(UINT msg, WPARAM wparam) {
+    switch (msg) {
+        case WM_LBUTTONDOWN:
+        case WM_LBUTTONDBLCLK:
+        case WM_RBUTTONDOWN:
+        case WM_RBUTTONDBLCLK:
+        case WM_MBUTTONDOWN:
+        case WM_XBUTTONDOWN:
+            return true;
+        case WM_MOUSEMOVE:
+            return (wparam & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON)) != 0;
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN:
+            return (wparam >= '0' && wparam <= '9') ||
+                   (wparam >= 'A' && wparam <= 'Z') || wparam == VK_SPACE;
+        default:
+            return false;
+    }
+}
+
 bool is_mouse_msg(UINT msg) {
     return msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST;
 }
@@ -317,6 +340,9 @@ LRESULT CALLBACK overlay_wndproc(HWND hwnd,
     }
 
     const bool dragging = g_ui_mouse.load();
+    if (!over_ui && !dragging && is_manual_input(msg, wparam)) {
+        g_sim.note_manual_input();
+    }
     // A click outside an open popup still has to reach ImGui so the popup
     // closes, and it also has to reach the game.
     const ImGuiContext* ctx = ImGui::GetCurrentContext();

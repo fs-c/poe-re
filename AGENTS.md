@@ -4,8 +4,9 @@
     - `src/sim` — `Sim`, `FrameSnapshot`, flask/skill/pause automators, auto-play (`Explorer` + `Combat`; planning in `explore_plan`, tested by `explore-plan-test`)
     - `src/ui` — ImGui draw and settings; Present draws a snapshot, does not read the game
 - A Ghidra MCP is available and **PathOfExileSteam.exe** should be loaded
-    - When a symbol, offset, or type is confirmed, document it in Ghidra (rename, struct, plate comment)
     - If it's not, prompt the user to load it, don't continue otherwise (unless you really don't need it)
+    - When a symbol, offset, or type is confirmed, document it in Ghidra (rename, struct, plate comment)
+- `tools/poe_mem.py` reads the running game (read-only, same AOBs/offsets): confirm findings live rather than guessing, and extend it when something is missing
 - Prefer unique `.text` AOB patterns to known sites over broad heap scans (for performance & robustness)
 - Try to *minimize* code/complexity/surprise
     - Use existing functions when possible, don't shy away from refactoring

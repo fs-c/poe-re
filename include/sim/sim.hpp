@@ -10,6 +10,7 @@
 #include "sim/skill_auto.hpp"
 #include "sim/snapshot.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -42,6 +43,9 @@ class Sim {
     // and when the area is explored. Starting again resumes from what is
     // already covered.
     void toggle_auto_play();
+    // Any thread. Human input that reaches the game: auto-play waits until
+    // there has been none for ExploreConfig::manual_pause_s.
+    void note_manual_input();
     ExploreConfig explore_config() const;
     void set_explore_config(ExploreConfig cfg);
     CombatConfig combat_config() const;
@@ -68,6 +72,10 @@ class Sim {
     Explorer explorer_;
     ExploreConfig explore_cfg_{};
     bool toggle_auto_play_ = false;
+    // steady_clock ticks of the last human input, 0 for none.
+    std::atomic<std::int64_t> manual_at_{0};
+    // The escape menu is open: input then belongs to the menu, not the game.
+    std::atomic<bool> paused_{false};
     Combat combat_;
     CombatConfig combat_cfg_{};
     FrameSnapshot snap_;

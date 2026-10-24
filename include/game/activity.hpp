@@ -41,7 +41,14 @@ struct WalkMap {
     int width = 0;
     int height = 0;
     int bytes_per_row = 0;
+    // Nibbles are a distance-to-wall class. The player stands where the
+    // nibble is at least its size + 1 (Location+0x1E3).
+    std::uint8_t min_walk = 1;
     std::vector<std::uint8_t> packed;
+
+    [[nodiscard]] bool walkable(int x, int y) const {
+        return nibble(x, y) >= min_walk;
+    }
 
     [[nodiscard]] std::uint8_t nibble(int x, int y) const {
         if (x < 0 || y < 0 || x >= width || y >= height || bytes_per_row <= 0) {
@@ -191,6 +198,7 @@ class ActivityTracker {
 
    private:
     void refresh_walk(const Game& game,
+                      const GameObjectHandle& player,
                       std::uintptr_t session,
                       std::chrono::steady_clock::time_point now);
     void remember_pois(ActivitySnapshot& snap, const EntityScan* scan,

@@ -1,6 +1,7 @@
 #include "game/actions.hpp"
 #include "game/log.hpp"
 
+#include "game/activity.hpp"
 #include "game/offsets.hpp"
 
 #define WIN32_LEAN_AND_MEAN
@@ -296,6 +297,18 @@ AimStatus aim_hover_world(const Game& game,
 }
 
 }  // namespace
+
+SkillUse aimed_skill_use(const SkillSnapshot& skill,
+                         std::int32_t grid_x,
+                         std::int32_t grid_y) {
+    SkillUse use{skill.address, skill.control, skill.action_index};
+    use.grid_x = grid_x;
+    use.grid_y = grid_y;
+    use.world_x = (static_cast<float>(grid_x) + 0.5f) * kTileWorld;
+    use.world_y = (static_cast<float>(grid_y) + 0.5f) * kTileWorld;
+    use.targeted = true;
+    return use;
+}
 
 void Actions::set_note(std::string text) {
     std::lock_guard<std::mutex> lock(mu_);

@@ -60,7 +60,7 @@ bool cell_open(const poe::WalkMap* walk, int x, int y) {
     if (x < 0 || y < 0 || x >= walk->width || y >= walk->height) {
         return false;
     }
-    return walk->nibble(x, y) != 0;
+    return walk->walkable(x, y);
 }
 
 const poe::SkillSnapshot* find_attack(const poe::SkillsSnapshot* skills,
@@ -320,8 +320,6 @@ CombatAction Combat::keep_range(const CombatConfig& cfg,
 
     action.engaged = true;
     action.note = "keep range";
-    action.aim_x = focus.x;
-    action.aim_y = focus.y;
     action.move_key = skills != nullptr ? skills->move_key() : 0;
 
     const float dist = std::sqrt(static_cast<float>(focus.dist_sq));
@@ -454,7 +452,7 @@ CombatAction Combat::keep_range(const CombatConfig& cfg,
     }
     if (attack_ready) {
         action.attack = true;
-        action.skill_key = attack->flags;
+        action.attack_use = poe::aimed_skill_use(*attack, focus.x, focus.y);
         next_attack_ = now + attack_pause(cfg);
         waiting_attack_ = true;
         saw_attack_ = false;
@@ -587,8 +585,6 @@ CombatAction Combat::righteous_fire(const CombatConfig& cfg,
         std::snprintf(buf, sizeof(buf), " · %d", stand.covered);
         action.note += buf;
     }
-    action.aim_x = stand.anchor_x;
-    action.aim_y = stand.anchor_y;
 
     if (attack_busy(skills, now)) {
         append_casting(action, skills);
@@ -607,9 +603,7 @@ CombatAction Combat::righteous_fire(const CombatConfig& cfg,
         }
         if (attack_ready) {
             action.attack = true;
-            action.skill_key = attack->flags;
-            action.aim_x = heavy->x;
-            action.aim_y = heavy->y;
+            action.attack_use = poe::aimed_skill_use(*attack, heavy->x, heavy->y);
             next_attack_ = now + attack_pause(cfg);
             waiting_attack_ = true;
             saw_attack_ = false;

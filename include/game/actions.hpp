@@ -2,6 +2,7 @@
 
 #include "game/game.hpp"
 #include "game/player.hpp"
+#include "game/skills.hpp"
 
 #include <cstdint>
 #include <mutex>
@@ -20,6 +21,11 @@ struct SkillUse {
     float world_y = 0.0f;
     bool targeted = false;
 };
+
+// One cast of `skill` with the hover on a location cell.
+[[nodiscard]] SkillUse aimed_skill_use(const SkillSnapshot& skill,
+                                       std::int32_t grid_x,
+                                       std::int32_t grid_y);
 
 class Actions {
    public:

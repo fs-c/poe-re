@@ -8,15 +8,17 @@
 // Exploration planning. Pure functions over the walk grid; no game reads, so
 // it runs on a worker thread and in explore-plan-test.
 //
-// Three resolutions, all row-major:
-//   location cells  the walk grid (Location grid x/y), 23 per tile
-//   nav cells       kNavBlock location cells square, used for paths
-//   cover cells     kCoverBlock location cells square, used for coverage
+// Points are location cells (the walk grid, Location grid x/y, 23 per tile).
+// Two coarser grids, both row-major:
+//   blocks       kNavBlock location cells square; nodes of the path graph
+//   cover cells  kCoverBlock location cells square, used for coverage
 
 namespace poe::sim {
 
 inline constexpr int kNavBlock = 4;
 inline constexpr int kCoverBlock = 32;
+// A node lies in one cover cell.
+static_assert(kCoverBlock % kNavBlock == 0);
 
 // Location cells around the player that count as explored.
 inline constexpr int kExploreRadius = 175;
@@ -33,19 +35,11 @@ struct GridPoint {
 using Cancel = std::atomic<bool>;
 using FineOpenFn = bool (*)(const void* ctx, int x, int y);
 
-[[nodiscard]] inline GridPoint nav_from_fine(GridPoint fine) {
-    return {fine.x / kNavBlock, fine.y / kNavBlock};
-}
-
-// Centre of a nav cell, in location cells.
-[[nodiscard]] inline GridPoint fine_from_nav(GridPoint nav) {
-    return {nav.x * kNavBlock + kNavBlock / 2,
-            nav.y * kNavBlock + kNavBlock / 2};
-}
-
-// A nav cell is open only when every location cell in it is walkable, so a
-// step between adjacent open cells never crosses a wall. Narrow gaps close;
-// the player would scrape through those anyway.
+// The walk grid as a graph for paths. A node is one 4-connected piece of
+// floor inside a block; two nodes link when a location-cell step joins them
+// (8-connected, a diagonal needing both side cells open).
+// Nodes are connected exactly when their floor is: no gap closes however
+// narrow, and no wall opens however thin.
 class NavGrid {
    public:
     // Empty when cancelled.
@@ -55,23 +49,7 @@ class NavGrid {
     [[nodiscard]] int width() const { return w_; }
     [[nodiscard]] int height() const { return h_; }
     [[nodiscard]] bool empty() const { return w_ == 0; }
-    [[nodiscard]] int index(GridPoint p) const { return p.y * w_ + p.x; }
-    [[nodiscard]] GridPoint point(int index) const {
-        return {index % w_, index / w_};
-    }
-    [[nodiscard]] bool inside(GridPoint p) const {
-        return p.x >= 0 && p.y >= 0 && p.x < w_ && p.y < h_;
-    }
-    [[nodiscard]] bool open(GridPoint p) const {
-        return inside(p) && cells_[static_cast<std::size_t>(index(p))] != 0;
-    }
-    // Nav cells to the nearest closed cell (Chebyshev), 0 when closed, capped
-    // at kClearCap.
-    [[nodiscard]] int clearance(GridPoint p) const {
-        return inside(p) ? cells_[static_cast<std::size_t>(index(p))] : 0;
-    }
-    // One 8-connected step. A diagonal needs both side cells open.
-    [[nodiscard]] bool can_step(GridPoint from, int dx, int dy) const;
+    [[nodiscard]] bool open(GridPoint p) const { return label(p) != 0; }
     // The segment between cell centres touches only open cells. `from` itself
     // may be closed (standing against a wall). A corner graze needs both
     // cells beside it open.
@@ -79,18 +57,43 @@ class NavGrid {
     // Closest open cell within `max_r` rings, or empty.
     [[nodiscard]] std::optional<GridPoint> nearest_open(GridPoint p,
                                                         int max_r) const;
+    // Blocks from p's block to the nearest block that is not all floor
+    // (Chebyshev), capped at kClearCap; 0 when p's block is not all floor.
+    [[nodiscard]] int clearance(GridPoint p) const;
+
+    [[nodiscard]] int nodes() const { return static_cast<int>(spot_.size()); }
+    // The node holding open cell p, or -1.
+    [[nodiscard]] int node_at(GridPoint p) const;
+    // The node's cell nearest its block's centre.
+    [[nodiscard]] GridPoint node_point(int node) const;
+    // Nodes one step from `node`, into `out`; returns how many.
+    static constexpr int kMaxLinks = 12;
+    int links(int node, int* out) const;
 
     static constexpr int kClearCap = 3;
 
    private:
+    // Cell label in its block, 0 when closed.
+    [[nodiscard]] int label(GridPoint p) const;
+    [[nodiscard]] GridPoint block_of(int node) const;
+
     int w_ = 0;
     int h_ = 0;
-    std::vector<std::uint8_t> cells_;
+    int bw_ = 0;
+    int bh_ = 0;
+    // Per block: 4-bit label per cell, row-major from the low bits; the
+    // first node, labels counting from 1; clearance.
+    std::vector<std::uint64_t> labels_;
+    std::vector<std::uint32_t> first_;
+    std::vector<std::uint8_t> clear_;
+    // Per node: its block, and its cell there (fy * kNavBlock + fx).
+    std::vector<std::uint32_t> block_;
+    std::vector<std::uint8_t> spot_;
 };
 
-// 8-connected A* between nav cells. Steps next to a wall cost more, so the
-// path keeps off walls where there is room. Both ends snap to the nearest
-// open cell. Empty when unreachable or cancelled.
+// A* between nodes, as each node's point, location cells. Steps next to a
+// wall cost more, so the path keeps off walls where there is room. Both ends
+// snap to the nearest open cell. Empty when unreachable or cancelled.
 std::vector<GridPoint> find_path(const NavGrid& nav, GridPoint from,
                                  GridPoint to, const Cancel* cancel = nullptr);
 
@@ -119,9 +122,10 @@ class Coverage {
     std::vector<std::uint8_t> cells_;
 };
 
-// A place to stand, and the cover cells it was chosen to see.
+// A place to stand (a node's point), and the cover cells it was chosen to
+// see.
 struct TourStop {
-    GridPoint nav{};
+    GridPoint at{};
     std::vector<int> targets;
 };
 

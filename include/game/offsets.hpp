@@ -154,9 +154,11 @@ inline constexpr std::uint32_t kEntityMgrSleepMap = 0x20;
 inline constexpr std::uint32_t kEntityMgrSleepSize = 0x28;
 // Area::GetTileMap (0x14164DD80) returns this+0xBF0. Embedded tile map:
 // +0x18/+0x20 are terrain-tile cols/rows. Location cells = tiles * 23.
-// Layer 0 vector<byte> at +0xD0/+0xD8 (stride 0x18, three layers). Bytes per
-// row at +0x100. Each byte is two cells: low nibble even x, high nibble odd x.
-// Index = y * bytes_per_row + x/2. Nibble 0 is blocked (GetWalkNibble).
+// Layer 0 (walk) vector<byte> at +0xD0/+0xD8; layer 1 (the line layer skills
+// trace, TileMap_TraceLineLayer1) at +0xE8. Bytes per row at +0x100. Each
+// byte is two cells: low nibble even x, high nibble odd x.
+// Index = y * bytes_per_row + x/2. Values 0..5 are a distance-to-wall class;
+// an entity passes where the value is >= kLocationSize + 1 (GetWalkNibble).
 inline constexpr std::uint32_t kAreaTileMap = 0xBF0;
 inline constexpr std::uint32_t kTileMapCols = 0x18;
 inline constexpr std::uint32_t kTileMapRows = 0x20;
@@ -169,6 +171,9 @@ inline constexpr int kLocationCellsPerTile = 23;
 // Alliance: (loc+0x1E0) ushort; hostile if (a ^ b) & 0x7FFF != 0.
 // Unset grid x/y is INT_MIN (0x80000000).
 inline constexpr std::uint32_t kLocationAlliance = 0x1E0;
+// int8 size class. Terrain passes where the walk nibble is >= size + 1
+// (GetWalkNibble callers). The player is 1.
+inline constexpr std::uint32_t kLocationSize = 0x1E3;
 inline constexpr std::uint32_t kLocationGridX = 0x294;
 inline constexpr std::uint32_t kLocationGridY = 0x298;
 
@@ -296,7 +301,6 @@ inline constexpr std::uint32_t kBuffDefInvisible =
 // Base Actor's slot returns 0. That skill manager is what
 // Actor_RefreshSkillUsable (0x141ee9c20) walks: skills at +0x158,
 // cooldowns at +0x170. Bound bar is separate (InGameState+0x490).
-// Cooldown records at +0x170, stride 0x48.
 // CurrentAction (Actor_DestroyCurrentAction 0x141e8f780): this+0x1B0. Queued
 // next action at +0x1C0 (checked against SkillId Move 0x2909). Flags ushort
 // at +0x218; bit 1 (value 2) is UsingAbility — set when the action is
@@ -306,9 +310,6 @@ inline constexpr std::uint32_t kBuffDefInvisible =
 // Animated component (GetAnimated 0x14013de80). Clip length and elapsed are
 // seconds, updated in Animated_Update (0x141e54d10). Meaningful while an
 // attack action is live; idle and move clips use the same fields.
-inline constexpr std::uint32_t kActorCooldownsBegin = 0x170;
-inline constexpr std::uint32_t kActorCooldownsEnd = 0x178;
-inline constexpr std::uint32_t kActorCooldownStride = 0x48;
 inline constexpr std::uint32_t kActorCurrentAction = 0x1B0;
 inline constexpr std::uint32_t kActorQueuedAction = 0x1C0;
 inline constexpr std::uint32_t kActorActionFlags = 0x218;
@@ -329,7 +330,6 @@ inline constexpr std::uint32_t kAnimatedClipElapsed = 0x1B4;   // float seconds
 inline constexpr std::uint32_t kSkillFlags = 0x40;   // uint16
 inline constexpr std::uint32_t kSkillId = 0x42;      // int16; 0x2909 = Move
 inline constexpr std::uint32_t kSkillActiveRow = 0x48;  // {row*, loader*}
-inline constexpr std::uint32_t kSkillCooldownKey = 0xC0;  // uint32
 inline constexpr std::uint32_t kSkillUsable = 0xB0;  // uint8, non-zero if granted
 // uint8: non-zero means suppressed (weapon/stat), not "animating".
 // Usable for input if +0xB0 != 0 && +0xB1 == 0 (Actor_RefreshSkillUsable).
@@ -347,6 +347,11 @@ inline constexpr std::uint32_t kActorSkillManager = 0x598;
 inline constexpr std::uint32_t kSkillManagerSkillsBegin = 0x158;
 inline constexpr std::uint32_t kSkillManagerSkillsEnd = 0x160;
 inline constexpr std::uint32_t kSkillManagerSkillStride = 0x10;
+// Cooldown records, stride 0x48, on the skill manager (not Actor+0x170,
+// which holds image pointers). Confirmed live 3.29.3b.
+inline constexpr std::uint32_t kSkillManagerCooldownsBegin = 0x170;
+inline constexpr std::uint32_t kSkillManagerCooldownsEnd = 0x178;
+inline constexpr std::uint32_t kSkillManagerCooldownStride = 0x48;
 inline constexpr std::uint32_t kActiveSkillsIdPtr = 0x00;
 inline constexpr std::uint32_t kActiveSkillsDisplayedNamePtr = 0x08;
 // Packed ActiveSkills row (Skill_HasActiveSkillType 0x141ee8cf0).
@@ -360,11 +365,13 @@ inline constexpr std::uint32_t kActiveSkillTypeHasReservation = 12;
 inline constexpr std::uint32_t kActiveSkillTypeAura = 39;
 inline constexpr std::uint32_t kActiveSkillTypeHerald = 52;
 inline constexpr std::uint32_t kActiveSkillTypeWarcry = 63;
+// Movement skills. Frostblink is Travel and Blink; Shield Charge is Travel.
+inline constexpr std::uint32_t kActiveSkillTypeTravel = 79;
+inline constexpr std::uint32_t kActiveSkillTypeBlink = 80;
 
-// Cooldown use record: float remain at +0, float duration at +4 when
-// duration >= remain. +0x04 matches Skill+0xC0. Uses vector of 16-byte
-// entries at +0x10/+0x18; max uses at +0x30.
-inline constexpr std::uint32_t kCooldownKey = 0x04;
+// Cooldown record. Matched by +0x3C, a copy of Skill+0x40. Uses vector of
+// 16-byte entries at +0x10/+0x18: float remaining at +0, float duration at
+// +4. Max uses at +0x30, cooldown in ms at +0x34.
 inline constexpr std::uint32_t kCooldownUsesBegin = 0x10;
 inline constexpr std::uint32_t kCooldownUsesEnd = 0x18;
 inline constexpr std::uint32_t kCooldownMaxUses = 0x30;

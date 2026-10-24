@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/actions.hpp"
 #include "game/activity.hpp"
 #include "game/offsets.hpp"
 #include "game/skills.hpp"
@@ -13,8 +14,9 @@ namespace poe::sim {
 
 // How auto-play fights. Add new values at the end — the saved int must stay
 // stable. A style looks at the world and returns at most one action for this
-// tick: a move and an attack both go through UseSkillAtTarget, and the second
-// call cancels the first.
+// tick. Moves go through UseSkillAtTarget, which keeps repeating the skill
+// until the next call replaces it, so attacks do not: they are one cast
+// through QueueSkill with the hover aimed at the target.
 enum class PlayStyle : int {
     KeepRange = 0,
     RighteousFire = 1,
@@ -164,10 +166,8 @@ struct CombatAction {
     std::int32_t move_x = 0;
     std::int32_t move_y = 0;
     bool attack = false;
-    std::uint16_t skill_key = 0;
-    std::int32_t aim_x = 0;
-    std::int32_t aim_y = 0;
-    // Log label for a move. Attack uses its own label.
+    SkillUse attack_use{};
+    // Log label for a move.
     const char* move_label = "kite";
     std::string note;
 

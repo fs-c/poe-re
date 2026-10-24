@@ -10,16 +10,24 @@
 namespace poe::sim {
 namespace {
 
-// A* step costs. A step onto a cell `kClearCap - clearance` short of full
-// clearance pays kWallCost per missing step.
+// A* step costs, in tenths of a location cell. A step onto a block
+// `kClearCap - clearance` short of full clearance pays kWallCost per missing
+// ring.
 constexpr int kStraight = 10;
 constexpr int kDiagonal = 14;
-constexpr int kWallCost = 6;
-// Nav cells an endpoint may snap to reach open floor.
-constexpr int kSnap = 8;
+constexpr int kWallCost = 6 * kNavBlock;
+// Location cells an endpoint may snap to reach open floor.
+constexpr int kSnap = 32;
 // Larger than any real walking distance, small enough to add without overflow.
 constexpr int kFar = 1 << 28;
 
+// Cells in a block. Each takes a 4-bit label; a block holds at most 8 pieces
+// (a checkerboard).
+constexpr int kCells = kNavBlock * kNavBlock;
+static_assert(kCells * 4 == 64);
+constexpr unsigned kAllFloor = (1u << kCells) - 1;
+
+// Orthogonal first.
 constexpr int kDirs[8][2] = {{1, 0},  {-1, 0}, {0, 1},  {0, -1},
                              {1, 1},  {1, -1}, {-1, 1}, {-1, -1}};
 
@@ -48,48 +56,103 @@ using MinHeap =
 
 NavGrid NavGrid::build(int fine_w, int fine_h, FineOpenFn open,
                        const void* ctx, const Cancel* cancel) {
-    NavGrid nav;
-    const int w = fine_w / kNavBlock;
-    const int h = fine_h / kNavBlock;
-    if (w <= 0 || h <= 0) {
-        return nav;
+    if (fine_w <= 0 || fine_h <= 0) {
+        return {};
     }
-    std::vector<std::uint8_t> cells(static_cast<std::size_t>(w) * h, 0);
-    for (int y = 0; y < h; ++y) {
+    NavGrid nav;
+    const int bw = (fine_w + kNavBlock - 1) / kNavBlock;
+    const int bh = (fine_h + kNavBlock - 1) / kNavBlock;
+    const auto blocks = static_cast<std::size_t>(bw) * bh;
+    nav.labels_.assign(blocks, 0);
+    nav.first_.assign(blocks, 0);
+    nav.clear_.assign(blocks, 0);
+    for (int by = 0; by < bh; ++by) {
         if (cancelled(cancel)) {
-            return nav;
+            return {};
         }
-        for (int x = 0; x < w; ++x) {
-            bool all = true;
-            for (int fy = 0; fy < kNavBlock && all; ++fy) {
-                for (int fx = 0; fx < kNavBlock && all; ++fx) {
-                    all = open(ctx, x * kNavBlock + fx, y * kNavBlock + fy);
+        for (int bx = 0; bx < bw; ++bx) {
+            const auto b = static_cast<std::size_t>(by) * bw + bx;
+            unsigned floor = 0;
+            for (int c = 0; c < kCells; ++c) {
+                const int x = bx * kNavBlock + c % kNavBlock;
+                const int y = by * kNavBlock + c / kNavBlock;
+                if (x < fine_w && y < fine_h && open(ctx, x, y)) {
+                    floor |= 1u << c;
                 }
             }
-            cells[static_cast<std::size_t>(y) * w + x] = all ? kClearCap : 0;
+            nav.first_[b] = static_cast<std::uint32_t>(nav.spot_.size());
+            nav.clear_[b] = floor == kAllFloor ? kClearCap : 0;
+
+            // Label the 4-connected pieces. A diagonal step needs both side
+            // cells open, so it never joins what orthogonal steps do not.
+            std::uint64_t labels = 0;
+            const auto labelled = [&](int c) {
+                return (labels >> (4 * c) & 0xF) != 0;
+            };
+            int label = 0;
+            for (int seed = 0; seed < kCells; ++seed) {
+                if ((floor >> seed & 1) == 0 || labelled(seed)) {
+                    continue;
+                }
+                ++label;
+                int stack[kCells];
+                int top = 0;
+                stack[top++] = seed;
+                labels |= static_cast<std::uint64_t>(label) << (4 * seed);
+                // The piece's cell nearest the block centre.
+                int spot = seed;
+                int spot_d = INT_MAX;
+                while (top > 0) {
+                    const int c = stack[--top];
+                    const int fx = c % kNavBlock;
+                    const int fy = c / kNavBlock;
+                    const int ox = 2 * fx - (kNavBlock - 1);
+                    const int oy = 2 * fy - (kNavBlock - 1);
+                    if (ox * ox + oy * oy < spot_d) {
+                        spot_d = ox * ox + oy * oy;
+                        spot = c;
+                    }
+                    for (int d = 0; d < 4; ++d) {
+                        const int nx = fx + kDirs[d][0];
+                        const int ny = fy + kDirs[d][1];
+                        const int q = ny * kNavBlock + nx;
+                        if (nx < 0 || ny < 0 || nx >= kNavBlock ||
+                            ny >= kNavBlock || (floor >> q & 1) == 0 ||
+                            labelled(q)) {
+                            continue;
+                        }
+                        labels |= static_cast<std::uint64_t>(label) << (4 * q);
+                        stack[top++] = q;
+                    }
+                }
+                nav.block_.push_back(static_cast<std::uint32_t>(b));
+                nav.spot_.push_back(static_cast<std::uint8_t>(spot));
+            }
+            nav.labels_[b] = labels;
         }
     }
 
-    // Clearance, one ring per pass: an open cell next to a cell of value v-1
-    // (or the edge, for v = 1) gets v.
+    // Clearance, one ring per pass: an all-floor block next to a block of
+    // value v-1 (or the edge, for v = 1) gets v.
+    std::vector<std::uint8_t>& clear = nav.clear_;
     std::vector<int> ring;
     for (int v = 1; v < kClearCap; ++v) {
         if (cancelled(cancel)) {
-            return nav;
+            return {};
         }
         ring.clear();
-        for (int y = 0; y < h; ++y) {
-            for (int x = 0; x < w; ++x) {
-                const auto i = static_cast<std::size_t>(y) * w + x;
-                if (cells[i] != kClearCap) {
+        for (int y = 0; y < bh; ++y) {
+            for (int x = 0; x < bw; ++x) {
+                const auto i = static_cast<std::size_t>(y) * bw + x;
+                if (clear[i] != kClearCap) {
                     continue;
                 }
                 for (const auto& d : kDirs) {
                     const int nx = x + d[0];
                     const int ny = y + d[1];
-                    const bool edge = nx < 0 || ny < 0 || nx >= w || ny >= h;
+                    const bool edge = nx < 0 || ny < 0 || nx >= bw || ny >= bh;
                     if (edge ? v == 1
-                             : cells[static_cast<std::size_t>(ny) * w + nx] ==
+                             : clear[static_cast<std::size_t>(ny) * bw + nx] ==
                                    v - 1) {
                         ring.push_back(static_cast<int>(i));
                         break;
@@ -98,24 +161,132 @@ NavGrid NavGrid::build(int fine_w, int fine_h, FineOpenFn open,
             }
         }
         for (const int i : ring) {
-            cells[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(v);
+            clear[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(v);
         }
     }
 
-    nav.w_ = w;
-    nav.h_ = h;
-    nav.cells_ = std::move(cells);
+    nav.w_ = fine_w;
+    nav.h_ = fine_h;
+    nav.bw_ = bw;
+    nav.bh_ = bh;
     return nav;
 }
 
-bool NavGrid::can_step(GridPoint from, int dx, int dy) const {
-    if (!open({from.x + dx, from.y + dy})) {
-        return false;
+int NavGrid::label(GridPoint p) const {
+    if (p.x < 0 || p.y < 0 || p.x >= w_ || p.y >= h_) {
+        return 0;
     }
-    if (dx != 0 && dy != 0) {
-        return open({from.x + dx, from.y}) && open({from.x, from.y + dy});
+    const auto b =
+        static_cast<std::size_t>(p.y / kNavBlock) * bw_ + p.x / kNavBlock;
+    const int c = (p.y % kNavBlock) * kNavBlock + p.x % kNavBlock;
+    return static_cast<int>(labels_[b] >> (4 * c) & 0xF);
+}
+
+int NavGrid::node_at(GridPoint p) const {
+    const int l = label(p);
+    if (l == 0) {
+        return -1;
     }
-    return true;
+    const auto b =
+        static_cast<std::size_t>(p.y / kNavBlock) * bw_ + p.x / kNavBlock;
+    return static_cast<int>(first_[b]) + l - 1;
+}
+
+GridPoint NavGrid::block_of(int node) const {
+    const int b = static_cast<int>(block_[static_cast<std::size_t>(node)]);
+    return {b % bw_, b / bw_};
+}
+
+GridPoint NavGrid::node_point(int node) const {
+    const GridPoint blk = block_of(node);
+    const int s = spot_[static_cast<std::size_t>(node)];
+    return {blk.x * kNavBlock + s % kNavBlock,
+            blk.y * kNavBlock + s / kNavBlock};
+}
+
+int NavGrid::clearance(GridPoint p) const {
+    if (p.x < 0 || p.y < 0 || p.x >= w_ || p.y >= h_) {
+        return 0;
+    }
+    return clear_[static_cast<std::size_t>(p.y / kNavBlock) * bw_ +
+                  p.x / kNavBlock];
+}
+
+int NavGrid::links(int node, int* out) const {
+    // Steps out of the block from the node's edge cells: straight across a
+    // side, diagonal only at a corner. A diagonal step across a side has an
+    // open side cell, which makes the same link straight. Per side a node
+    // meets at most 2 pieces of the next block, per corner 1.
+    constexpr int kLast = kNavBlock - 1;
+    const auto cell = [](std::uint64_t labels, int fx, int fy) {
+        return static_cast<int>(labels >> (4 * (fy * kNavBlock + fx)) & 0xF);
+    };
+    const GridPoint blk = block_of(node);
+    // The block dx, dy away, or -1 off the grid, and its labels.
+    const auto block = [&](int dx, int dy) {
+        const int x = blk.x + dx;
+        const int y = blk.y + dy;
+        return x < 0 || y < 0 || x >= bw_ || y >= bh_ ? -1 : y * bw_ + x;
+    };
+    const auto labels_of = [&](int b) {
+        return b < 0 ? std::uint64_t{0} : labels_[static_cast<std::size_t>(b)];
+    };
+    const std::uint64_t mine = labels_[block_[static_cast<std::size_t>(node)]];
+    const int spot = spot_[static_cast<std::size_t>(node)];
+    const int own = cell(mine, spot % kNavBlock, spot / kNavBlock);
+    int n = 0;
+    const auto add = [&](int b, int l) {
+        if (l == 0) {
+            return;
+        }
+        const int other =
+            static_cast<int>(first_[static_cast<std::size_t>(b)]) + l - 1;
+        if (std::find(out, out + n, other) == out + n) {
+            out[n++] = other;
+        }
+    };
+
+    const int east = block(1, 0);
+    const int west = block(-1, 0);
+    const int south = block(0, 1);
+    const int north = block(0, -1);
+    const std::uint64_t le = labels_of(east);
+    const std::uint64_t lw = labels_of(west);
+    const std::uint64_t ls = labels_of(south);
+    const std::uint64_t ln = labels_of(north);
+    for (int i = 0; i < kNavBlock; ++i) {
+        if (cell(mine, kLast, i) == own) {
+            add(east, cell(le, 0, i));
+        }
+        if (cell(mine, 0, i) == own) {
+            add(west, cell(lw, kLast, i));
+        }
+        if (cell(mine, i, kLast) == own) {
+            add(south, cell(ls, i, 0));
+        }
+        if (cell(mine, i, 0) == own) {
+            add(north, cell(ln, i, kLast));
+        }
+    }
+    // From corner (ax, ay) to the facing corner (cx, cy) of the diagonal
+    // block, past the side cells in the blocks beside it.
+    const auto corner = [&](int dx, int dy, std::uint64_t side_x,
+                            std::uint64_t side_y) {
+        const int ax = dx > 0 ? kLast : 0;
+        const int ay = dy > 0 ? kLast : 0;
+        const int cx = kLast - ax;
+        const int cy = kLast - ay;
+        if (cell(mine, ax, ay) == own && cell(side_x, cx, ay) != 0 &&
+            cell(side_y, ax, cy) != 0) {
+            const int d = block(dx, dy);
+            add(d, cell(labels_of(d), cx, cy));
+        }
+    };
+    corner(1, 1, le, ls);
+    corner(1, -1, le, ln);
+    corner(-1, 1, lw, ls);
+    corner(-1, -1, lw, ln);
+    return n;
 }
 
 bool NavGrid::line_open(GridPoint from, GridPoint to) const {
@@ -183,14 +354,16 @@ std::vector<GridPoint> find_path(const NavGrid& nav, GridPoint from,
     if (!start || !goal) {
         return {};
     }
-    const auto n = static_cast<std::size_t>(nav.width()) * nav.height();
+    const auto n = static_cast<std::size_t>(nav.nodes());
     std::vector<int> cost(n, INT_MAX);
     std::vector<int> parent(n, -1);
-    const int s = nav.index(*start);
-    const int g = nav.index(*goal);
+    const int s = nav.node_at(*start);
+    const int g = nav.node_at(*goal);
+    const GridPoint gp = nav.node_point(g);
     cost[static_cast<std::size_t>(s)] = 0;
     MinHeap heap;
-    heap.push({octile(*start, *goal), s});
+    heap.push({octile(nav.node_point(s), gp), s});
+    int links[NavGrid::kMaxLinks];
     int pops = 0;
     while (!heap.empty()) {
         const auto [f, i] = heap.top();
@@ -198,27 +371,25 @@ std::vector<GridPoint> find_path(const NavGrid& nav, GridPoint from,
         if (i == g) {
             break;
         }
-        const GridPoint p = nav.point(i);
+        const GridPoint p = nav.node_point(i);
         const int here = cost[static_cast<std::size_t>(i)];
-        if (f - octile(p, *goal) > here) {
+        if (f - octile(p, gp) > here) {
             continue;  // stale entry
         }
         if ((++pops & 0xFFF) == 0 && cancelled(cancel)) {
             return {};
         }
-        for (const auto& d : kDirs) {
-            if (!nav.can_step(p, d[0], d[1])) {
-                continue;
-            }
-            const GridPoint q{p.x + d[0], p.y + d[1]};
-            const int j = nav.index(q);
+        const int k = nav.links(i, links);
+        for (int e = 0; e < k; ++e) {
+            const int j = links[e];
+            const GridPoint q = nav.node_point(j);
             const int step =
-                (d[0] != 0 && d[1] != 0 ? kDiagonal : kStraight) +
+                octile(p, q) +
                 (NavGrid::kClearCap - nav.clearance(q)) * kWallCost;
             if (here + step < cost[static_cast<std::size_t>(j)]) {
                 cost[static_cast<std::size_t>(j)] = here + step;
                 parent[static_cast<std::size_t>(j)] = i;
-                heap.push({here + step + octile(q, *goal), j});
+                heap.push({here + step + octile(q, gp), j});
             }
         }
     }
@@ -227,7 +398,7 @@ std::vector<GridPoint> find_path(const NavGrid& nav, GridPoint from,
     }
     std::vector<GridPoint> path;
     for (int i = g; i != -1; i = parent[static_cast<std::size_t>(i)]) {
-        path.push_back(nav.point(i));
+        path.push_back(nav.node_point(i));
     }
     std::reverse(path.begin(), path.end());
     return path;
@@ -353,29 +524,27 @@ std::vector<int> order_open_path(const std::vector<int>& dist, int n,
 }
 
 std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
-                              GridPoint start_nav, int radius,
+                              GridPoint start, int radius,
                               const Cancel* cancel) {
-    const auto start = nav.nearest_open(start_nav, kSnap);
-    if (!start || coverage.size() == 0) {
+    const auto start_open = nav.nearest_open(start, kSnap);
+    if (!start_open || coverage.size() == 0) {
         return std::nullopt;
     }
+    const int start_node = nav.node_at(*start_open);
 
-    // Floor reachable from the start, in BFS order.
-    const auto n = static_cast<std::size_t>(nav.width()) * nav.height();
-    std::vector<std::uint8_t> reach(n, 0);
+    // Nodes reachable from the start, in BFS order.
+    std::vector<std::uint8_t> reach(static_cast<std::size_t>(nav.nodes()), 0);
     std::vector<int> floor;
-    floor.push_back(nav.index(*start));
-    reach[static_cast<std::size_t>(floor[0])] = 1;
+    floor.push_back(start_node);
+    reach[static_cast<std::size_t>(start_node)] = 1;
+    int links[NavGrid::kMaxLinks];
     for (std::size_t head = 0; head < floor.size(); ++head) {
         if ((head & 0xFFFF) == 0 && cancelled(cancel)) {
             return std::nullopt;
         }
-        const GridPoint p = nav.point(floor[head]);
-        for (const auto& d : kDirs) {
-            if (!nav.can_step(p, d[0], d[1])) {
-                continue;
-            }
-            const int j = nav.index({p.x + d[0], p.y + d[1]});
+        const int k = nav.links(floor[head], links);
+        for (int e = 0; e < k; ++e) {
+            const int j = links[e];
             if (reach[static_cast<std::size_t>(j)] == 0) {
                 reach[static_cast<std::size_t>(j)] = 1;
                 floor.push_back(j);
@@ -383,18 +552,18 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
         }
     }
 
-    // Each cover cell stands for its reachable nav cell nearest the centre.
+    // Each cover cell stands for its reachable node nearest the centre.
     const int cw = coverage.width();
     const int cn = coverage.size();
     std::vector<int> rep(static_cast<std::size_t>(cn), -1);
     std::vector<long long> rep_d(static_cast<std::size_t>(cn), LLONG_MAX);
-    const auto cover_of = [&](int nav_index) {
-        return coverage.cell_of(fine_from_nav(nav.point(nav_index)));
+    const auto cover_of = [&](int node) {
+        return coverage.cell_of(nav.node_point(node));
     };
     for (const int i : floor) {
         const int c = cover_of(i);
         const GridPoint centre = Coverage::centre(c % cw, c / cw);
-        const long long d = dist_sq(fine_from_nav(nav.point(i)), centre);
+        const long long d = dist_sq(nav.node_point(i), centre);
         if (d < rep_d[static_cast<std::size_t>(c)]) {
             rep_d[static_cast<std::size_t>(c)] = d;
             rep[static_cast<std::size_t>(c)] = i;
@@ -418,8 +587,7 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
     const int span = plan_r / kCoverBlock + 1;
     const int ch = coverage.height();
     const auto sees = [&](int c, auto&& fn) {
-        const GridPoint v =
-            fine_from_nav(nav.point(rep[static_cast<std::size_t>(c)]));
+        const GridPoint v = nav.node_point(rep[static_cast<std::size_t>(c)]);
         const int cx = c % cw;
         const int cy = c / cw;
         for (int ty = std::max(0, cy - span); ty <= std::min(ch - 1, cy + span);
@@ -463,7 +631,7 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
             continue;
         }
         TourStop stop;
-        stop.nav = nav.point(rep[static_cast<std::size_t>(c)]);
+        stop.at = nav.node_point(rep[static_cast<std::size_t>(c)]);
         sees(c, [&](int t) { stop.targets.push_back(t); });
         for (const int t : stop.targets) {
             need[static_cast<std::size_t>(t)] = 0;
@@ -475,37 +643,31 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
     }
 
     // Walking distances between stops, over the cover cells: two cells link
-    // when a nav step crosses between them.
-    std::vector<std::uint8_t> links(static_cast<std::size_t>(cn), 0);
+    // when a node link crosses between them. Links go both ways, so each
+    // side sets its own bit.
+    std::vector<std::uint8_t> cover_links(static_cast<std::size_t>(cn), 0);
     const auto link_bit = [](int dx, int dy) {
         constexpr int kBit[3][3] = {{0, 1, 2}, {3, -1, 4}, {5, 6, 7}};
         return 1 << kBit[dy + 1][dx + 1];
     };
-    constexpr int kForward[4][2] = {{1, 0}, {0, 1}, {1, 1}, {1, -1}};
     for (const int i : floor) {
-        const GridPoint p = nav.point(i);
         const int cp = cover_of(i);
-        for (const auto& d : kForward) {
-            if (!nav.can_step(p, d[0], d[1])) {
-                continue;
+        const int k = nav.links(i, links);
+        for (int e = 0; e < k; ++e) {
+            const int cq = cover_of(links[e]);
+            if (cq != cp) {
+                cover_links[static_cast<std::size_t>(cp)] |=
+                    link_bit(cq % cw - cp % cw, cq / cw - cp / cw);
             }
-            const int cq = cover_of(nav.index({p.x + d[0], p.y + d[1]}));
-            if (cq == cp) {
-                continue;
-            }
-            const int dx = cq % cw - cp % cw;
-            const int dy = cq / cw - cp / cw;
-            links[static_cast<std::size_t>(cp)] |= link_bit(dx, dy);
-            links[static_cast<std::size_t>(cq)] |= link_bit(-dx, -dy);
         }
     }
 
     const int k = static_cast<int>(stops.size()) + 1;
     std::vector<int> node_cell(static_cast<std::size_t>(k));
-    node_cell[0] = cover_of(nav.index(*start));
+    node_cell[0] = cover_of(start_node);
     for (int s = 1; s < k; ++s) {
         node_cell[static_cast<std::size_t>(s)] =
-            cover_of(nav.index(stops[static_cast<std::size_t>(s - 1)].nav));
+            coverage.cell_of(stops[static_cast<std::size_t>(s - 1)].at);
     }
     std::vector<int> dmat(static_cast<std::size_t>(k) * k, kFar);
     std::vector<int> dist(static_cast<std::size_t>(cn));
@@ -524,10 +686,11 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
             if (dc > dist[static_cast<std::size_t>(c)]) {
                 continue;
             }
-            const std::uint8_t mask = links[static_cast<std::size_t>(c)];
+            const std::uint8_t mask = cover_links[static_cast<std::size_t>(c)];
             for (int dy = -1; dy <= 1; ++dy) {
                 for (int dx = -1; dx <= 1; ++dx) {
-                    if ((dx == 0 && dy == 0) || (mask & link_bit(dx, dy)) == 0) {
+                    if ((dx == 0 && dy == 0) ||
+                        (mask & link_bit(dx, dy)) == 0) {
                         continue;
                     }
                     const int q = c + dy * cw + dx;
@@ -542,7 +705,8 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
         }
         for (int b = 0; b < k; ++b) {
             dmat[static_cast<std::size_t>(a) * k + b] =
-                dist[static_cast<std::size_t>(node_cell[static_cast<std::size_t>(b)])];
+                dist[static_cast<std::size_t>(
+                    node_cell[static_cast<std::size_t>(b)])];
         }
     }
 

@@ -26,6 +26,10 @@ struct SkillSnapshot {
     bool aura = false;
     bool aura_active = false;
     bool warcry = false;
+    // Movement skills. Blink teleports (Frostblink); travel moves along the
+    // ground (Shield Charge). A blink skill is not also travel.
+    bool travel = false;
+    bool blink = false;
     bool effect_active = false;
     bool effect_exerts = false;
     float effect_remaining = 0.0f;

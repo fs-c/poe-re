@@ -208,6 +208,19 @@ void read_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
         g_loaded.combat.weave = v != 0;
         return;
     }
+    if (const char* travel = value_after(line, "TravelSkill")) {
+        g_loaded.explore.travel_id = trimmed(travel);
+        return;
+    }
+    if (const char* blink = value_after(line, "BlinkSkill")) {
+        g_loaded.explore.blink_id = trimmed(blink);
+        return;
+    }
+    if (parse_float(value_after(line, "ManualPause"), &f)) {
+        g_loaded.explore.manual_pause_s =
+            std::clamp(f, sim::kManualPauseMin, sim::kManualPauseMax);
+        return;
+    }
     if (parse_int(value_after(line, "ExploreRadius"), &v)) {
         g_loaded.explore.radius =
             std::clamp(v, sim::kExploreRadiusMin, sim::kExploreRadiusMax);
@@ -389,6 +402,9 @@ void write_all(ImGuiContext*,
     buf->appendf("JitterSigma=%.4f\n", s.flask.jitter_sigma_s);
     buf->appendf("NearbyRange=%d\n", s.activity.nearby_grid_range);
     buf->appendf("ExploreRadius=%d\n", s.explore.radius);
+    buf->appendf("ManualPause=%.2f\n", s.explore.manual_pause_s);
+    buf->appendf("TravelSkill=%s\n", s.explore.travel_id.c_str());
+    buf->appendf("BlinkSkill=%s\n", s.explore.blink_id.c_str());
     buf->appendf("AttackSkill=%s\n", s.combat.attack_id.c_str());
     buf->appendf("PlayStyle=%d\n", static_cast<int>(s.combat.style));
     buf->appendf("HeavySkill=%s\n", s.combat.heavy_skill_id.c_str());

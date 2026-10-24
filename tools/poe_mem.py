@@ -1,0 +1,756 @@
+"""Read-only access to a running PathOfExileSteam.exe, for confirming findings.
+
+Follows the same chain as poe-inproc (AOBs and offsets from
+include/game/offsets.hpp) from outside the process, with ReadProcessMemory
+only. Nothing is written to the game.
+
+    python tools/poe_mem.py roots
+    python tools/poe_mem.py player
+    python tools/poe_mem.py skills
+    python tools/poe_mem.py terrain [radius]
+    python tools/poe_mem.py entities [radius] [--grep s] [--all]
+    python tools/poe_mem.py watch [seconds] [interval_ms] [--out f.csv] [--log [--grep s]]
+    python tools/poe_mem.py dump <addr> [bytes]
+
+As a library: `from poe_mem import Poe; p = Poe(); p.player()`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import ctypes.wintypes as wt
+import re
+import struct
+import sys
+import threading
+import time
+
+EXE = "PathOfExileSteam.exe"
+
+# offsets.hpp
+AOB_SESSION_HOLDER = "48 39 2D ?? ?? ?? ?? 0F 85 ?? ?? ?? ?? B9 60 03 00 00"
+AOB_THE_GAME = "48 39 2D ?? ?? ?? ?? 0F 85 ?? ?? ?? ?? B9 30 01 00 00"
+AOB_USE_FLASK = "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 40 48 8B B9 ?? ?? ?? ??"
+AOB_USE_FLASK_LOCAL_PLAYER = "48 8B 8B ?? ?? ?? ?? 48 85 C9"
+AOB_GET_COMPONENT = (
+    "48 89 5C 24 18 57 48 83 EC 20 48 8B F9 48 83 C1 08 E8 ?? ?? ?? ?? 48 8B "
+    "D8 4C 8D 44 24 30 48 8D 05 ?? ?? ?? ?? 48 8D 54 24 38 48 89 44 24 30 48 "
+    "8D 4B 28 E8 ?? ?? ?? ?? 48 8B 10 48 3B 53 30"
+)
+GET_COMPONENT_LEA = 30
+
+SESSION_HOLDER_SESSION = 0x348
+THE_GAME_STATE_CONTROLLER = 0x88
+CONTROLLER_INGAME_STATE = 0x978
+INGAME_BOUND_SKILLS = 0x490
+BOUND_TABLE_SLOTS = 0x410
+BOUND_SLOT_SKILL = 0x320
+BOUND_SLOTS = 13
+
+PLAYER_HANDLE = 0x08
+HANDLE_OBJECT_REF = 0x08
+HANDLE_SLOTS = 0x10
+OBJECT_REF_GAME_OBJECT = 0x28
+GAME_OBJECT_COMPONENTS = 0x28
+GAME_OBJECT_LOCATION = 0x98
+GAME_OBJECT_ID = 0x88
+GAME_OBJECT_FLAGS = 0x8C  # bit 0: position unset
+ENTITY_DETAILS = 0x08  # -> details; std::wstring metadata path at +0x08
+
+AREA_ENTITY_MANAGER = 0xA18
+ENTITY_MGR_AWAKE = 0x10
+ENTITY_MGR_SLEEP = 0x20
+TREE_IS_NIL = 0x19
+TREE_VALUE = 0x28
+
+LOC_ALLIANCE = 0x1E0
+LOC_SIZE = 0x1E3  # int8; terrain passes when nibble >= size + 1
+LOC_GRID = 0x294
+LOC_WORLD = 0x2B8
+
+AREA_TILE_MAP = 0xBF0
+TILE_COLS = 0x18
+TILE_ROWS = 0x20
+TILE_LAYERS = 0xD0  # two {begin, end, cap} vectors; +0x100 follows
+TILE_LAYER_COUNT = 2
+TILE_LAYER_STRIDE = 0x18
+TILE_BYTES_PER_ROW = 0x100
+CELLS_PER_TILE = 23
+
+ACTOR_SKILL_MANAGER = 0x598
+MANAGER_COOLDOWNS = 0x170
+ACTOR_CURRENT_ACTION = 0x1B0
+ACTOR_QUEUED_ACTION = 0x1C0
+ACTOR_ACTION_FLAGS = 0x218
+ACTION_SKILL = 0xF0
+ACTION_SKILL_ID = 0x118
+ANIMATED_CLIP_DURATION = 0x1B0
+ANIMATED_CLIP_ELAPSED = 0x1B4
+
+SKILL_FLAGS = 0x40
+SKILL_ID = 0x42
+SKILL_ROW = 0x48
+SKILL_USABLE = 0xB0
+SKILL_SUPPRESSED = 0xB1
+ROW_TYPE_LIST = 0x63
+TYPES_COUNT = 0x40
+TYPES_BEGIN = 0x48
+TYPE_ENTRY_STRIDE = 0x10
+TYPE_ROW_STRIDE = 0x18
+
+COOLDOWN_STRIDE = 0x48
+COOLDOWN_USES_BEGIN = 0x10
+COOLDOWN_USES_END = 0x18
+COOLDOWN_MAX_USES = 0x30
+COOLDOWN_MS = 0x34
+COOLDOWN_FLAGS = 0x3C
+COOLDOWN_USE_STRIDE = 0x10
+
+# --- Win32 -----------------------------------------------------------------
+
+_k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+PROCESS_VM_READ = 0x10
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+TH32CS_SNAPPROCESS = 0x2
+TH32CS_SNAPMODULE = 0x8
+TH32CS_SNAPMODULE32 = 0x10
+
+
+class PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wt.DWORD),
+        ("cntUsage", wt.DWORD),
+        ("th32ProcessID", wt.DWORD),
+        ("th32DefaultHeapID", ctypes.c_size_t),
+        ("th32ModuleID", wt.DWORD),
+        ("cntThreads", wt.DWORD),
+        ("th32ParentProcessID", wt.DWORD),
+        ("pcPriClassBase", ctypes.c_long),
+        ("dwFlags", wt.DWORD),
+        ("szExeFile", wt.WCHAR * 260),
+    ]
+
+
+class MODULEENTRY32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wt.DWORD),
+        ("th32ModuleID", wt.DWORD),
+        ("th32ProcessID", wt.DWORD),
+        ("GlblcntUsage", wt.DWORD),
+        ("ProccntUsage", wt.DWORD),
+        ("modBaseAddr", ctypes.c_void_p),
+        ("modBaseSize", wt.DWORD),
+        ("hModule", wt.HMODULE),
+        ("szModule", wt.WCHAR * 256),
+        ("szExePath", wt.WCHAR * 260),
+    ]
+
+
+_k32.CreateToolhelp32Snapshot.restype = wt.HANDLE
+_k32.OpenProcess.restype = wt.HANDLE
+_k32.ReadProcessMemory.argtypes = [
+    wt.HANDLE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t,
+    ctypes.POINTER(ctypes.c_size_t),
+]
+_k32.Process32FirstW.argtypes = [wt.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+_k32.Process32NextW.argtypes = [wt.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+_k32.Module32FirstW.argtypes = [wt.HANDLE, ctypes.POINTER(MODULEENTRY32W)]
+_k32.Module32NextW.argtypes = [wt.HANDLE, ctypes.POINTER(MODULEENTRY32W)]
+_k32.CloseHandle.argtypes = [wt.HANDLE]
+
+
+def _find_pid(exe: str) -> int:
+    snap = _k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    entry = PROCESSENTRY32W()
+    entry.dwSize = ctypes.sizeof(entry)
+    try:
+        ok = _k32.Process32FirstW(snap, ctypes.byref(entry))
+        while ok:
+            if entry.szExeFile.lower() == exe.lower():
+                return entry.th32ProcessID
+            ok = _k32.Process32NextW(snap, ctypes.byref(entry))
+    finally:
+        _k32.CloseHandle(snap)
+    raise SystemExit(f"{exe} is not running")
+
+
+def _find_module(pid: int, exe: str) -> tuple[int, int]:
+    snap = _k32.CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid)
+    entry = MODULEENTRY32W()
+    entry.dwSize = ctypes.sizeof(entry)
+    try:
+        ok = _k32.Module32FirstW(snap, ctypes.byref(entry))
+        while ok:
+            if entry.szModule.lower() == exe.lower():
+                return entry.modBaseAddr, entry.modBaseSize
+            ok = _k32.Module32NextW(snap, ctypes.byref(entry))
+    finally:
+        _k32.CloseHandle(snap)
+    raise SystemExit(f"{exe} module not found (run as the same user as the game)")
+
+
+class DebugOutput:
+    """OutputDebugString lines from one process (the DBWIN protocol), with
+    perf_counter timestamps. One listener per session: close DebugView."""
+
+    def __init__(self, pid: int):
+        k = _k32
+        k.CreateEventW.restype = wt.HANDLE
+        k.CreateFileMappingW.restype = wt.HANDLE
+        k.MapViewOfFile.restype = ctypes.c_void_p
+        k.CreateFileMappingW.argtypes = [wt.HANDLE, ctypes.c_void_p, wt.DWORD, wt.DWORD,
+                                         wt.DWORD, wt.LPCWSTR]
+        k.MapViewOfFile.argtypes = [wt.HANDLE, wt.DWORD, wt.DWORD, wt.DWORD, ctypes.c_size_t]
+        k.SetEvent.argtypes = [wt.HANDLE]
+        k.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
+        self.pid = pid
+        self.lines: list[tuple[float, str]] = []
+        self.buffer_ready = k.CreateEventW(None, False, False, "DBWIN_BUFFER_READY")
+        shared = ctypes.get_last_error() == 183  # ERROR_ALREADY_EXISTS
+        self.data_ready = k.CreateEventW(None, False, False, "DBWIN_DATA_READY")
+        self.mapping = k.CreateFileMappingW(wt.HANDLE(-1), None, 0x04, 0, 4096, "DBWIN_BUFFER")
+        self.view = k.MapViewOfFile(self.mapping, 0x0004, 0, 0, 4096)
+        if shared:
+            print("note: another debug listener (DebugView?) is running; lines may be missed",
+                  file=sys.stderr)
+        self._stop = False
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        while not self._stop:
+            _k32.SetEvent(self.buffer_ready)
+            if _k32.WaitForSingleObject(self.data_ready, 100) != 0:
+                continue
+            pid = ctypes.c_uint32.from_address(self.view).value
+            if pid != self.pid:
+                continue
+            text = ctypes.string_at(self.view + 4).decode("utf-8", "replace").strip()
+            if text:
+                self.lines.append((time.perf_counter(), text))
+
+    def stop(self) -> None:
+        self._stop = True
+        self._thread.join()
+
+
+def _aob_regex(aob: str) -> re.Pattern[bytes]:
+    parts = [b"." if t == "??" else re.escape(bytes([int(t, 16)])) for t in aob.split()]
+    return re.compile(b"".join(parts), re.DOTALL)
+
+
+class Proc:
+    """ReadProcessMemory with typed helpers. Reads return None on failure."""
+
+    def __init__(self, exe: str = EXE):
+        self.pid = _find_pid(exe)
+        self.handle = _k32.OpenProcess(
+            PROCESS_VM_READ | PROCESS_QUERY_LIMITED_INFORMATION, False, self.pid)
+        if not self.handle:
+            raise SystemExit(f"OpenProcess failed: {ctypes.get_last_error()}")
+        self.base, self.size = _find_module(self.pid, exe)
+        self._text: tuple[int, bytes] | None = None
+
+    def read(self, addr: int, n: int) -> bytes | None:
+        if addr <= 0 or n <= 0:
+            return None
+        buf = ctypes.create_string_buffer(n)
+        got = ctypes.c_size_t()
+        if not _k32.ReadProcessMemory(self.handle, ctypes.c_void_p(addr), buf, n,
+                                      ctypes.byref(got)) or got.value != n:
+            return None
+        return buf.raw
+
+    def _unpack(self, fmt: str, addr: int):
+        raw = self.read(addr, struct.calcsize(fmt))
+        return None if raw is None else struct.unpack(fmt, raw)[0]
+
+    def u8(self, a): return self._unpack("<B", a)
+    def i8(self, a): return self._unpack("<b", a)
+    def u16(self, a): return self._unpack("<H", a)
+    def i16(self, a): return self._unpack("<h", a)
+    def u32(self, a): return self._unpack("<I", a)
+    def i32(self, a): return self._unpack("<i", a)
+    def u64(self, a): return self._unpack("<Q", a)
+    def f32(self, a): return self._unpack("<f", a)
+
+    def ptr(self, a) -> int:
+        """Pointer at `a`, 0 when unreadable."""
+        v = self.u64(a)
+        return v or 0
+
+    def ascii(self, a: int, max_len: int = 128) -> str | None:
+        raw = self.read(a, max_len)
+        if raw is None:
+            return None
+        return raw.split(b"\0", 1)[0].decode("latin-1")
+
+    def dat_string(self, a: int, max_chars: int = 128) -> str:
+        """UTF-16 when the second byte is 0, else ASCII (Game::read_dat_string)."""
+        head = self.read(a, 2)
+        if not head or head[0] == 0:
+            return ""
+        if head[1] == 0:
+            raw = self.read(a, max_chars * 2) or b""
+            text = raw.decode("utf-16-le", "replace")
+            return text.split("\0", 1)[0]
+        return self.ascii(a, max_chars) or ""
+
+    def text(self) -> tuple[int, bytes]:
+        """(.text VA, bytes), read once."""
+        if self._text is None:
+            nt = self.base + self.u32(self.base + 0x3C)
+            sections = self.u16(nt + 6)
+            opt_size = self.u16(nt + 20)
+            sec = nt + 24 + opt_size
+            for i in range(sections):
+                h = sec + i * 40
+                if self.read(h, 8).rstrip(b"\0") == b".text":
+                    vsize, rva = self.u32(h + 8), self.u32(h + 12)
+                    break
+            else:
+                raise SystemExit(".text not found")
+            chunks = []
+            step = 1 << 20
+            for off in range(0, vsize, step):
+                n = min(step, vsize - off)
+                chunks.append(self.read(self.base + rva + off, n) or b"\0" * n)
+            self._text = (self.base + rva, b"".join(chunks))
+        return self._text
+
+    def find_code(self, aob: str) -> list[int]:
+        start, data = self.text()
+        return [start + m.start() for m in _aob_regex(aob).finditer(data)]
+
+    def find_unique(self, aob: str, tag: str) -> int:
+        hits = self.find_code(aob)
+        if len(hits) != 1:
+            raise SystemExit(f"{tag}: {len(hits)} AOB hits")
+        return hits[0]
+
+    def rip_rel(self, insn: int, disp_off: int, insn_len: int) -> int:
+        return insn + insn_len + self.i32(insn + disp_off)
+
+    def rva(self, va: int) -> str:
+        """Ghidra address of an image VA."""
+        return f"{va - self.base + 0x140000000:x}"
+
+
+class Poe(Proc):
+    """The overlay's root chain: session, area, local player, components."""
+
+    def __init__(self, exe: str = EXE):
+        super().__init__(exe)
+        self.session_holder = self.rip_rel(
+            self.find_unique(AOB_SESSION_HOLDER, "SessionHolder"), 3, 7)
+        self.the_game_global = self.rip_rel(
+            self.find_unique(AOB_THE_GAME, "TheGame"), 3, 7)
+        flask = self.find_unique(AOB_USE_FLASK, "UseFlaskSlot")
+        self.area_off = self.i32(flask + 18)
+        body = self.read(flask, 0x180)
+        local = [m.start() for m in _aob_regex(AOB_USE_FLASK_LOCAL_PLAYER).finditer(body)]
+        if len(local) != 1:
+            raise SystemExit(f"local player AOB: {len(local)} hits")
+        self.player_off = struct.unpack_from("<i", body, local[0] + 3)[0]
+        self.component_keys: dict[str, int] = {}
+        for hit in self.find_code(AOB_GET_COMPONENT):
+            key = self.rip_rel(hit + GET_COMPONENT_LEA, 3, 7)
+            name = self.ascii(key, 40)
+            if name and name.isidentifier():
+                self.component_keys.setdefault(name, key)
+
+    # --- roots -------------------------------------------------------------
+
+    def session(self) -> int:
+        return self.ptr(self.ptr(self.session_holder) + SESSION_HOLDER_SESSION)
+
+    def the_game(self) -> int:
+        return self.ptr(self.the_game_global)
+
+    def ingame_state(self) -> int:
+        return self.ptr(self.ptr(self.the_game() + THE_GAME_STATE_CONTROLLER)
+                        + CONTROLLER_INGAME_STATE)
+
+    def area(self) -> int:
+        return self.ptr(self.session() + self.area_off)
+
+    def player_handle(self) -> int:
+        return self.ptr(self.ptr(self.session() + self.player_off) + PLAYER_HANDLE)
+
+    # --- entities ----------------------------------------------------------
+
+    def game_object(self, handle: int) -> int:
+        return self.ptr(self.ptr(handle + HANDLE_OBJECT_REF) + OBJECT_REF_GAME_OBJECT)
+
+    def location(self, handle: int) -> int:
+        return self.ptr(handle + GAME_OBJECT_LOCATION)
+
+    def components(self, handle: int) -> dict[str, int]:
+        """Every component on the entity whose type name we learned."""
+        obj = self.game_object(handle)
+        slots = self.ptr(handle + HANDLE_SLOTS)
+        begin = self.ptr(obj + GAME_OBJECT_COMPONENTS)
+        end = self.ptr(obj + GAME_OBJECT_COMPONENTS + 8)
+        if not begin or not slots or end < begin or end - begin > 0x10 * 256:
+            return {}
+        raw = self.read(begin, end - begin) or b""
+        by_key = {v: k for k, v in self.component_keys.items()}
+        out = {}
+        for i in range(0, len(raw), 0x10):
+            key, slot = struct.unpack_from("<Qi", raw, i)
+            if slot >= 0 and key in by_key:
+                out[by_key[key]] = self.ptr(slots + slot * 8)
+        return out
+
+    def component(self, handle: int, name: str) -> int:
+        return self.components(handle).get(name, 0)
+
+    def wstring(self, a: int, max_chars: int = 192) -> str:
+        """MSVC std::wstring: inline buffer while cap < 8, else a pointer."""
+        size, cap = self.u64(a + 0x10) or 0, self.u64(a + 0x18) or 0
+        if size > max_chars:
+            return ""
+        src = a if cap < 8 else self.ptr(a)
+        raw = self.read(src, size * 2) if size else b""
+        return raw.decode("utf-16-le", "replace") if raw else ""
+
+    def entity_path(self, handle: int) -> str:
+        details = self.ptr(handle + ENTITY_DETAILS)
+        return self.wstring(details + 0x08) if details else ""
+
+    def entities(self, sleeping: bool = True) -> list[tuple[str, int]]:
+        """(map, handle) for every entity in the awake (and sleep) map."""
+        manager = self.area() + AREA_ENTITY_MANAGER
+        out = []
+        for name, off in (("awake", ENTITY_MGR_AWAKE), ("sleep", ENTITY_MGR_SLEEP)):
+            if name == "sleep" and not sleeping:
+                continue
+            head = self.ptr(manager + off)
+            if not head:
+                continue
+            stack, node, seen = [], self.ptr(head + 8), set()  # root = head.parent
+            while (stack or (node and self.u8(node + TREE_IS_NIL) == 0)) and len(seen) < 20000:
+                while node and self.u8(node + TREE_IS_NIL) == 0 and node not in seen:
+                    stack.append(node)
+                    node = self.ptr(node)
+                if not stack:
+                    break
+                node = stack.pop()
+                seen.add(node)
+                out.append((name, self.ptr(node + TREE_VALUE)))
+                node = self.ptr(node + 0x10)
+        return out
+
+    # --- terrain -----------------------------------------------------------
+
+    def tile_map(self) -> dict:
+        tm = self.area() + AREA_TILE_MAP
+        cols, rows = self.i32(tm + TILE_COLS), self.i32(tm + TILE_ROWS)
+        layers = [(self.ptr(tm + TILE_LAYERS + i * TILE_LAYER_STRIDE),
+                   self.ptr(tm + TILE_LAYERS + i * TILE_LAYER_STRIDE + 8))
+                  for i in range(TILE_LAYER_COUNT)]
+        return {"addr": tm, "cols": cols, "rows": rows,
+                "width": cols * CELLS_PER_TILE, "height": rows * CELLS_PER_TILE,
+                "bytes_per_row": self.i32(tm + TILE_BYTES_PER_ROW), "layers": layers}
+
+    def layer(self, index: int, tm: dict | None = None) -> "Layer":
+        tm = tm or self.tile_map()
+        begin, end = tm["layers"][index]
+        data = self.read(begin, end - begin) if begin and end > begin else b""
+        return Layer(tm["width"], tm["height"], tm["bytes_per_row"], data or b"")
+
+    # --- player ------------------------------------------------------------
+
+    def player(self) -> dict:
+        h = self.player_handle()
+        loc = self.location(h)
+        return {
+            "handle": h,
+            "location": loc,
+            "grid": (self.i32(loc + LOC_GRID), self.i32(loc + LOC_GRID + 4)),
+            "world": (self.f32(loc + LOC_WORLD), self.f32(loc + LOC_WORLD + 4)),
+            "size": self.i8(loc + LOC_SIZE),
+            "alliance": self.u16(loc + LOC_ALLIANCE),
+        }
+
+    def action(self, actor: int) -> dict:
+        """Actor current/queued action and flags."""
+        cur = self.ptr(actor + ACTOR_CURRENT_ACTION)
+        queued = self.ptr(actor + ACTOR_QUEUED_ACTION)
+        out = {"flags": self.u16(actor + ACTOR_ACTION_FLAGS), "current": cur,
+               "queued": queued, "skill_id": None}
+        if cur:
+            out["skill_id"] = self.i16(cur + ACTION_SKILL_ID)
+            out["vtable"] = self.ptr(cur)
+        return out
+
+    # --- skills ------------------------------------------------------------
+
+    def skill_row(self, skill: int) -> int:
+        return self.ptr(self.ptr(skill + SKILL_ROW))
+
+    def skill_types(self, row: int) -> list[str]:
+        """ActiveSkillType Id strings of an ActiveSkills row."""
+        lst = self.ptr(row + ROW_TYPE_LIST)
+        if not lst:
+            return []
+        count = self.u64(lst + TYPES_COUNT) or 0
+        begin = self.ptr(lst + TYPES_BEGIN)
+        out = []
+        for i in range(min(count, 32)):
+            type_row = self.ptr(begin + i * TYPE_ENTRY_STRIDE)
+            out.append(self.dat_string(self.ptr(type_row)) if type_row else "?")
+        return out
+
+    def cooldown(self, actor: int, skill: int) -> dict | None:
+        """The skill's cooldown record on the actor's skill manager, matched by
+        Skill+0x40 (record +0x3C). Uses are raw 16-byte entries."""
+        flags = self.u16(skill + SKILL_FLAGS)
+        manager = actor + ACTOR_SKILL_MANAGER
+        begin = self.ptr(manager + MANAGER_COOLDOWNS)
+        end = self.ptr(manager + MANAGER_COOLDOWNS + 8)
+        if not begin or end < begin or end - begin > COOLDOWN_STRIDE * 64:
+            return None
+        for rec in range(begin, end, COOLDOWN_STRIDE):
+            if self.u16(rec + COOLDOWN_FLAGS) != flags:
+                continue
+            ub, ue = self.ptr(rec + COOLDOWN_USES_BEGIN), self.ptr(rec + COOLDOWN_USES_END)
+            uses = [self.read(u, COOLDOWN_USE_STRIDE)
+                    for u in range(ub, min(ue, ub + COOLDOWN_USE_STRIDE * 8), COOLDOWN_USE_STRIDE)]
+            return {"max_uses": self.u32(rec + COOLDOWN_MAX_USES),
+                    "ms": self.u32(rec + COOLDOWN_MS), "uses": uses}
+        return None
+
+    def bound_skills(self) -> list[dict]:
+        table = self.ptr(self.ingame_state() + INGAME_BOUND_SKILLS)
+        actor = self.component(self.player_handle(), "Actor")
+        out = []
+        for i in range(BOUND_SLOTS):
+            slot = self.ptr(table + BOUND_TABLE_SLOTS + i * 8)
+            skill = self.ptr(slot + BOUND_SLOT_SKILL) if slot else 0
+            if not skill:
+                continue
+            row = self.skill_row(skill)
+            out.append({
+                "slot": i,
+                "skill": skill,
+                "flags": self.u16(skill + SKILL_FLAGS),
+                "id": self.i16(skill + SKILL_ID),
+                "id_name": self.dat_string(self.ptr(row)) if row else "",
+                "types": self.skill_types(row) if row else [],
+                "usable": self.u8(skill + SKILL_USABLE),
+                "suppressed": self.u8(skill + SKILL_SUPPRESSED),
+                "cooldown": self.cooldown(actor, skill) if actor else None,
+            })
+        return out
+
+
+class Layer:
+    """One tile map layer: a 4-bit clearance class per Location cell."""
+
+    def __init__(self, width: int, height: int, bytes_per_row: int, data: bytes):
+        self.width, self.height, self.stride, self.data = width, height, bytes_per_row, data
+
+    def __call__(self, x: int, y: int) -> int:
+        if not (0 <= x < self.width and 0 <= y < self.height):
+            return 0
+        i = y * self.stride + x // 2
+        if i >= len(self.data):
+            return 0
+        b = self.data[i]
+        return b >> 4 if x & 1 else b & 0x0F
+
+
+# --- commands ---------------------------------------------------------------
+
+
+def cmd_roots(p: Poe, _args) -> None:
+    print(f"pid {p.pid} base {p.base:#x} size {p.size:#x}")
+    print(f"session holder {p.rva(p.session_holder)}  the_game {p.rva(p.the_game_global)}")
+    print(f"session {p.session():#x} (+area {p.area_off:#x}, +player {p.player_off:#x})")
+    print(f"the_game {p.the_game():#x}  ingame_state {p.ingame_state():#x}")
+    print(f"area {p.area():#x}  player handle {p.player_handle():#x}")
+    print(f"component keys: {len(p.component_keys)}")
+
+
+def cmd_player(p: Poe, _args) -> None:
+    pl = p.player()
+    print(f"handle {pl['handle']:#x}  location {pl['location']:#x}")
+    print(f"grid {pl['grid']}  world {pl['world']}  size {pl['size']}  alliance {pl['alliance']:#x}")
+    comps = p.components(pl["handle"])
+    print("components:", ", ".join(f"{k}={v:#x}" for k, v in sorted(comps.items())))
+    if "Actor" in comps:
+        a = p.action(comps["Actor"])
+        print(f"action flags {a['flags']:#x} current {a['current']:#x} skill_id {a['skill_id']}"
+              f" queued {a['queued']:#x}")
+
+
+def cmd_skills(p: Poe, _args) -> None:
+    for s in p.bound_skills():
+        cd = s["cooldown"]
+        cd_text = ""
+        if cd:
+            cd_text = f"  cd {len(cd['uses'])}/{cd['max_uses']} {cd['ms']}ms " + " ".join(
+                u.hex() for u in cd["uses"])
+        print(f"[{s['slot']:2}] {s['id_name'] or '?':28} id {s['id'] & 0xFFFF:#06x} "
+              f"key {s['flags']:#06x} usable {s['usable']} suppressed {s['suppressed']}{cd_text}")
+        print(f"     types: {', '.join(s['types'])}")
+
+
+def cmd_terrain(p: Poe, args) -> None:
+    tm = p.tile_map()
+    pl = p.player()
+    px, py = pl["grid"]
+    r = args.radius
+    layers = [p.layer(i, tm) for i in range(TILE_LAYER_COUNT)]
+    print(f"tile map {tm['width']}x{tm['height']} cells, player {px},{py} size {pl['size']}")
+    for i, layer in enumerate(layers):
+        hist = [0] * 16
+        for b in layer.data:
+            hist[b & 0xF] += 1
+            hist[b >> 4] += 1
+        used = {v: n for v, n in enumerate(hist) if n}
+        print(f"layer {i}: {len(layer.data)} bytes, values {used}")
+    for i, layer in enumerate(layers):
+        print(f"\nlayer {i} around the player (@ = player):")
+        for y in range(py - r, py + r + 1, 2):
+            row = "".join("@" if (x, y) == (px, py) or (x, y + 1) == (px, py)
+                          else "0123456789abcdef"[layer(x, y)]
+                          for x in range(px - r, px + r + 1))
+            print("  " + row.replace("0", "."))
+    diff = sum(1 for y in range(tm["height"]) for x in range(0, tm["width"], 2)
+               if (layers[0](x, y) == 0) != (layers[1](x, y) == 0))
+    print(f"\ncells (even x) blocked in exactly one of layers 0/1: {diff}")
+
+
+def cmd_entities(p: Poe, args) -> None:
+    """Entities near the player: map, id, grid, metadata path, components."""
+    px, py = p.player()["grid"]
+    for where, h in p.entities():
+        if not h or (p.u8(h + GAME_OBJECT_FLAGS) or 0) & 1:
+            continue
+        loc = p.location(h)
+        gx, gy = (p.i32(loc + LOC_GRID), p.i32(loc + LOC_GRID + 4)) if loc else (None, None)
+        if gx is None or gy is None:
+            continue
+        d = ((gx - px) ** 2 + (gy - py) ** 2) ** 0.5
+        if not args.all and d > args.radius:
+            continue
+        path = p.entity_path(h)
+        if args.grep and args.grep.lower() not in path.lower():
+            continue
+        comps = p.components(h)
+        print(f"{where} id {p.u32(h + GAME_OBJECT_ID)} @({gx},{gy}) d {d:5.0f} handle {h:#x}  {path}")
+        print("     " + ", ".join(f"{k}={v:#x}" for k, v in sorted(comps.items())))
+
+
+def cmd_watch(p: Poe, args) -> None:
+    """Position, action, and cooldowns over time — for timing movement skills."""
+    h = p.player_handle()
+    actor = p.component(h, "Actor")
+    animated = p.component(h, "Animated")
+    loc = p.location(h)
+    skills = {s["id"]: s for s in p.bound_skills()}
+    names = {sid: s["id_name"] for sid, s in skills.items()}
+    names[None] = "-"
+    out = open(args.out, "w", encoding="utf-8") if args.out else None
+    if out:
+        out.write("t,grid_x,grid_y,flags,action,action_vt,queued,clip_elapsed,clip_duration,cooldowns\n")
+    # One event per action (or idle stretch): when, how long, how far.
+    events = []
+    log = DebugOutput(p.pid)
+    t0 = time.perf_counter()
+    while time.perf_counter() - t0 < args.seconds:
+        t = time.perf_counter() - t0
+        grid = (p.i32(loc + LOC_GRID), p.i32(loc + LOC_GRID + 4))
+        a = p.action(actor)
+        clip = (p.f32(animated + ANIMATED_CLIP_ELAPSED), p.f32(animated + ANIMATED_CLIP_DURATION)) \
+            if animated else (0.0, 0.0)
+        cds = []
+        counts = []
+        for sid, s in skills.items():
+            cd = p.cooldown(actor, s["skill"])
+            counts.append(len(cd["uses"]) if cd else 0)
+            if cd and cd["uses"]:
+                cds.append(f"{names[sid]} {len(cd['uses'])}/{cd['max_uses']} "
+                           + " ".join(u.hex() for u in cd["uses"]))
+        sid = a["skill_id"]
+        label = names.get(sid, f"{sid}")
+        if out:
+            vt = p.rva(a["vtable"]) if a.get("vtable") else ""
+            out.write(f"{t:.4f},{grid[0]},{grid[1]},{a['flags']:#x},{label},{vt},{a['queued']:#x},"
+                      f"{clip[0]:.3f},{clip[1]:.3f},{' | '.join(cds)}\n")
+        # Instant skills (Frostblink) have no action; a new cooldown use marks them.
+        key = (sid, a["current"], tuple(counts))
+        if not events or events[-1]["key"] != key:
+            events.append({"key": key, "label": label, "t0": t, "t1": t, "g0": grid, "g1": grid,
+                           "clip": clip[1], "vt": p.rva(a["vtable"]) if a.get("vtable") else "",
+                           "cds": " | ".join(cds)})
+        ev = events[-1]
+        ev["t1"], ev["g1"] = t, grid
+        time.sleep(args.interval / 1000.0)
+    log.stop()
+    lines = [(t - t0, text) for t, text in log.lines]
+    if out:
+        for t, text in lines:
+            out.write(f"{t:.4f},,,,#log,,,,,{text}\n")
+        out.close()
+    rows = []
+    for ev in events:
+        dx, dy = ev["g1"][0] - ev["g0"][0], ev["g1"][1] - ev["g0"][1]
+        dist = (dx * dx + dy * dy) ** 0.5
+        rows.append((ev["t0"], f"{ev['t0']:7.3f}s {ev['t1'] - ev['t0']:6.3f}s {ev['label']:16} "
+                     f"moved {dist:6.1f} ({ev['g0'][0]},{ev['g0'][1]})->({ev['g1'][0]},{ev['g1'][1]}) "
+                     f"vt {ev['vt']} {ev['cds']}"))
+    if args.log:
+        rows += [(t, f"{t:7.3f}s   log  {text}") for t, text in lines
+                 if not args.grep or args.grep in text]
+    for _, row in sorted(rows, key=lambda r: r[0]):
+        print(row)
+
+
+def cmd_dump(p: Poe, args) -> None:
+    addr = int(args.addr, 16)
+    raw = p.read(addr, args.bytes)
+    if raw is None:
+        raise SystemExit("unreadable")
+    for off in range(0, len(raw), 16):
+        chunk = raw[off:off + 16]
+        hexs = " ".join(f"{b:02x}" for b in chunk)
+        text = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+        print(f"+{off:04x} {hexs:<48} {text}")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("roots").set_defaults(fn=cmd_roots)
+    sub.add_parser("player").set_defaults(fn=cmd_player)
+    sub.add_parser("skills").set_defaults(fn=cmd_skills)
+    t = sub.add_parser("terrain")
+    t.add_argument("radius", type=int, nargs="?", default=30)
+    t.set_defaults(fn=cmd_terrain)
+    e = sub.add_parser("entities")
+    e.add_argument("radius", type=float, nargs="?", default=150.0, help="location cells")
+    e.add_argument("--grep", help="only metadata paths containing this (case-insensitive)")
+    e.add_argument("--all", action="store_true", help="ignore the radius")
+    e.set_defaults(fn=cmd_entities)
+    w = sub.add_parser("watch")
+    w.add_argument("seconds", type=float, nargs="?", default=10.0)
+    w.add_argument("interval", type=float, nargs="?", default=16.0, help="ms")
+    w.add_argument("--out", help="CSV of every sample and log line")
+    w.add_argument("--log", action="store_true", help="print the overlay's debug lines")
+    w.add_argument("--grep", help="only debug lines containing this")
+    w.set_defaults(fn=cmd_watch)
+    d = sub.add_parser("dump")
+    d.add_argument("addr")
+    d.add_argument("bytes", type=lambda v: int(v, 0), nargs="?", default=0x100)
+    d.set_defaults(fn=cmd_dump)
+    args = ap.parse_args()
+    args.fn(Poe(), args)
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    main()

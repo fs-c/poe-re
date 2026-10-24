@@ -218,16 +218,19 @@ void draw_radar(const poe::ActivitySnapshot& activity) {
         "+y up");
 }
 
+// Bound skills, or only those `accept` allows.
 bool pick_skill(const char* label,
                 const std::optional<poe::SkillsSnapshot>& skills,
-                std::string& selected) {
+                std::string& selected,
+                bool (*accept)(const poe::SkillSnapshot&) = nullptr) {
     std::vector<std::string> ids;
     std::string blob = "none";
     blob.push_back('\0');
     int current = 0;
     if (skills) {
         for (const auto& skill : skills->skills) {
-            if (skill.id == poe::off::kSkillIdMove || skill.id_name.empty()) {
+            if (skill.id == poe::off::kSkillIdMove || skill.id_name.empty() ||
+                (accept != nullptr && !accept(skill))) {
                 continue;
             }
             ids.push_back(skill.id_name);
@@ -368,6 +371,39 @@ void draw_auto_play(const poe::sim::ExploreSnapshot& explore,
             ImGui::SetTooltip(
                 "Location cells around you that count as explored (23 per "
                 "tile). Applies from the next start.");
+        }
+        ImGui::SetNextItemWidth(-1.0f);
+        if (ImGui::SliderFloat("Manual pause", &cfg.manual_pause_s,
+                               poe::sim::kManualPauseMin,
+                               poe::sim::kManualPauseMax, "%.1f s")) {
+            sim.set_explore_config(cfg);
+            mark_settings_dirty();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip(
+                "A click or key press in the game hands control to you. "
+                "Auto-play waits this long after your last input.");
+        }
+        if (pick_skill("Travel skill", skills, cfg.travel_id,
+                       [](const poe::SkillSnapshot& s) { return s.travel; })) {
+            sim.set_explore_config(cfg);
+            mark_settings_dirty();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip(
+                "Moves along the ground (Shield Charge, Leap Slam). Used "
+                "instead of walking along long straight stretches.");
+        }
+        if (pick_skill("Blink skill", skills, cfg.blink_id,
+                       [](const poe::SkillSnapshot& s) { return s.blink; })) {
+            sim.set_explore_config(cfg);
+            mark_settings_dirty();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip(
+                "Teleports (Frostblink, Flame Dash). Cast as the travel skill "
+                "ends to skip its recovery, or on its own when travel is not "
+                "ready.");
         }
         draw_combat_controls(skills, sim);
     }
@@ -788,6 +824,52 @@ void draw_status_bar(std::string_view status,
         ImGui::SameLine(0.0f, 10.0f);
         ImGui::TextDisabled("%.*s", static_cast<int>(note.size()), note.data());
     }
+}
+
+// Auto-play state along the bottom of the map. Returns its height.
+float draw_map_status(const poe::sim::ExploreSnapshot& explore,
+                      const poe::sim::CombatSnapshot& combat, float op) {
+    char state[96];
+    ImU32 color = IM_COL32(150, 150, 150, 255);
+    if (explore.running && explore.manual_left_s > 0.0f) {
+        std::snprintf(state, sizeof(state), "manual · resumes in %.1fs",
+                      explore.manual_left_s);
+        color = IM_COL32(120, 200, 240, 255);
+    } else if (explore.running && combat.engaged) {
+        std::snprintf(state, sizeof(state), "%s",
+                      combat.note.empty() ? "fighting" : combat.note.c_str());
+        color = IM_COL32(240, 110, 90, 255);
+    } else if (explore.running) {
+        std::snprintf(state, sizeof(state), "%s", explore.note.c_str());
+        color = IM_COL32(255, 210, 70, 255);
+    } else if (explore.done) {
+        std::snprintf(state, sizeof(state), "explored");
+        color = IM_COL32(120, 220, 120, 255);
+    } else {
+        std::snprintf(state, sizeof(state), "auto-play off · F9%s%s",
+                      explore.note.empty() ? "" : " · ", explore.note.c_str());
+    }
+    char progress[48] = "";
+    if (const int seen = explore.covered + explore.open_left; seen > 0) {
+        std::snprintf(progress, sizeof(progress), "%d stops · %d%%",
+                      explore.stops_left, explore.covered * 100 / seen);
+    }
+
+    const ImVec2 pos = ImGui::GetWindowPos();
+    const ImVec2 size = ImGui::GetWindowSize();
+    const float h = ImGui::GetTextLineHeight() + 4.0f;
+    const ImVec2 top(pos.x, pos.y + size.y - h);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(top, ImVec2(pos.x + size.x, pos.y + size.y),
+                      IM_COL32(8, 8, 10, static_cast<int>(200 * op)));
+    const float right = ImGui::CalcTextSize(progress).x;
+    dl->PushClipRect(top, ImVec2(pos.x + size.x - right - 12.0f, pos.y + size.y),
+                     true);
+    dl->AddText(ImVec2(top.x + 6.0f, top.y + 2.0f), color, state);
+    dl->PopClipRect();
+    dl->AddText(ImVec2(pos.x + size.x - right - 6.0f, top.y + 2.0f),
+                IM_COL32(220, 220, 220, 230), progress);
+    return h;
 }
 
 }  // namespace
@@ -1242,11 +1324,13 @@ void draw_map(const sim::FrameSnapshot& snap, float* opacity,
         }
     }
 
+    const float status_h = draw_map_status(explore, combat, op);
     if (ctrl && ImGui::IsWindowHovered()) {
         const ImVec2 pos = ImGui::GetWindowPos();
         const ImVec2 size = ImGui::GetWindowSize();
         const char* hint = "drag pan    right-drag move    wheel zoom";
-        const ImVec2 text = ImVec2(pos.x + 8.0f, pos.y + size.y - 18.0f);
+        const ImVec2 text =
+            ImVec2(pos.x + 8.0f, pos.y + size.y - status_h - 18.0f);
         const ImVec2 text_size = ImGui::CalcTextSize(hint);
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->AddRectFilled(ImVec2(text.x - 4.0f, text.y - 1.0f),

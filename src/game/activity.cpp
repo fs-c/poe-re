@@ -351,7 +351,8 @@ void fill_rare_debuffs(const Game& game, const GameObjectHandle& handle,
 }
 
 std::shared_ptr<const WalkMap> read_walk_map(const Game& game,
-                                              std::uintptr_t area) {
+                                              std::uintptr_t area,
+                                              std::uint8_t min_walk) {
     const std::uintptr_t tilemap = area + off::kAreaTileMap;
     const auto cols = game.read<std::int32_t>(tilemap + off::kTileMapCols);
     const auto rows = game.read<std::int32_t>(tilemap + off::kTileMapRows);
@@ -388,6 +389,7 @@ std::shared_ptr<const WalkMap> read_walk_map(const Game& game,
     map->width = loc_w;
     map->height = loc_h;
     map->bytes_per_row = *bytes_per_row;
+    map->min_walk = min_walk;
     map->packed.resize(static_cast<std::size_t>(need));
     if (!game.read(*begin, map->packed.data(), map->packed.size())) {
         return {};
@@ -406,6 +408,21 @@ std::uintptr_t read_session_area(const Game& game, std::uintptr_t session) {
         return 0;
     }
     return *area;
+}
+
+// Lowest walk nibble the entity stands on: its size class + 1.
+std::optional<std::uint8_t> read_min_walk(const Game& game,
+                                          std::uintptr_t entity) {
+    const auto loc =
+        game.read<std::uintptr_t>(entity + off::kGameObjectLocation);
+    if (!loc || !plausible_ptr(*loc)) {
+        return std::nullopt;
+    }
+    const auto size = game.read<std::int8_t>(*loc + off::kLocationSize);
+    if (!size || *size < 0 || *size > 14) {
+        return std::nullopt;
+    }
+    return static_cast<std::uint8_t>(*size + 1);
 }
 
 std::int32_t read_entity_id(const Game& game, std::uintptr_t entity) {
@@ -641,10 +658,12 @@ void ActivityTracker::reset() {
 
 void ActivityTracker::refresh_walk(
     const Game& game,
+    const GameObjectHandle& player,
     std::uintptr_t session,
     std::chrono::steady_clock::time_point now) {
     const auto area = read_session_area(game, session);
-    if (area == 0) {
+    const auto min_walk = read_min_walk(game, player.address);
+    if (area == 0 || !min_walk) {
         walk_.reset();
         walk_area_ = 0;
         return;
@@ -652,7 +671,7 @@ void ActivityTracker::refresh_walk(
     if (walk_ && area == walk_area_ && now < walk_next_) {
         return;
     }
-    if (auto next = read_walk_map(game, area)) {
+    if (auto next = read_walk_map(game, area, *min_walk)) {
         walk_ = std::move(next);
         walk_area_ = area;
         walk_next_ = now + kWalkRefresh;
@@ -725,7 +744,14 @@ ActivitySnapshot ActivityTracker::update(
     if (now < next_ && last_.valid && last_.nearby_range == nearby_grid_range &&
         !map_due) {
         last_.moving = moving_;
-        refresh_walk(game, session, now);
+        // Hostiles keep their 80ms sample; the player's cell is read every
+        // tick so movement skills see where a charge or blink has got to.
+        if (const auto grid = read_grid(game, player.address);
+            grid && grid_set(*grid)) {
+            last_.grid_x = grid->x;
+            last_.grid_y = grid->y;
+        }
+        refresh_walk(game, player, session, now);
         last_.walk = walk_;
         return last_;
     }
@@ -758,7 +784,7 @@ ActivitySnapshot ActivityTracker::update(
         last_y_.reset();
     }
     snap.moving = moving_;
-    refresh_walk(game, session, now);
+    refresh_walk(game, player, session, now);
     snap.walk = walk_;
     if (map_due && snap.valid) {
         map_next_ = now + kMapInterval;

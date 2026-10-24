@@ -62,34 +62,32 @@ struct CooldownInfo {
     float duration = 0.0f;
 };
 
+// Cooldown record of the skill whose Skill+0x40 is `flags`, on the actor's
+// skill manager.
 CooldownInfo read_cooldown(const Game& game,
-                           std::uintptr_t actor,
-                           std::uint32_t key,
+                           std::uintptr_t manager,
                            std::uint16_t flags) {
     CooldownInfo info{};
     const auto begin =
-        game.read<std::uintptr_t>(actor + off::kActorCooldownsBegin);
-    const auto end = game.read<std::uintptr_t>(actor + off::kActorCooldownsEnd);
+        game.read<std::uintptr_t>(manager + off::kSkillManagerCooldownsBegin);
+    const auto end =
+        game.read<std::uintptr_t>(manager + off::kSkillManagerCooldownsEnd);
     if (!begin || !end || *end < *begin) {
         return info;
     }
     const auto bytes = *end - *begin;
-    if (bytes % off::kActorCooldownStride != 0) {
+    if (bytes % off::kSkillManagerCooldownStride != 0) {
         return info;
     }
-    auto count = bytes / off::kActorCooldownStride;
+    const auto count = bytes / off::kSkillManagerCooldownStride;
     if (count > kMaxCooldownRecords) {
         return info;
     }
     for (std::uint64_t i = 0; i < count; ++i) {
-        const auto rec = *begin + i * off::kActorCooldownStride;
-        const auto rec_key = game.read<std::uint32_t>(rec + off::kCooldownKey);
+        const auto rec = *begin + i * off::kSkillManagerCooldownStride;
         const auto rec_flags =
             game.read<std::uint16_t>(rec + off::kCooldownFlags);
-        if (!rec_key || *rec_key != key) {
-            continue;
-        }
-        if (rec_flags && *rec_flags != flags) {
+        if (!rec_flags || *rec_flags != flags) {
             continue;
         }
         const auto uses_begin =
@@ -253,6 +251,8 @@ bool has_type_id(const std::vector<std::uint32_t>& types, std::uint32_t want) {
 void classify_skill_types(SkillSnapshot& snap,
                           const std::vector<std::uint32_t>& types) {
     snap.warcry = has_type_id(types, off::kActiveSkillTypeWarcry);
+    snap.blink = has_type_id(types, off::kActiveSkillTypeBlink);
+    snap.travel = !snap.blink && has_type_id(types, off::kActiveSkillTypeTravel);
     snap.aura =
         !snap.warcry &&
         (has_type_id(types, off::kActiveSkillTypeHasReservation) ||
@@ -265,6 +265,8 @@ struct SkillRowInfo {
     std::string name;
     bool warcry = false;
     bool aura = false;
+    bool travel = false;
+    bool blink = false;
 };
 
 std::vector<std::uint32_t> read_types_from_row(const Game& game,
@@ -312,6 +314,8 @@ SkillRowInfo skill_row_info(const Game& game, std::uintptr_t row) {
     classify_skill_types(typed, read_types_from_row(game, row));
     info.warcry = typed.warcry;
     info.aura = typed.aura;
+    info.travel = typed.travel;
+    info.blink = typed.blink;
     cache.emplace(row, info);
     return info;
 }
@@ -349,6 +353,8 @@ std::optional<SkillSnapshot> read_skill(const Game& game,
             snap.name = info.name;
             snap.warcry = info.warcry;
             snap.aura = info.aura;
+            snap.travel = info.travel;
+            snap.blink = info.blink;
         }
     }
     if (snap.name.empty()) {
@@ -515,6 +521,10 @@ std::optional<SkillsSnapshot> read_skills(const Game& game,
         }
     }
 
+    const std::uintptr_t manager =
+        snap.actor != 0 && has_skill_manager(game, snap.actor)
+            ? snap.actor + off::kActorSkillManager
+            : 0;
     snap.skills.reserve(off::kBoundSkillSlots);
     for (std::uint32_t i = 0; i < off::kBoundSkillSlots; ++i) {
         if (bound[i].skill == 0) {
@@ -526,16 +536,11 @@ std::optional<SkillsSnapshot> read_skills(const Game& game,
         }
         skill->bound_slot = static_cast<int>(i);
         skill->action_index = off::kBoundSkillActionBase + i;
-        if (snap.actor != 0) {
-            const auto key = game.read<std::uint32_t>(bound[i].skill +
-                                                      off::kSkillCooldownKey);
-            if (key) {
-                const auto cd =
-                    read_cooldown(game, snap.actor, *key, skill->flags);
-                skill->on_cooldown = cd.on_cooldown;
-                skill->cooldown_remaining = cd.remaining;
-                skill->cooldown_duration = cd.duration;
-            }
+        if (manager != 0) {
+            const auto cd = read_cooldown(game, manager, skill->flags);
+            skill->on_cooldown = cd.on_cooldown;
+            skill->cooldown_remaining = cd.remaining;
+            skill->cooldown_duration = cd.duration;
         }
         snap.skills.push_back(std::move(*skill));
     }
