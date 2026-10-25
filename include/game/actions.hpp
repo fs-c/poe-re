@@ -1,94 +1,108 @@
 #pragma once
 
 #include "game/game.hpp"
+#include "game/grid.hpp"
 #include "game/player.hpp"
 #include "game/skills.hpp"
 
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <string>
 
 namespace poe {
 
-// QueueSkill input. `targeted` writes the hover world XY first (area curses).
+// One cast of a bound skill (QueueSkill). With `aim`, the hover is put on
+// that cell first.
 struct SkillUse {
     std::uintptr_t skill = 0;
     std::uintptr_t control = 0;
     std::uint32_t action_index = 0;
-    std::int32_t grid_x = 0;
-    std::int32_t grid_y = 0;
-    float world_x = 0.0f;
-    float world_y = 0.0f;
-    bool targeted = false;
+    std::optional<GridPoint> aim;
 };
 
-// One cast of `skill` with the hover on a location cell.
-[[nodiscard]] SkillUse aimed_skill_use(const SkillSnapshot& skill,
-                                       std::int32_t grid_x,
-                                       std::int32_t grid_y);
+[[nodiscard]] inline SkillUse skill_use(const SkillSnapshot& skill,
+                                        std::optional<GridPoint> aim = {}) {
+    return {skill.address, skill.control, skill.action_index, aim};
+}
 
+// The game functions the overlay calls. Found once (resolve, scanner thread);
+// every call is guarded against faults, and refuses while the area is not
+// live (it is null or freed during an instance swap). The game calls run on
+// the Sim's tick, toggle_pause on the window thread.
 class Actions {
    public:
+    explicit Actions(const Game& game) : game_(game) {}
+
+    bool resolve();
+    [[nodiscard]] bool ready() const;
+
+    void use_flask(const PlayerSnapshot& player, int slot);
+    void use_skill(const PlayerSnapshot& player, const SkillUse& use);
+    // Session_UseSkillAtTarget on the ground: Move, by its Skill+0x40 key.
+    void move_to(const PlayerSnapshot& player, std::uint16_t move_key,
+                 GridPoint at);
+    // A left click on an entity (Interact): walk to it and pick it up or use it.
+    void interact(const PlayerSnapshot& player, std::int32_t entity_id,
+                  GridPoint at);
+    // Opens the escape menu (pausing the game), or closes it when it is open.
+    void toggle_pause(const PlayerSnapshot& player);
+
+    // What the last call did, for the HUD.
+    [[nodiscard]] std::string note() const;
+
+   private:
     using UseFlaskSlotFn = std::uint8_t (*)(void* session, std::uint32_t slot);
-    using PopGameStateFn = void (*)(void* game,
-                                    std::uint32_t count,
+    using PopGameStateFn = void (*)(void* game, std::uint32_t count,
                                     bool deferred);
     using QueueSkillFn = void (*)(void* state_controller,
                                   std::uint32_t action_index,
                                   void* skill_shared_ptr);
     // Hover_SetEntity(hover, &saved_entity). See kHoverSetEntityAob.
-    using ClearHoverEntityFn = void (*)(void* hover, void* entity);
-    using UseSkillAtTargetFn = void (*)(void* session,
-                                        std::uint16_t skill_key,
+    using HoverSetEntityFn = void (*)(void* hover, void* entity);
+    using UseSkillAtTargetFn = void (*)(void* session, std::uint16_t skill_key,
                                         std::int32_t entity_id,
                                         const std::int32_t* grid,
-                                        std::uint16_t flags,
-                                        std::uint8_t extra);
+                                        std::uint16_t flags, std::uint8_t extra);
 
-    bool resolve(const Game& game);
-    void use_flask(const Game& game,
-                   const PlayerSnapshot& player,
-                   std::uint32_t slot);
-    void use_skill(const Game& game,
-                   const PlayerSnapshot& player,
-                   const SkillUse& use);
-    // Ground-target Session_UseSkillAtTarget. skill_key is Skill+0x40.
-    // entity id 0 uses grid as absolute Location cells.
-    void move_to_grid(const Game& game,
-                      const PlayerSnapshot& player,
-                      std::uint16_t skill_key,
-                      std::int32_t grid_x,
-                      std::int32_t grid_y,
-                      const char* label = "move");
-    // Left click on a ground item: walk to it and pick it up (Interact on the
-    // WorldItem entity `entity_id`).
-    void pick_up(const Game& game,
-                 const PlayerSnapshot& player,
-                 std::int32_t entity_id,
-                 std::int32_t grid_x,
-                 std::int32_t grid_y);
-    void open_pause(const Game& game, const PlayerSnapshot& player);
+    struct Fns {
+        UseFlaskSlotFn use_flask = nullptr;
+        PopGameStateFn pop_state = nullptr;
+        QueueSkillFn queue_skill = nullptr;
+        HoverSetEntityFn hover_set_entity = nullptr;
+        UseSkillAtTargetFn use_at_target = nullptr;
+    };
 
-    [[nodiscard]] bool ready() const;
-    [[nodiscard]] std::string note() const;
+    [[nodiscard]] Fns fns() const;
+    void set_note(const char* fmt, ...);
+    // Puts the skill hover on a cell, clearing a hovered entity.
+    bool aim_hover(const PlayerSnapshot& player, GridPoint at,
+                   HoverSetEntityFn set_entity);
+    void use_at_target(const PlayerSnapshot& player, std::uint16_t skill_key,
+                       std::int32_t entity_id, GridPoint at, const char* label);
+    void open_escape_menu(const PlayerSnapshot& player);
 
-   private:
-    void set_note(std::string text);
-    void use_at_target(const Game& game,
-                       const PlayerSnapshot& player,
-                       std::uint16_t skill_key,
-                       std::int32_t entity_id,
-                       std::int32_t grid_x,
-                       std::int32_t grid_y,
-                       const char* label);
-
-    UseFlaskSlotFn use_flask_ = nullptr;
-    PopGameStateFn pop_state_ = nullptr;
-    QueueSkillFn queue_skill_ = nullptr;
-    ClearHoverEntityFn clear_hover_ = nullptr;
-    UseSkillAtTargetFn use_at_target_ = nullptr;
-    std::string note_ = "resolving...";
+    const Game& game_;
     mutable std::mutex mu_;
+    Fns fns_;
+    bool ready_ = false;
+    std::string note_ = "resolving...";
+};
+
+// The game calls of one tick, for that tick's player.
+struct Controls {
+    Actions& actions;
+    const PlayerSnapshot& player;
+
+    void cast(const SkillSnapshot& skill, std::optional<GridPoint> aim = {}) const {
+        actions.use_skill(player, skill_use(skill, aim));
+    }
+    void move(std::uint16_t move_key, GridPoint at) const {
+        actions.move_to(player, move_key, at);
+    }
+    void interact(std::int32_t entity_id, GridPoint at) const {
+        actions.interact(player, entity_id, at);
+    }
 };
 
 }  // namespace poe

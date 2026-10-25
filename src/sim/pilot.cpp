@@ -1,10 +1,7 @@
 #include "sim/pilot.hpp"
 
-#include "game/actions.hpp"
-#include "game/life.hpp"
 #include "game/log.hpp"
-#include "game/player.hpp"
-#include "game/skills.hpp"
+#include "game/offsets.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -59,12 +56,6 @@ constexpr auto kBlindHold = std::chrono::milliseconds(2000);
 // Ticks further apart than this mean the game was not running (paused).
 constexpr auto kTickGap = std::chrono::milliseconds(250);
 
-float dist(GridPoint a, GridPoint b) {
-    const double dx = static_cast<double>(a.x) - b.x;
-    const double dy = static_cast<double>(a.y) - b.y;
-    return static_cast<float>(std::sqrt(dx * dx + dy * dy));
-}
-
 float seconds(Clock::duration d) {
     return std::chrono::duration<float>(d).count();
 }
@@ -95,14 +86,14 @@ float path_length(const std::vector<GridPoint>& path) {
 }
 
 // Where to walk to get to `goal`: itself on a straight open line, else the
-// furthest point of the planned path on one within kAimCap. Empty when there
-// is no way.
+// furthest point of a path no longer than `max_len` on one within kAimCap.
+// Empty when there is no way.
 std::optional<GridPoint> step_toward(const NavGrid& nav, GridPoint pos,
-                                     GridPoint goal) {
+                                     GridPoint goal, float max_len) {
     if (nav.line_open(pos, goal)) {
         return goal;
     }
-    const auto path = find_path(nav, pos, goal);
+    const auto path = find_path(nav, pos, goal, nullptr, max_len);
     for (std::size_t i = path.size(); i-- > 0;) {
         if (dist(path[i], pos) <= static_cast<float>(kAimCap) &&
             nav.line_open(pos, path[i])) {
@@ -112,20 +103,33 @@ std::optional<GridPoint> step_toward(const NavGrid& nav, GridPoint pos,
     return std::nullopt;
 }
 
-const SkillSnapshot* find_attack(const SkillsSnapshot& skills,
-                                 const std::string& id) {
-    if (id.empty()) {
-        return nullptr;
-    }
-    for (const auto& skill : skills.skills) {
-        if (skill.id != off::kSkillIdMove && skill.id_name == id) {
-            return &skill;
-        }
-    }
-    return nullptr;
-}
-
 }  // namespace
+
+const char* pilot_mode_name(PilotMode mode) {
+    switch (mode) {
+        case PilotMode::Off:
+            return "off";
+        case PilotMode::Paused:
+            return "game paused";
+        case PilotMode::Manual:
+            return "manual control";
+        case PilotMode::Waiting:
+            return "waiting";
+        case PilotMode::Leave:
+            return "leave";
+        case PilotMode::Attack:
+            return "attack";
+        case PilotMode::Stay:
+            return "stay";
+        case PilotMode::Space:
+            return "space";
+        case PilotMode::Loot:
+            return "loot";
+        case PilotMode::Route:
+            return "route";
+    }
+    return "?";
+}
 
 void Pilot::reset() {
     *this = Pilot{};
@@ -164,13 +168,10 @@ void Pilot::track(const ActivitySnapshot& activity, GridPoint pos,
         (void)id;
         t.dist = dist(pos, t.at);
     }
-    for (const auto& h : activity.fight) {
-        if (h.id == 0) {
-            continue;
-        }
+    for (const auto& h : activity.monsters) {
         Track& t = tracks_[h.id];
-        t.at = {h.grid_x, h.grid_y};
-        t.rarity = h.rarity > 3 ? 3 : h.rarity;
+        t.at = h.at;
+        t.rarity = h.rarity;
         t.life = h.life;
         t.life_max = h.life_max;
         t.dist = dist(pos, t.at);
@@ -199,7 +200,7 @@ void Pilot::track(const ActivitySnapshot& activity, GridPoint pos,
         // Gone close by after we hit it: dead. Its life when first hit, over
         // the time it took, is what we deal.
         if (t.hit != Clock::time_point{} &&
-            t.dist <= kFightRange * kKillNear && t.life_at_hit > 0) {
+            t.dist <= kScanRange * kKillNear && t.life_at_hit > 0) {
             const float took = seconds(t.seen - t.hit);
             if (took >= 0.2f) {
                 const float sample = static_cast<float>(t.life_at_hit) / took;
@@ -237,17 +238,21 @@ float Pilot::eta(const Track& t, Clock::time_point now) const {
 }
 
 std::pair<std::int32_t, const Pilot::Track*> Pilot::choose_focus(
-    const PilotConfig& cfg, bool spaced, const NavGrid& nav, GridPoint pos,
+    const AutoPlayConfig& cfg, bool spaced, const NavGrid& nav, GridPoint pos,
     Clock::time_point now) {
-    const float range = static_cast<float>(clamp_attack_range(cfg.range_cells));
+    const float range = static_cast<float>(cfg.range);
     std::int32_t best_id = 0;
     const Track* best = nullptr;
-    // Each monster's decision is logged when it changes, with its id.
-    const auto why = [](std::int32_t id, Track& t, const char* reason) {
+    // Each monster's decision is logged when it changes, with its id, unless
+    // it is one the rules ignore or one that just went out of sight.
+    const auto why = [](std::int32_t id, Track& t, const char* reason,
+                        bool log = true) {
         if (std::strcmp(t.why, reason) != 0) {
             t.why = reason;
-            dbg("pilot: #%d rarity %d %s (%.0f cells, life %d/%d)", id,
-                t.rarity, reason, t.dist, t.life, t.life_max);
+            if (log) {
+                dbg("pilot: #%d rarity %d %s (%.0f cells, life %d/%d)", id,
+                    t.rarity, reason, t.dist, t.life, t.life_max);
+            }
         }
     };
     std::vector<std::pair<std::int32_t, Track*>> wanted;
@@ -257,12 +262,12 @@ std::pair<std::int32_t, const Pilot::Track*> Pilot::choose_focus(
             continue;
         }
         if (now - t.seen > (blind_ ? kBlindHold : kDropout)) {
-            why(id, t, "missing from the fight list");
+            why(id, t, "out of sight", false);
             continue;
         }
-        const RarityRule& rule = cfg.rules[t.rarity];
+        const RarityRule& rule = cfg.targets[t.rarity];
         if (rule.policy == TargetPolicy::Ignore) {
-            why(id, t, "ignored by rule");
+            why(id, t, "ignored by rule", false);
             continue;
         }
         const bool kill = rule.policy == TargetPolicy::Kill;
@@ -275,7 +280,7 @@ std::pair<std::int32_t, const Pilot::Track*> Pilot::choose_focus(
         // grid allows (planned now and then).
         if (!nav.line_open(pos, t.at)) {
             if (now - t.way_at >= kWayEvery) {
-                const auto path = find_path(nav, pos, t.at);
+                const auto path = find_path(nav, pos, t.at, nullptr, reach);
                 t.way = path.empty() ? kNever : path_length(path);
                 t.way_at = now;
             }
@@ -368,8 +373,8 @@ bool Pilot::reachable(const Explorer& route, GridPoint pos, GridPoint p) const {
 
 bool Pilot::crowded(const ActivitySnapshot& activity, GridPoint pos,
                     GridPoint aim) const {
-    for (const auto& h : activity.fight) {
-        if (to_segment({h.grid_x, h.grid_y}, pos, aim) <= kCrowd) {
+    for (const auto& h : activity.monsters) {
+        if (to_segment(h.at, pos, aim) <= kCrowd) {
             return true;
         }
     }
@@ -379,7 +384,7 @@ bool Pilot::crowded(const ActivitySnapshot& activity, GridPoint pos,
 void Pilot::log_changes(const PilotSnapshot& s) {
     if (s.mode != logged_mode_) {
         logged_mode_ = s.mode;
-        dbg("pilot: %s%s%s (damage %.0f%%/s)", s.mode.c_str(),
+        dbg("pilot: %s%s%s (damage %.0f%%/s)", pilot_mode_name(s.mode),
             s.note.empty() ? "" : " · ", s.note.c_str(), s.danger * 100.0f);
     }
     if (focus_ != logged_focus_) {
@@ -394,45 +399,39 @@ void Pilot::log_changes(const PilotSnapshot& s) {
     }
 }
 
-PilotSnapshot Pilot::tick(const PilotConfig& cfg,
+PilotSnapshot Pilot::tick(const AutoPlayConfig& cfg,
                           const ActivitySnapshot& activity,
                           const SkillsSnapshot* skills, const LifeSnapshot* life,
                           const MoveSkills& move, Explorer& route,
-                          Actions& actions, const Game& game,
-                          const PlayerSnapshot& player, Clock::time_point now,
+                          const Controls& ctl, Clock::time_point now,
                           PilotHold hold) {
-    PilotSnapshot s = decide(cfg, activity, skills, life, move, route, actions,
-                             game, player, now, hold);
+    PilotSnapshot s = decide(cfg, activity, skills, life, move, route, ctl, now, hold);
     log_changes(s);
-    s.range = static_cast<float>(clamp_attack_range(cfg.range_cells));
+    s.range = static_cast<float>(cfg.range);
     s.travelling = mover_.travelling();
-    const auto usable = [](const SkillSnapshot* skill) {
-        return skill != nullptr && skill->usable && !skill->in_use &&
-               !skill->on_cooldown;
+    const auto ready = [](const SkillSnapshot* skill) {
+        return skill != nullptr && skill->ready();
     };
-    s.blink_ready = usable(move.blink);
-    s.travel_ready = usable(move.travel);
+    s.blink_ready = ready(move.blink);
+    s.travel_ready = ready(move.travel);
     if (skills != nullptr) {
-        const SkillSnapshot* attack = find_attack(*skills, cfg.attack_id);
-        s.attack_ready = usable(attack) && attack->flags != 0 && now >= next_attack_;
+        s.attack_ready = ready(skills->find(cfg.attack_id)) && now >= next_attack_;
     }
     for (const auto& [id, t] : tracks_) {
-        (void)id;
         s.tracks.push_back(
-            {id, t.at, t.rarity, cfg.rules[t.rarity].policy, t.gave_up});
+            {id, t.at, t.rarity, cfg.targets[t.rarity].policy, t.gave_up});
     }
     return s;
 }
 
-PilotSnapshot Pilot::decide(const PilotConfig& cfg,
+PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg,
                             const ActivitySnapshot& activity,
                             const SkillsSnapshot* skills,
                             const LifeSnapshot* life, const MoveSkills& move,
-                            Explorer& route, Actions& actions, const Game& game,
-                            const PlayerSnapshot& player, Clock::time_point now,
-                            PilotHold hold) {
+                            Explorer& route, const Controls& ctl,
+                            Clock::time_point now, PilotHold hold) {
     PilotSnapshot s;
-    const GridPoint pos{activity.grid_x, activity.grid_y};
+    const GridPoint pos = activity.pos;
     window_s_ = cfg.dps_window_s;
     // Time the Pilot did not act (paused, manual, off, or the game not ticking)
     // does not count against a target's budget.
@@ -461,22 +460,22 @@ PilotSnapshot Pilot::decide(const PilotConfig& cfg,
         saw_attack_ = false;
         ignore_live_ = false;
         looter_.reset();
-        s.mode = "off";
+        s.mode = PilotMode::Off;
         return s;
     }
     if (hold != PilotHold::None) {
-        s.mode = hold == PilotHold::Paused ? "game paused" : "manual control";
+        s.mode = hold == PilotHold::Paused ? PilotMode::Paused : PilotMode::Manual;
         return s;
     }
     if (!activity.valid || skills == nullptr || skills->move_key() == 0) {
-        s.mode = "waiting";
+        s.mode = PilotMode::Waiting;
         s.note = "no Move skill bound";
         return s;
     }
     mover_.observe(pos, *skills, move, now);
 
     const auto go = [&](GridPoint at, MoveOptions opts) {
-        mover_.go(pos, at, move, opts, *skills, actions, game, player, now);
+        mover_.go(pos, at, move, opts, *skills, ctl, now);
         s.has_aim = true;
         s.aim = at;
     };
@@ -487,7 +486,7 @@ PilotSnapshot Pilot::decide(const PilotConfig& cfg,
     }
     if (now < leave_until_) {
         focus_ = 0;
-        s.mode = "leave";
+        s.mode = PilotMode::Leave;
         float best_score = -1.0f;
         GridPoint best{};
         for (const float r : {kFleeDist, kFleeDist * 0.5f}) {
@@ -498,8 +497,8 @@ PilotSnapshot Pilot::decide(const PilotConfig& cfg,
                     continue;
                 }
                 float score = kNever;
-                for (const auto& h : activity.fight) {
-                    score = (std::min)(score, dist(p, {h.grid_x, h.grid_y}));
+                for (const auto& h : activity.monsters) {
+                    score = (std::min)(score, dist(p, h.at));
                 }
                 if (score > best_score) {
                     best_score = score;
@@ -522,7 +521,7 @@ PilotSnapshot Pilot::decide(const PilotConfig& cfg,
     const bool spaced = danger_ >= cfg.danger_space;
     const NavGrid* nav = route.nav();
     if (nav == nullptr) {
-        s.mode = "waiting";
+        s.mode = PilotMode::Waiting;
         s.note = "no walk grid";
         return s;
     }
@@ -537,8 +536,8 @@ PilotSnapshot Pilot::decide(const PilotConfig& cfg,
                                            : 0.0f;
         s.focus_eta_s = eta(*focus, now);
         s.focus_id = focus_id;
-        s.focus_budget_s = cfg.rules[focus->rarity].policy == TargetPolicy::Kill
-                               ? cfg.rules[focus->rarity].budget_s
+        s.focus_budget_s = cfg.targets[focus->rarity].policy == TargetPolicy::Kill
+                               ? cfg.targets[focus->rarity].budget_s
                                : 0.0f;
         if (focus->hit != Clock::time_point{}) {
             s.focus_elapsed_s = seconds(now - focus->hit);
@@ -554,21 +553,19 @@ PilotSnapshot Pilot::decide(const PilotConfig& cfg,
     const bool picking = skills->current_action != 0 &&
                          skills->current_skill_id == off::kSkillIdInteract;
     if (!mover_.travelling() && !picking && attack_busy(*skills, now)) {
-        s.mode = "attack";
+        s.mode = PilotMode::Attack;
         s.note = "swinging";
         return s;
     }
 
-    const float range = static_cast<float>(clamp_attack_range(cfg.range_cells));
-    const SkillSnapshot* attack = find_attack(*skills, cfg.attack_id);
+    const float range = static_cast<float>(cfg.range);
+    const SkillSnapshot* attack = skills->find(cfg.attack_id);
     if (focus != nullptr && !mover_.travelling()) {
         const bool can_attack =
-            attack != nullptr && attack->flags != 0 && attack->usable &&
-            !attack->in_use && !attack->on_cooldown && now >= next_attack_ &&
+            attack != nullptr && attack->ready() && now >= next_attack_ &&
             focus->dist <= range * kInRange && nav->line_open(pos, focus->at);
         if (can_attack) {
-            actions.use_skill(game, player,
-                              aimed_skill_use(*attack, focus->at.x, focus->at.y));
+            ctl.cast(*attack, focus->at);
             next_attack_ = now + std::chrono::duration_cast<Clock::duration>(
                                      std::chrono::duration<float>(cfg.attack_pause_s));
             waiting_attack_ = true;
@@ -585,12 +582,12 @@ PilotSnapshot Pilot::decide(const PilotConfig& cfg,
             dbg("pilot: attack #%d with %s, rarity %d at %.0f cells, life %d/%d",
                 focus_id, attack->name.c_str(), focus->rarity, focus->dist, focus->life,
                 focus->life_max);
-            s.mode = "attack";
+            s.mode = PilotMode::Attack;
             s.note = attack->name;
             return s;
         }
 
-        const bool kill = cfg.rules[focus->rarity].policy == TargetPolicy::Kill;
+        const bool kill = cfg.targets[focus->rarity].policy == TargetPolicy::Kill;
         const float fx = static_cast<float>(focus->at.x - pos.x);
         const float fy = static_cast<float>(focus->at.y - pos.y);
         const bool ahead = fx * route_dx_ + fy * route_dy_ > 0.0f;
@@ -605,11 +602,11 @@ PilotSnapshot Pilot::decide(const PilotConfig& cfg,
             const float uy = -fy / d;
             const float hi = range * kStayHi;
             const float lo = range * (spaced ? kStayLoSpaced : kStayLo);
-            s.mode = spaced ? "space" : "stay";
+            s.mode = spaced ? PilotMode::Space : PilotMode::Stay;
             // Closing in goes round walls; with no straight line to the focus
             // it is the focus itself that is walked to.
             const auto close_to = [&](GridPoint goal, const char* note) {
-                if (const auto aim = step_toward(*nav, pos, goal)) {
+                if (const auto aim = step_toward(*nav, pos, goal, range * kLeash)) {
                     go(*aim, {!(spaced && crowded(activity, pos, *aim)), true});
                     s.note = note;
                 } else {
@@ -658,15 +655,15 @@ PilotSnapshot Pilot::decide(const PilotConfig& cfg,
     }
 
     if (!mover_.travelling()) {
-        if (const auto item = looter_.tick(cfg.loot, activity, pos, picking, now)) {
-            actions.pick_up(game, player, item->id, item->grid_x, item->grid_y);
+        if (const auto item = looter_.tick(cfg, activity, pos, picking, now)) {
+            ctl.interact(item->id, item->at);
             mover_.interrupted();
-            s.mode = "loot";
+            s.mode = PilotMode::Loot;
             s.note = item->name;
             return s;
         }
         if (!looter_.note().empty() && !looter_.stopped()) {
-            s.mode = "loot";
+            s.mode = PilotMode::Loot;
             s.note = looter_.note();
             return s;
         }
@@ -674,7 +671,7 @@ PilotSnapshot Pilot::decide(const PilotConfig& cfg,
 
     // On along the route. Taking damage, travel skills keep out of the
     // monsters, where they would stop anyway.
-    s.mode = "route";
+    s.mode = PilotMode::Route;
     const auto aim = route.follow(pos, kAimCap, mover_.travelling(), now);
     if (!aim) {
         s.note = "waiting for the route";

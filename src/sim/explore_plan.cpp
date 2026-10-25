@@ -50,12 +50,6 @@ bool cancelled(const Cancel* cancel) {
     return cancel != nullptr && cancel->load(std::memory_order_relaxed);
 }
 
-long long dist_sq(GridPoint a, GridPoint b) {
-    const long long dx = static_cast<long long>(a.x) - b.x;
-    const long long dy = static_cast<long long>(a.y) - b.y;
-    return dx * dx + dy * dy;
-}
-
 int octile(GridPoint a, GridPoint b) {
     const int dx = std::abs(a.x - b.x);
     const int dy = std::abs(a.y - b.y);
@@ -363,7 +357,8 @@ std::optional<GridPoint> NavGrid::nearest_open(GridPoint p, int max_r) const {
 }
 
 std::vector<GridPoint> find_path(const NavGrid& nav, GridPoint from,
-                                 GridPoint to, const Cancel* cancel) {
+                                 GridPoint to, const Cancel* cancel,
+                                 float max_len) {
     const auto start = nav.nearest_open(from, kSnap);
     const auto goal = nav.nearest_open(to, kSnap);
     if (!start || !goal) {
@@ -376,6 +371,10 @@ std::vector<GridPoint> find_path(const NavGrid& nav, GridPoint from,
     const int g = nav.node_at(*goal);
     const GridPoint gp = nav.node_point(g);
     cost[static_cast<std::size_t>(s)] = 0;
+    // Wall costs at most triple a step, so no path within `max_len` costs
+    // more than this.
+    const int max_cost =
+        max_len > 0.0f ? static_cast<int>(3.0f * max_len * kStraight) : INT_MAX;
     MinHeap heap;
     heap.push({octile(nav.node_point(s), gp), s});
     int links[NavGrid::kMaxLinks];
@@ -383,7 +382,7 @@ std::vector<GridPoint> find_path(const NavGrid& nav, GridPoint from,
     while (!heap.empty()) {
         const auto [f, i] = heap.top();
         heap.pop();
-        if (i == g) {
+        if (i == g || f > max_cost) {
             break;
         }
         const GridPoint p = nav.node_point(i);

@@ -1,0 +1,174 @@
+#pragma once
+
+#include "game/flask.hpp"
+#include "game/item.hpp"
+
+#include <array>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Everything the user sets. Saved to the ini (ui/settings.cpp): enums as their
+// int values, so new values go at the end.
+
+namespace poe::sim {
+
+template <typename T>
+struct Limits {
+    T min;
+    T max;
+};
+
+// ---- Flasks ------------------------------------------------------------
+
+enum class FlaskMode : int {
+    Off = 0,
+    KeepUp,     // flasks recast around expiry; tinctures while off
+    OnLowLife,  // unreserved life at or below the threshold
+    OnLowMana,
+};
+inline constexpr const char* kFlaskModeNames =
+    "Off\0Keep up\0On low life\0On low mana\0";
+
+inline constexpr Limits<float> kFlaskThreshold{0.05f, 0.95f};
+inline constexpr Limits<float> kFlaskRetrigger{0.25f, 8.0f};
+
+// The rule of one flask, by base type: flasks of one base are one flask
+// (same_flask).
+struct FlaskRule {
+    std::string base;
+    FlaskMode mode = FlaskMode::Off;
+    float threshold = 0.5f;    // OnLowLife / OnLowMana
+    float retrigger_s = 1.0f;  // OnLowLife / OnLowMana: least time between uses
+    bool near_enemies = true;  // KeepUp: only while enemies are near
+};
+
+// Until edited: life and hybrid flasks on low life, mana flasks on low mana,
+// everything else (utility flasks, tinctures) kept up. By English base names.
+[[nodiscard]] FlaskRule default_flask_rule(const FlaskSlotSnapshot& slot);
+
+// ---- Skills ------------------------------------------------------------
+
+enum class SkillMode : int {
+    Off = 0,
+    KeepUp,      // its buff, aura, or warcry exerts; else on its cooldown
+    OnInterval,  // every interval_s
+    OnRares,     // a curse kept up on near rare and unique monsters
+    OnDamage,    // when life or energy shield drops
+};
+inline constexpr const char* kSkillModeNames =
+    "Off\0Keep up\0Every N seconds\0On rare/unique\0On damage taken\0";
+
+inline constexpr Limits<float> kSkillInterval{0.5f, 60.0f};
+
+// The rule of one bound skill, by ActiveSkills id.
+struct SkillRule {
+    std::string id;
+    SkillMode mode = SkillMode::Off;
+    float interval_s = 4.0f;  // OnInterval; OnRares when the curse is unseen
+    bool near_enemies = true;  // KeepUp (not toggle auras) and OnInterval
+    bool wait_for_animation = true;  // not while another skill is in use
+};
+
+inline constexpr Limits<float> kMinMana{0.05f, 0.9f};
+
+// ---- Auto-play ---------------------------------------------------------
+
+// What auto-play does about a monster of one rarity.
+enum class TargetPolicy : int {
+    Ignore = 0,
+    OnTheWay,  // attacked when in range, never stopped for
+    Kill,      // stayed for until dead or its budget is spent
+};
+inline constexpr const char* kTargetPolicyNames = "Ignore\0On the way\0Kill\0";
+
+struct RarityRule {
+    TargetPolicy policy = TargetPolicy::Ignore;
+    float budget_s = 0.0f;  // Kill: longest it may take, 0 for no limit
+};
+
+// A ground item is picked up when a row matches it: its base name and
+// metadata path both match their glob (empty matches anything) and its rarity
+// reaches `min_rarity`.
+struct LootRule {
+    std::string name;  // "*Chaos Orb*"
+    std::string path;  // "*Currency*"
+    int min_rarity = kRarityRare;
+};
+
+inline constexpr Limits<int> kExploreRadius{48, 400};
+inline constexpr Limits<float> kManualPause{0.5f, 30.0f};
+inline constexpr Limits<int> kAttackRange{32, 148};
+inline constexpr Limits<float> kAttackPause{0.1f, 10.0f};
+inline constexpr Limits<float> kDpsWindow{0.5f, 15.0f};
+inline constexpr float kBudgetMax = 60.0f;
+// Incoming damage, as a fraction of health max per second.
+inline constexpr Limits<float> kDanger{0.02f, 1.0f};
+inline constexpr Limits<int> kLootRange{20, 160};
+inline constexpr std::size_t kMaxRules = 48;
+
+struct AutoPlayConfig {
+    // Exploration: location cells around the player that count as seen, and
+    // how long it waits after the player's own input.
+    int radius = 175;
+    float manual_pause_s = 1.0f;
+    // ActiveSkills ids of the movement skills it uses; empty walks.
+    std::string travel_id;
+    std::string blink_id;
+    // Combat. Attacks go out within `range`; the pause is the least time
+    // between attacks (a trigger skill can be fired faster than is useful);
+    // kill times are estimated over the DPS window.
+    std::string attack_id;
+    int range = 76;
+    float attack_pause_s = 0.4f;
+    float dps_window_s = 3.0f;
+    // By rarity: Normal, Magic, Rare, Unique.
+    std::array<RarityRule, 4> targets{{{TargetPolicy::Ignore, 0.0f},
+                                       {TargetPolicy::Kill, 3.0f},
+                                       {TargetPolicy::Kill, 8.0f},
+                                       {TargetPolicy::Kill, 0.0f}}};
+    // Keep more distance from this much incoming damage, leave at this.
+    float danger_space = 0.08f;
+    float danger_leave = 0.25f;
+    bool loot = false;
+    int loot_range = 100;
+    std::vector<LootRule> loot_rules;
+};
+
+// ---- All ---------------------------------------------------------------
+
+inline constexpr Limits<int> kNearRange{4, 80};
+inline constexpr Limits<float> kJitter{0.0f, 0.4f};
+inline constexpr Limits<float> kPauseThreshold{0.05f, 0.8f};
+
+struct Config {
+    std::vector<FlaskRule> flasks;
+    std::vector<SkillRule> skills;
+    // Hold automatic skills while unreserved mana is below `min_mana`, so a
+    // cheap support skill cannot keep the pool below the main attack's cost.
+    bool hold_at_low_mana = false;
+    float min_mana = 0.25f;
+    // Press the detonate-mines button whenever it is up.
+    bool detonate_mines = false;
+    // Open the escape menu when health falls to this fraction.
+    bool pause_at_low_health = false;
+    float pause_threshold = 0.35f;
+    AutoPlayConfig auto_play;
+    // See LifeSnapshot.
+    bool es_counts_against_mana = false;
+    // Location cells: enemies this close are "near" for flasks and skills.
+    int near_range = 16;
+    // Keep-up recasts land within N(0, jitter) seconds of the expiry.
+    float jitter_s = 0.08f;
+};
+
+// Every value into its limits; rules without a key are dropped.
+void sanitize(Config& cfg);
+
+[[nodiscard]] FlaskRule flask_rule(const Config& cfg, const FlaskSlotSnapshot& slot);
+[[nodiscard]] SkillRule skill_rule(const Config& cfg, std::string_view id);
+// The rule to edit, added (from the default) when there is none yet.
+FlaskRule& edit_flask_rule(Config& cfg, const FlaskSlotSnapshot& slot);
+SkillRule& edit_skill_rule(Config& cfg, std::string_view id);
+
+}  // namespace poe::sim

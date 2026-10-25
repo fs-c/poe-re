@@ -1,0 +1,109 @@
+#include "ui/ui.hpp"
+#include "ui/widgets.hpp"
+
+#include "imgui.h"
+
+#include <cmath>
+#include <cstdio>
+
+namespace poe::ui {
+
+void draw_world(const sim::FrameSnapshot& snap,
+                const std::optional<sim::Sim::LiveView>& live) {
+    if (!live || !snap.activity.valid) {
+        return;
+    }
+    const CameraSnapshot& cam = live->camera;
+    const ImVec2 size = ImGui::GetIO().DisplaySize;
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+
+    // Everything lies on the ground under the player: heights are not read.
+    const auto ground = [&](float wx, float wy, ImVec2* out) {
+        return cam.project(wx, wy, cam.ground_z, size.x, size.y, &out->x, &out->y);
+    };
+    const auto at_cell = [&](GridPoint p, ImVec2* out) {
+        return ground(cell_world(p.x), cell_world(p.y), out);
+    };
+    const auto ring = [&](float cx, float cy, float cells, ImU32 color, float thickness) {
+        constexpr int kSegments = 72;
+        ImVec2 prev{};
+        bool have_prev = false;
+        for (int i = 0; i <= kSegments; ++i) {
+            const float a = 6.2831853f * static_cast<float>(i) / kSegments;
+            ImVec2 p{};
+            const bool ok = ground(cx + std::cos(a) * cells * kCellWorld,
+                                   cy + std::sin(a) * cells * kCellWorld, &p);
+            if (ok && have_prev) {
+                dl->AddLine(prev, p, color, thickness);
+            }
+            prev = p;
+            have_prev = ok;
+        }
+    };
+
+    const auto& pilot = snap.pilot;
+    const float px = live->x;
+    const float py = live->y;
+    if (pilot.range > 0.0f) {
+        ring(px, py, pilot.range,
+             pilot.attack_ready ? IM_COL32(120, 220, 120, 170)
+                                : IM_COL32(220, 120, 120, 140),
+             1.5f);
+    }
+    ring(px, py, static_cast<float>(kScanRange), IM_COL32(110, 150, 240, 90), 1.0f);
+
+    // The route ahead.
+    ImVec2 prev{};
+    bool have_prev = false;
+    for (const auto& p : snap.explore.path) {
+        ImVec2 at{};
+        const bool ok = at_cell(p, &at);
+        if (ok && have_prev) {
+            dl->AddLine(prev, at, IM_COL32(255, 210, 70, 200), 2.0f);
+        }
+        prev = at;
+        have_prev = ok;
+    }
+
+    // Tracked monsters, by the id the log uses. Ignored ones get only a dim id.
+    const auto label = [&](GridPoint p, const char* text, ImU32 color) {
+        ImVec2 at{};
+        if (at_cell(p, &at)) {
+            dl->AddText(ImVec2(at.x + 9.0f, at.y - 5.0f), IM_COL32(0, 0, 0, 200), text);
+            dl->AddText(ImVec2(at.x + 8.0f, at.y - 6.0f), color, text);
+        }
+    };
+    for (const auto& t : pilot.tracks) {
+        char text[48];
+        std::snprintf(text, sizeof(text), "#%d", t.id);
+        if (t.policy == sim::TargetPolicy::Ignore) {
+            label(t.at, text, IM_COL32(160, 160, 160, 150));
+            continue;
+        }
+        if (pilot.has_focus && t.id == pilot.focus_id && pilot.focus_elapsed_s >= 0.0f) {
+            if (pilot.focus_budget_s > 0.0f) {
+                std::snprintf(text, sizeof(text), "#%d  %.1f/%.0fs", t.id,
+                              pilot.focus_elapsed_s, pilot.focus_budget_s);
+            } else {
+                std::snprintf(text, sizeof(text), "#%d  %.1fs", t.id,
+                              pilot.focus_elapsed_s);
+            }
+        }
+        ring(cell_world(t.at.x), cell_world(t.at.y), 2.0f, track_color(t, 230), 2.0f);
+        label(t.at, text, track_color(t, 230));
+    }
+    if (pilot.has_focus) {
+        ring(cell_world(pilot.focus.x), cell_world(pilot.focus.y), 3.0f,
+             IM_COL32(255, 255, 255, 255), 2.5f);
+        ImVec2 from{};
+        ImVec2 to{};
+        if (ground(px, py, &from) && at_cell(pilot.focus, &to)) {
+            dl->AddLine(from, to, IM_COL32(240, 60, 60, 120), 1.5f);
+        }
+    }
+    if (ImVec2 aim{}; pilot.has_aim && at_cell(pilot.aim, &aim)) {
+        dl->AddCircle(aim, 6.0f, aim_color(pilot.mode), 16, 2.0f);
+    }
+}
+
+}  // namespace poe::ui

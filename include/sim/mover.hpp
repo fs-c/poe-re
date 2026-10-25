@@ -1,19 +1,13 @@
 #pragma once
 
+#include "game/actions.hpp"
+#include "game/skills.hpp"
 #include "sim/explore_plan.hpp"
 #include "sim/movement.hpp"
 
 #include <chrono>
 #include <cstdint>
-#include <string>
-
-namespace poe {
-class Actions;
-class Game;
-struct PlayerSnapshot;
-struct SkillSnapshot;
-struct SkillsSnapshot;
-}  // namespace poe
+#include <string_view>
 
 namespace poe::sim {
 
@@ -27,9 +21,8 @@ struct MoveSkills {
     const SkillSnapshot* blink = nullptr;
 };
 
-MoveSkills movement_skills(const SkillsSnapshot& skills,
-                           const std::string& travel_id,
-                           const std::string& blink_id);
+MoveSkills movement_skills(const SkillsSnapshot& skills, std::string_view travel_id,
+                           std::string_view blink_id);
 
 // What a move toward a point may use. Travel skills stop at monsters in the
 // way, so a fight turns them off near a pack.
@@ -67,8 +60,7 @@ class Mover {
 
     // Toward `aim`, which is on a straight open line from `pos`.
     void go(GridPoint pos, GridPoint aim, const MoveSkills& move,
-            MoveOptions opts, const SkillsSnapshot& skills, Actions& actions,
-            const Game& game, const PlayerSnapshot& player,
+            MoveOptions opts, const SkillsSnapshot& skills, const Controls& ctl,
             std::chrono::steady_clock::time_point now);
 
     // Another skill went out and replaced the held move: click again now.
@@ -78,20 +70,18 @@ class Mover {
     [[nodiscard]] const char* note() const { return note_; }
 
    private:
-    void cast(const SkillSnapshot& skill, GridPoint at, Actions& actions,
-              const Game& game, const PlayerSnapshot& player);
-    void click(GridPoint at, std::uint16_t move_key, Actions& actions,
-               const Game& game, const PlayerSnapshot& player,
+    void blink(GridPoint pos, GridPoint aim, const MoveSkills& move,
+               const Controls& ctl, std::chrono::steady_clock::time_point now);
+    void click(GridPoint at, std::uint16_t move_key, const Controls& ctl,
                std::chrono::steady_clock::time_point now);
     // While a travel cast is out: finish it toward `aim`.
     void finish_travel(GridPoint pos, GridPoint aim, const MoveSkills& move,
                        MoveOptions opts, const SkillsSnapshot& skills,
-                       Actions& actions, const Game& game,
-                       const PlayerSnapshot& player,
+                       const Controls& ctl,
                        std::chrono::steady_clock::time_point now);
-    [[nodiscard]] bool ready(const SkillSnapshot* skill,
-                             std::chrono::steady_clock::time_point next,
-                             std::chrono::steady_clock::time_point now) const;
+    [[nodiscard]] static bool ready(const SkillSnapshot* skill,
+                                    std::chrono::steady_clock::time_point next,
+                                    std::chrono::steady_clock::time_point now);
 
     const char* note_ = "";
     std::chrono::steady_clock::time_point next_click_{};

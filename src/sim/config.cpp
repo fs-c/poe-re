@@ -1,0 +1,119 @@
+#include "sim/config.hpp"
+
+#include <algorithm>
+
+namespace poe::sim {
+namespace {
+
+template <typename T>
+void clamp(T& value, Limits<T> limits) {
+    value = std::clamp(value, limits.min, limits.max);
+}
+
+template <typename E>
+void clamp_enum(E& value, E last) {
+    const int v = static_cast<int>(value);
+    value = v < 0 || v > static_cast<int>(last) ? E{} : value;
+}
+
+template <typename Rule, typename Key>
+void drop_keyless(std::vector<Rule>& rules, Key Rule::*key) {
+    std::erase_if(rules, [&](const Rule& r) { return (r.*key).empty(); });
+    if (rules.size() > kMaxRules) {
+        rules.resize(kMaxRules);
+    }
+}
+
+}  // namespace
+
+FlaskRule default_flask_rule(const FlaskSlotSnapshot& slot) {
+    FlaskRule rule;
+    rule.base = slot.base_name;
+    const auto has = [&](const char* s) {
+        return slot.base_name.find(s) != std::string::npos;
+    };
+    rule.mode = slot.tincture                    ? FlaskMode::KeepUp
+                : has("Mana Flask")              ? FlaskMode::OnLowMana
+                : has("Life Flask") || has("Hybrid Flask") ? FlaskMode::OnLowLife
+                                                           : FlaskMode::KeepUp;
+    return rule;
+}
+
+void sanitize(Config& cfg) {
+    drop_keyless(cfg.flasks, &FlaskRule::base);
+    for (auto& r : cfg.flasks) {
+        clamp_enum(r.mode, FlaskMode::OnLowMana);
+        clamp(r.threshold, kFlaskThreshold);
+        clamp(r.retrigger_s, kFlaskRetrigger);
+    }
+    drop_keyless(cfg.skills, &SkillRule::id);
+    for (auto& r : cfg.skills) {
+        clamp_enum(r.mode, SkillMode::OnDamage);
+        clamp(r.interval_s, kSkillInterval);
+    }
+    clamp(cfg.min_mana, kMinMana);
+    clamp(cfg.pause_threshold, kPauseThreshold);
+    clamp(cfg.near_range, kNearRange);
+    clamp(cfg.jitter_s, kJitter);
+
+    auto& a = cfg.auto_play;
+    clamp(a.radius, kExploreRadius);
+    clamp(a.manual_pause_s, kManualPause);
+    clamp(a.range, kAttackRange);
+    clamp(a.attack_pause_s, kAttackPause);
+    clamp(a.dps_window_s, kDpsWindow);
+    for (auto& t : a.targets) {
+        clamp_enum(t.policy, TargetPolicy::Kill);
+        t.budget_s = std::clamp(t.budget_s, 0.0f, kBudgetMax);
+    }
+    clamp(a.danger_space, kDanger);
+    a.danger_leave = std::clamp(a.danger_leave, a.danger_space, kDanger.max);
+    clamp(a.loot_range, kLootRange);
+    for (auto& r : a.loot_rules) {
+        r.min_rarity = std::clamp(r.min_rarity, 0, 3);
+    }
+    if (a.loot_rules.size() > kMaxRules) {
+        a.loot_rules.resize(kMaxRules);
+    }
+}
+
+FlaskRule flask_rule(const Config& cfg, const FlaskSlotSnapshot& slot) {
+    if (slot.base_name.empty()) {
+        return {};
+    }
+    for (const auto& r : cfg.flasks) {
+        if (r.base == slot.base_name) {
+            return r;
+        }
+    }
+    return default_flask_rule(slot);
+}
+
+SkillRule skill_rule(const Config& cfg, std::string_view id) {
+    for (const auto& r : cfg.skills) {
+        if (r.id == id) {
+            return r;
+        }
+    }
+    return {std::string(id)};
+}
+
+FlaskRule& edit_flask_rule(Config& cfg, const FlaskSlotSnapshot& slot) {
+    for (auto& r : cfg.flasks) {
+        if (r.base == slot.base_name) {
+            return r;
+        }
+    }
+    return cfg.flasks.emplace_back(default_flask_rule(slot));
+}
+
+SkillRule& edit_skill_rule(Config& cfg, std::string_view id) {
+    for (auto& r : cfg.skills) {
+        if (r.id == id) {
+            return r;
+        }
+    }
+    return cfg.skills.emplace_back(SkillRule{std::string(id)});
+}
+
+}  // namespace poe::sim

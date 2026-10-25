@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/grid.hpp"
 #include "sim/movement.hpp"
 
 #include <atomic>
@@ -21,18 +22,6 @@ inline constexpr int kNavBlock = 4;
 inline constexpr int kCoverBlock = 32;
 // A node lies in one cover cell.
 static_assert(kCoverBlock % kNavBlock == 0);
-
-// Location cells around the player that count as explored.
-inline constexpr int kExploreRadius = 175;
-inline constexpr int kExploreRadiusMin = 48;
-inline constexpr int kExploreRadiusMax = 400;
-
-struct GridPoint {
-    std::int32_t x = 0;
-    std::int32_t y = 0;
-
-    friend bool operator==(GridPoint, GridPoint) = default;
-};
 
 using Cancel = std::atomic<bool>;
 using FineOpenFn = bool (*)(const void* ctx, int x, int y);
@@ -95,9 +84,12 @@ class NavGrid {
 
 // A* between nodes, as each node's point, location cells. Steps next to a
 // wall cost more, so the path keeps off walls where there is room. Both ends
-// snap to the nearest open cell. Empty when unreachable or cancelled.
+// snap to the nearest open cell. Empty when unreachable or cancelled, or with
+// `max_len` (cells, 0 for none) when no path is that short: the search then
+// stays near the ends.
 std::vector<GridPoint> find_path(const NavGrid& nav, GridPoint from,
-                                 GridPoint to, const Cancel* cancel = nullptr);
+                                 GridPoint to, const Cancel* cancel = nullptr,
+                                 float max_len = 0.0f);
 
 // `path` (find_path) as straight open stretches: of its points, the corners
 // that make it quickest to move along under `model`, each stretch filled back

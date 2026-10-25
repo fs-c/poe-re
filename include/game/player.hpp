@@ -7,26 +7,26 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
-#include <mutex>
 #include <optional>
 #include <string>
 
 namespace poe {
 
+// The local player, and the game objects reached through it that the Sim and
+// the game calls need.
 struct PlayerSnapshot {
     GameObjectHandle handle{};
     std::wstring name;
     std::optional<LifeSnapshot> life;
-    std::uintptr_t ingame_state = 0;
+    std::uintptr_t session = 0;  // ClientInstanceSession*
     std::uintptr_t the_game = 0;
-    std::uintptr_t escape_menu = 0;  // EscapeMenuController*
-    std::uintptr_t escape_slot = 0;  // shared_ptr slot on TheGame
+    std::uintptr_t ingame_state = 0;
+    // EscapeMenuController*, the shared_ptr slot on TheGame that holds it,
+    // and its vtable.
+    std::uintptr_t escape_menu = 0;
+    std::uintptr_t escape_slot = 0;
     std::uintptr_t escape_vtable = 0;
-    std::uintptr_t session = 0;
 };
-
-std::optional<PlayerSnapshot> read_player(const Game& game,
-                                          std::uintptr_t player_addr);
 
 // The gameplay camera.
 struct CameraSnapshot {
@@ -64,26 +64,30 @@ struct CameraSnapshot {
 std::optional<CameraSnapshot> read_camera(const Game& game,
                                           std::uintptr_t the_game);
 
+// World position of the entity's Render component.
+[[nodiscard]] std::optional<std::pair<float, float>> read_world_xy(
+    const Game& game, const GameObjectHandle& entity);
+
 [[nodiscard]] bool escape_menu_on_stack(const Game& game,
                                         const PlayerSnapshot& snap);
 
-// AOB once (ensure_globals), then refresh() follows those globals.
+// Finds the globals once (scan(), scanner thread), then refresh() follows
+// them (the Sim's tick).
 class LocalPlayerLocator {
    public:
-    void reset();
-    bool ensure_globals(const Game& game);
-    std::optional<PlayerSnapshot> refresh(const Game& game);
+    // AOB scans; true once everything was found.
+    bool scan(const Game& game);
     [[nodiscard]] bool ready() const {
         return ready_.load(std::memory_order_acquire);
     }
+    // Empty when not ready or not in an instance.
+    std::optional<PlayerSnapshot> refresh(const Game& game) const;
 
    private:
-    std::uintptr_t image_base_ = 0;
     std::uintptr_t escape_vtable_ = 0;
     std::uintptr_t session_holder_global_ = 0;
     std::uintptr_t the_game_global_ = 0;
     std::atomic<bool> ready_{false};
-    std::mutex mu_;
 };
 
 }  // namespace poe

@@ -50,6 +50,16 @@ function(poe_target name)
     target_compile_options(${name} PRIVATE /W4 /permissive- /utf-8)
 endfunction()
 
+# Pure logic, no game reads: also built into the test and the planner CLI.
+set(POE_SIM_PURE_SOURCES
+    src/sim/config.cpp
+    src/sim/explore_plan.cpp
+    src/sim/flask_auto.cpp
+    src/sim/keep_up.cpp
+    src/sim/loot.cpp
+    src/sim/skill_auto.cpp
+)
+
 set(POE_INPROC_SOURCES
     src/game/game.cpp
     src/game/pattern.cpp
@@ -62,15 +72,14 @@ set(POE_INPROC_SOURCES
     src/game/buffs.cpp
     src/game/skills.cpp
     src/game/actions.cpp
-    src/sim/flask_auto.cpp
-    src/sim/skill_auto.cpp
-    src/sim/explore_plan.cpp
+    ${POE_SIM_PURE_SOURCES}
     src/sim/explore.cpp
-    src/sim/loot.cpp
     src/sim/mover.cpp
     src/sim/pilot.cpp
     src/sim/sim.cpp
-    src/ui/hud.cpp
+    src/ui/panel.cpp
+    src/ui/map.cpp
+    src/ui/world.cpp
     src/ui/settings.cpp
     src/host/dllmain.cpp
     src/host/overlay.cpp
@@ -88,11 +97,19 @@ target_include_directories(poe-inproc PRIVATE "${minhook_SOURCE_DIR}/include")
 target_compile_options(poe-inproc PRIVATE /Zi)
 target_link_options(poe-inproc PRIVATE /DEBUG)
 
-add_executable(explore-plan-test src/sim/explore_plan.cpp src/sim/explore_plan_test.cpp)
-poe_target(explore-plan-test)
+set(POE_TEST_SOURCES
+    ${POE_SIM_PURE_SOURCES}
+    tests/main.cpp
+    tests/explore_plan_test.cpp
+    tests/automation_test.cpp
+)
+add_executable(sim-test ${POE_TEST_SOURCES})
+poe_target(sim-test)
+target_include_directories(sim-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 
 # Plans a layout exported with poe_mem.py export-layout; see tools/render_route.py.
-add_executable(explore-plan-cli src/sim/explore_plan.cpp src/sim/explore_plan_cli.cpp)
+set(POE_CLI_SOURCES src/sim/explore_plan.cpp src/sim/explore_plan_cli.cpp)
+add_executable(explore-plan-cli ${POE_CLI_SOURCES})
 poe_target(explore-plan-cli)
 
 add_executable(poe-load src/load.cpp)
@@ -105,31 +122,26 @@ function(poe_cc_path out path)
     set(${out} "${abs}" PARENT_SCOPE)
 endfunction()
 
-function(poe_cc_entry out file)
-    cmake_parse_arguments(PARSE_ARGV 2 ARG "" "" "INCLUDES")
-    poe_cc_path(abs "${file}")
-    poe_cc_path(dir "${CMAKE_BINARY_DIR}")
-    set(args "\"clang\",\"--target=x86_64-pc-windows-msvc\",\"-std=c++20\",\"-fms-extensions\",\"-fms-compatibility\",\"-DUNICODE\",\"-D_UNICODE\",\"-DWIN32_LEAN_AND_MEAN\",\"-DNOMINMAX\"")
-    foreach(inc IN LISTS ARG_INCLUDES)
-        poe_cc_path(inc_abs "${inc}")
-        string(APPEND args ",\"-I${inc_abs}\"")
-    endforeach()
-    string(APPEND args ",\"-c\",\"${abs}\"")
-    set(${out} "  {\"directory\": \"${dir}\", \"file\": \"${abs}\", \"arguments\": [${args}]}" PARENT_SCOPE)
-endfunction()
-
-set(poe_cc_entries "")
-set(poe_inc "${CMAKE_SOURCE_DIR}/include")
-foreach(src IN LISTS POE_INPROC_SOURCES)
-    poe_cc_entry(entry "${src}" INCLUDES
-        "${poe_inc}"
-        "${imgui_SOURCE_DIR}"
-        "${imgui_SOURCE_DIR}/backends"
-        "${minhook_SOURCE_DIR}/include")
-    string(APPEND poe_cc_entries "${entry},\n")
+set(poe_cc_includes
+    "${CMAKE_SOURCE_DIR}/include"
+    "${CMAKE_SOURCE_DIR}/tests"
+    "${imgui_SOURCE_DIR}"
+    "${imgui_SOURCE_DIR}/backends"
+    "${minhook_SOURCE_DIR}/include")
+set(poe_cc_args "\"clang\",\"--target=x86_64-pc-windows-msvc\",\"-std=c++20\",\"-fms-extensions\",\"-fms-compatibility\",\"-DUNICODE\",\"-D_UNICODE\",\"-DWIN32_LEAN_AND_MEAN\",\"-DNOMINMAX\"")
+foreach(inc IN LISTS poe_cc_includes)
+    poe_cc_path(inc_abs "${inc}")
+    string(APPEND poe_cc_args ",\"-I${inc_abs}\"")
 endforeach()
-poe_cc_entry(entry src/load.cpp INCLUDES "${poe_inc}")
-string(APPEND poe_cc_entries "${entry},\n")
-poe_cc_entry(entry src/sim/explore_plan_test.cpp INCLUDES "${poe_inc}")
-string(APPEND poe_cc_entries "${entry}\n")
-file(WRITE "${CMAKE_BINARY_DIR}/compile_commands.json" "[\n${poe_cc_entries}]\n")
+set(poe_cc_sources ${POE_INPROC_SOURCES} ${POE_TEST_SOURCES} ${POE_CLI_SOURCES} src/load.cpp)
+list(REMOVE_DUPLICATES poe_cc_sources)
+poe_cc_path(poe_cc_dir "${CMAKE_BINARY_DIR}")
+set(poe_cc_entries "")
+foreach(src IN LISTS poe_cc_sources)
+    poe_cc_path(abs "${src}")
+    if (poe_cc_entries)
+        string(APPEND poe_cc_entries ",\n")
+    endif()
+    string(APPEND poe_cc_entries "  {\"directory\": \"${poe_cc_dir}\", \"file\": \"${abs}\", \"arguments\": [${poe_cc_args},\"-c\",\"${abs}\"]}")
+endforeach()
+file(WRITE "${CMAKE_BINARY_DIR}/compile_commands.json" "[\n${poe_cc_entries}\n]\n")

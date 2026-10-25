@@ -172,7 +172,6 @@ inline constexpr std::uint32_t kTileMapRows = 0x20;
 inline constexpr std::uint32_t kTileMapWalkBegin = 0xD0;
 inline constexpr std::uint32_t kTileMapWalkEnd = 0xD8;
 inline constexpr std::uint32_t kTileMapBytesPerRow = 0x100;
-inline constexpr int kLocationCellsPerTile = 23;
 
 // Location (GameObjectHandle+0x98). Grid used by Area_Tick / HUD.
 // Alliance: (loc+0x1E0) ushort; hostile if (a ^ b) & 0x7FFF != 0.
@@ -292,10 +291,10 @@ inline constexpr std::uint32_t kBuffSourceId =
 // Remaining exerted attacks when this instance is BuffDefinitions row 0x62B
 // (Buff_IsExertedAttackDisplay). UI control name: exerted_attack_display.
 inline constexpr std::uint32_t kBuffCharges = 0x40;
-// Copied from the source Skill: +0x48 uint16 = Skill+0x40 flags,
+// Copied from the source Skill: +0x48 uint16 = Skill+0x40 key,
 // +0x4A int16 = Skill+0x42. Present on keep-up buffs as well as
 // exerted_attack_display.
-inline constexpr std::uint32_t kBuffSkillFlags = 0x48;
+inline constexpr std::uint32_t kBuffSkillKey = 0x48;
 inline constexpr std::uint32_t kBuffSkillId = 0x4A;
 inline constexpr std::string_view kBuffIdExertedAttackDisplay =
     "exerted_attack_display";
@@ -344,13 +343,14 @@ inline constexpr std::uint32_t kAnimatedClipElapsed = 0x1B4;   // float seconds
 // Skill instance (DumpActor / QueueSkillAndResolveWorld / FUN_14010c120).
 // Actor skill list is binary-searched by this word (FUN_141ee97f0).
 // Session_UseSkillAtTarget's skill argument is this, not kSkillId.
-inline constexpr std::uint32_t kSkillFlags = 0x40;   // uint16
+inline constexpr std::uint32_t kSkillKey = 0x40;    // uint16
 inline constexpr std::uint32_t kSkillId = 0x42;      // int16; 0x2909 = Move
 inline constexpr std::uint32_t kSkillActiveRow = 0x48;  // {row*, loader*}
-inline constexpr std::uint32_t kSkillUsable = 0xB0;  // uint8, non-zero if granted
+// uint8, non-zero when granted.
+inline constexpr std::uint32_t kSkillGranted = 0xB0;
 // uint8: non-zero means suppressed (weapon/stat), not "animating".
 // Usable for input if +0xB0 != 0 && +0xB1 == 0 (Actor_RefreshSkillUsable).
-inline constexpr std::uint32_t kSkillInUse = 0xB1;
+inline constexpr std::uint32_t kSkillSuppressed = 0xB1;
 inline constexpr std::int16_t kSkillIdMove = 0x2909;
 // Interact: the action a left click on a ground item (or a door, chest) runs.
 // Observed live (poe_mem actions): SkillId 0xC266, Skill+0x40 key 0x0266, no
@@ -399,7 +399,7 @@ inline constexpr std::uint32_t kCooldownUsesBegin = 0x10;
 inline constexpr std::uint32_t kCooldownUsesEnd = 0x18;
 inline constexpr std::uint32_t kCooldownMaxUses = 0x30;
 inline constexpr std::uint32_t kCooldownMs = 0x34;  // uint32, base cooldown
-inline constexpr std::uint32_t kCooldownFlags = 0x3C;  // copies Skill+0x40
+inline constexpr std::uint32_t kCooldownSkillKey = 0x3C;  // copies Skill+0x40
 inline constexpr std::uint32_t kCooldownUseStride = 0x10;
 
 // Bound skill bar: InGameState_GetBoundSkill (0x140db7e30).
@@ -439,7 +439,7 @@ inline constexpr std::uint32_t kHoverEntity = 0xA8;
 
 // Session_UseSkillAtTarget (0x14215f700).
 // (ClientInstanceSession*, uint16 skill_key, int32 entity_id, int grid[2],
-//  uint16 flags, uint8 extra). skill_key is Skill+0x40 (kSkillFlags), not
+//  uint16 flags, uint8 extra). skill_key is Skill+0x40 (kSkillKey), not
 // SkillId at +0x42. entity_id 0 is ground from grid (area curses).
 // Unique via `mov rbx,rcx; mov rcx,[rcx+0xC808]`.
 inline constexpr std::string_view kUseSkillAtTargetAob =

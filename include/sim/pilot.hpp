@@ -1,119 +1,22 @@
 #pragma once
 
 #include "game/activity.hpp"
-#include "game/offsets.hpp"
+#include "game/actions.hpp"
+#include "game/life.hpp"
+#include "game/skills.hpp"
+#include "sim/config.hpp"
 #include "sim/explore.hpp"
 #include "sim/loot.hpp"
 #include "sim/mover.hpp"
 
-#include <array>
 #include <chrono>
-#include <cmath>
 #include <cstdint>
 #include <deque>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
-namespace poe {
-class Actions;
-class Game;
-struct LifeSnapshot;
-struct PlayerSnapshot;
-struct SkillSnapshot;
-struct SkillsSnapshot;
-}  // namespace poe
-
 namespace poe::sim {
-
-// What auto-play does about a monster of one rarity. Saved as an int: add new
-// values at the end.
-enum class TargetPolicy : int {
-    Ignore = 0,    // never attacked
-    OnTheWay = 1,  // attacked when in range, never stopped for
-    Kill = 2,      // stayed for until dead or its budget is spent
-};
-
-inline constexpr const char* kTargetPolicyCombo = "Ignore\0On the way\0Kill\0";
-
-inline TargetPolicy target_policy_from_int(int v) {
-    if (v == static_cast<int>(TargetPolicy::OnTheWay)) {
-        return TargetPolicy::OnTheWay;
-    }
-    if (v == static_cast<int>(TargetPolicy::Kill)) {
-        return TargetPolicy::Kill;
-    }
-    return TargetPolicy::Ignore;
-}
-
-// Seconds a Kill target may take. 0 has no limit.
-inline constexpr float kBudgetMax = 60.0f;
-
-struct RarityRule {
-    TargetPolicy policy = TargetPolicy::Ignore;
-    float budget_s = 0.0f;
-};
-
-inline constexpr std::array<const char*, 4> kRarityNames = {"Normal", "Magic",
-                                                            "Rare", "Unique"};
-
-// Attack range, world units (a skill's range) and location cells.
-inline constexpr float kAttackRangeWorldMin = 15.0f;
-inline constexpr float kAttackRangeWorldMax = 70.0f;
-inline constexpr int kAttackRangeCellsMin = 32;
-inline constexpr int kAttackRangeCellsMax = 148;
-inline constexpr int kAttackRangeCells = 76;
-
-inline int clamp_attack_range(int cells) {
-    return cells < kAttackRangeCellsMin   ? kAttackRangeCellsMin
-           : cells > kAttackRangeCellsMax ? kAttackRangeCellsMax
-                                          : cells;
-}
-
-inline float attack_range_world(int cells) {
-    return static_cast<float>(cells) * poe::kTileWorld /
-           static_cast<float>(poe::off::kLocationCellsPerTile);
-}
-
-inline int attack_range_cells(float world) {
-    const float cells = world *
-                        static_cast<float>(poe::off::kLocationCellsPerTile) /
-                        poe::kTileWorld;
-    return clamp_attack_range(static_cast<int>(std::lround(cells)));
-}
-
-// Seconds from one attack to the next, whatever the skill's own cooldown.
-// A trigger skill (spellslinger) can be fired far faster than is useful.
-inline constexpr float kAttackPauseMin = 0.1f;
-inline constexpr float kAttackPauseMax = 10.0f;
-inline constexpr float kAttackPauseDefault = 0.4f;
-
-// How long the damage dealt to a target is averaged over for its kill-time
-// estimate. A long window evens out spiky damage; a short one reacts sooner.
-// No estimate is made before a full window has passed since the first hit.
-inline constexpr float kDpsWindowMin = 0.5f;
-inline constexpr float kDpsWindowMax = 15.0f;
-inline constexpr float kDpsWindowDefault = 3.0f;
-
-// Incoming damage, as a fraction of health max per second (see LifeSnapshot).
-inline constexpr float kDangerMin = 0.02f;
-inline constexpr float kDangerMax = 1.0f;
-
-struct PilotConfig {
-    std::string attack_id;
-    int range_cells = kAttackRangeCells;
-    float attack_pause_s = kAttackPauseDefault;
-    float dps_window_s = kDpsWindowDefault;
-    // By rarity: Normal, Magic, Rare, Unique.
-    std::array<RarityRule, 4> rules{{{TargetPolicy::Ignore, 0.0f},
-                                     {TargetPolicy::Kill, 3.0f},
-                                     {TargetPolicy::Kill, 8.0f},
-                                     {TargetPolicy::Kill, 0.0f}}};
-    // Keep more distance from at this much incoming damage, leave at this.
-    float danger_space = 0.08f;
-    float danger_leave = 0.25f;
-    LootConfig loot;
-};
 
 // Why the Pilot is not acting this tick.
 enum class PilotHold {
@@ -131,9 +34,24 @@ struct PilotTrackView {
     bool gave_up = false;
 };
 
+// What the Pilot did this tick.
+enum class PilotMode : std::uint8_t {
+    Off,      // auto-play is not running
+    Paused,   // the game is paused
+    Manual,   // the player is in control
+    Waiting,  // it cannot act yet (see the note)
+    Leave,
+    Attack,
+    Stay,
+    Space,  // stay, keeping further out while taking damage
+    Loot,
+    Route,
+};
+
+[[nodiscard]] const char* pilot_mode_name(PilotMode mode);
+
 struct PilotSnapshot {
-    // "route", "attack", "stay", "space", "leave", or why it waits.
-    std::string mode;
+    PilotMode mode = PilotMode::Off;
     std::string note;
     bool has_aim = false;
     GridPoint aim{};
@@ -186,20 +104,18 @@ class Pilot {
         return mover_.model(move);
     }
 
-    PilotSnapshot tick(const PilotConfig& cfg, const ActivitySnapshot& activity,
+    PilotSnapshot tick(const AutoPlayConfig& cfg, const ActivitySnapshot& activity,
                        const SkillsSnapshot* skills, const LifeSnapshot* life,
                        const MoveSkills& move, Explorer& route,
-                       Actions& actions, const Game& game,
-                       const PlayerSnapshot& player,
+                       const Controls& ctl,
                        std::chrono::steady_clock::time_point now,
                        PilotHold hold);
 
    private:
-    PilotSnapshot decide(const PilotConfig& cfg, const ActivitySnapshot& activity,
+    PilotSnapshot decide(const AutoPlayConfig& cfg, const ActivitySnapshot& activity,
                          const SkillsSnapshot* skills, const LifeSnapshot* life,
                          const MoveSkills& move, Explorer& route,
-                         Actions& actions, const Game& game,
-                         const PlayerSnapshot& player,
+                         const Controls& ctl,
                          std::chrono::steady_clock::time_point now,
                          PilotHold hold);
     // Debug log: a change of mode, of the focus.
@@ -234,7 +150,7 @@ class Pilot {
     // Wanted, in reach (a way there within range), not given up; budgets checked (and spent ones given
     // up) on the way. Null when nothing.
     std::pair<std::int32_t, const Track*> choose_focus(
-        const PilotConfig& cfg, bool spaced, const NavGrid& nav, GridPoint pos,
+        const AutoPlayConfig& cfg, bool spaced, const NavGrid& nav, GridPoint pos,
         std::chrono::steady_clock::time_point now);
     // Life per second taken off `t` over the window, unknown (< 0) until a
     // full window has passed since the first hit.
@@ -249,7 +165,7 @@ class Pilot {
     // `p` is floor on a straight open line from `pos`.
     [[nodiscard]] bool reachable(const Explorer& route, GridPoint pos,
                                  GridPoint p) const;
-    // Some hostile is within a few cells of the stretch pos..aim.
+    // Some monster is within a few cells of the stretch pos..aim.
     [[nodiscard]] bool crowded(const ActivitySnapshot& activity, GridPoint pos,
                                GridPoint aim) const;
 
@@ -258,12 +174,12 @@ class Pilot {
     std::unordered_map<std::int32_t, Track> tracks_;
     std::int32_t focus_ = 0;
     std::int32_t logged_focus_ = 0;
-    float window_s_ = kDpsWindowDefault;
+    float window_s_ = 0.0f;
     // The last scan of hostiles was incomplete: absent monsters may still be
     // there.
     bool blind_ = false;
     std::chrono::steady_clock::time_point last_tick_{};
-    std::string logged_mode_;
+    PilotMode logged_mode_ = PilotMode::Off;
     float dps_ = 0.0f;
 
     // Health lost, per tick, over the danger window.

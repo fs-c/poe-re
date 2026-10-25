@@ -72,19 +72,6 @@ struct ExploreSnapshot {
     std::vector<std::uint16_t> owner;
 };
 
-// Seconds without human input before auto-play takes over again.
-inline constexpr float kManualPauseMin = 0.5f;
-inline constexpr float kManualPauseMax = 30.0f;
-inline constexpr float kManualPauseDefault = 1.0f;
-
-struct ExploreConfig {
-    int radius = kExploreRadius;
-    float manual_pause_s = kManualPauseDefault;
-    // ActiveSkills ids of the movement skills auto-play uses. Empty walks.
-    std::string travel_id;
-    std::string blink_id;
-};
-
 // The route: a tour that sees every reachable part of the area, walked a leg
 // at a time. It plans and tracks progress; the Pilot moves the character.
 //
@@ -111,9 +98,9 @@ class Explorer {
     void stop();
     [[nodiscard]] bool running() const { return running_; }
 
-    // Every tick: coverage, and planning while running. `model` prices the
-    // next leg planned.
-    void update(const ExploreConfig& cfg, const ActivitySnapshot& activity,
+    // Every tick: coverage within `radius` of the player, and planning while
+    // running. `model` prices the next leg planned.
+    void update(int radius, const ActivitySnapshot& activity,
                 const MoveModel& model);
 
     // Following the route from `pos`: the furthest leg point within `cap` on
@@ -153,7 +140,7 @@ class Explorer {
     std::string note_;
     // Last note written to the debug log, which gets each change.
     std::string logged_note_;
-    int radius_ = kExploreRadius;
+    int radius_ = 0;
     MoveModel model_;
 
     std::shared_ptr<const WalkMap> walk_;

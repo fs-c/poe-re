@@ -1,8 +1,10 @@
 #pragma once
 
+#include "game/actions.hpp"
 #include "game/activity.hpp"
 #include "game/game.hpp"
 #include "game/player.hpp"
+#include "sim/config.hpp"
 #include "sim/explore.hpp"
 #include "sim/flask_auto.hpp"
 #include "sim/low_life_pause.hpp"
@@ -13,27 +15,49 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <vector>
 
 namespace poe::sim {
 
+// Reads the game each tick, runs the automation and auto-play, and publishes
+// what it saw. The tick runs on the game's Area_Tick (a worker thread); game
+// calls are made from there, except the escape menu, which belongs to the
+// window thread.
 class Sim {
    public:
-    explicit Sim(Game& game) : game_(game) {}
+    explicit Sim(const Game& game) : game_(game), actions_(game) {}
 
-    // AOB scan; call from the scanner thread, not Present / Area_Tick.
-    void scan_globals();
-    [[nodiscard]] bool globals_ready() const { return locator_.ready(); }
+    // Scanner thread: AOB scans, until everything is found.
+    void scan();
+    [[nodiscard]] bool ready() const;
 
-    void tick(Actions& actions, const std::function<void()>& request_pause);
+    // Area_Tick. `request_pause` asks the window thread to toggle_pause().
+    void tick(const std::function<void()>& request_pause);
 
-    [[nodiscard]] FrameSnapshot snapshot() const;
-    [[nodiscard]] std::optional<PlayerSnapshot> pause_player() const;
+    // Any thread.
+    [[nodiscard]] std::shared_ptr<const FrameSnapshot> snapshot() const;
+    [[nodiscard]] Config config() const;
+    void set_config(Config cfg);
+    // Auto-play: explore the area, fighting on the way. Stops on area change
+    // and when the area is explored. Starting again resumes from what is
+    // already covered.
+    void toggle_auto_play();
+    // Human input that reaches the game: auto-play waits until there has been
+    // none for AutoPlayConfig::manual_pause_s.
+    void note_manual_input();
+    // Run on the next tick.
+    void use_flask(int slot);
+    void use_skill(SkillUse use);
+
+    // Window thread: opens the escape menu, or closes it.
+    void toggle_pause();
 
     // The camera and the player's position, read now rather than as of the
     // last tick: the game draws more often than it ticks, so a world overlay
-    // projected from the snapshot trails the picture. Call from Present.
+    // projected from the snapshot trails the picture. Present thread.
     struct LiveView {
         CameraSnapshot camera;
         float x = 0.0f;
@@ -41,60 +65,34 @@ class Sim {
     };
     [[nodiscard]] std::optional<LiveView> live_view() const;
 
-    FlaskAutoConfig flask_config() const;
-    void set_flask_config(FlaskAutoConfig cfg);
-    SkillAutoConfig skill_config() const;
-    void set_skill_config(SkillAutoConfig cfg);
-    LowLifePauseConfig pause_config() const;
-    void set_pause_config(LowLifePauseConfig cfg);
-    CharacterConfig character_config() const;
-    void set_character_config(CharacterConfig cfg);
-    ActivityConfig activity_config() const;
-    void set_activity_config(ActivityConfig cfg);
-    // Auto-play: explore the area, fighting on the way. Stops on area change
-    // and when the area is explored. Starting again resumes from what is
-    // already covered.
-    void toggle_auto_play();
-    // Any thread. Human input that reaches the game: auto-play waits until
-    // there has been none for ExploreConfig::manual_pause_s.
-    void note_manual_input();
-    ExploreConfig explore_config() const;
-    void set_explore_config(ExploreConfig cfg);
-    PilotConfig pilot_config() const;
-    void set_pilot_config(PilotConfig cfg);
-
-    // Set when flask slot lines were copied onto flask rules and should be
-    // written to the ini.
-    [[nodiscard]] bool take_config_dirty();
-
    private:
-    void reset_automators();
+    void reset();
     void publish(FrameSnapshot snap);
+    // The UI's queued flasks and skills.
+    void run_queued(const Controls& ctl);
 
-    Game& game_;
+    const Game& game_;
     LocalPlayerLocator locator_;
-    FlaskAutoConfig flask_auto_{};
-    FlaskAutomator flask_automator_;
-    SkillAutoConfig skill_auto_{};
-    SkillAutomator skill_automator_;
-    LowLifePauseConfig low_life_pause_{};
-    LowLifePauser low_life_pauser_;
-    CharacterConfig character_{};
-    ActivityConfig activity_cfg_{};
-    ActivityTracker activity_tracker_;
+    Actions actions_;
+
+    FlaskAutomator flasks_;
+    SkillAutomator skills_;
+    LowLifePauser pauser_;
+    ActivityTracker activity_;
     Explorer explorer_;
-    ExploreConfig explore_cfg_{};
+    Pilot pilot_;
+    std::uintptr_t session_ = 0;
+
+    mutable std::mutex mu_;
+    Config cfg_;
+    std::shared_ptr<const FrameSnapshot> snap_ = std::make_shared<FrameSnapshot>();
     bool toggle_auto_play_ = false;
+    std::vector<int> queued_flasks_;
+    std::vector<SkillUse> queued_skills_;
     // steady_clock ticks of the last human input, 0 for none.
     std::atomic<std::int64_t> manual_at_{0};
     // The escape menu is open: input then belongs to the menu, not the game.
     std::atomic<bool> paused_{false};
-    Pilot pilot_;
-    PilotConfig pilot_cfg_{};
-    FrameSnapshot snap_;
-    std::uintptr_t last_session_ = 0;
-    bool config_dirty_ = false;
-    mutable std::mutex mu_;
 };
 
 }  // namespace poe::sim

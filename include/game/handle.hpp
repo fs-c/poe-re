@@ -23,7 +23,6 @@ enum class Component : std::uint8_t {
     Buffs,
     Charges,
     Flask,
-    Inventories,
     Life,
     Mods,
     ObjectMagicProperties,
@@ -42,33 +41,25 @@ enum class Component : std::uint8_t {
 inline constexpr std::array<std::string_view,
                             static_cast<std::size_t>(Component::Count)>
     kComponentNames = {
-        "Actor",
-        "Base",
-        "Buffs",
-        "Charges",
-        "Flask",
-        "Inventories",
-        "Life",
-        "Mods",
-        "ObjectMagicProperties",
-        "Monster",
-        "PetAi",
-        "Player",
-        "Render",
-        "Tincture",
-        "AreaTransition",
-        "Animated",
-        "Targetable",
+        "Actor",          "Base",
+        "Buffs",          "Charges",
+        "Flask",          "Life",
+        "Mods",           "ObjectMagicProperties",
+        "Monster",        "PetAi",
+        "Player",         "Render",
+        "Tincture",       "AreaTransition",
+        "Animated",       "Targetable",
         "WorldItem",
 };
 
 std::optional<GameObjectHandle> read_handle(const Game& game,
                                             std::uintptr_t handle_addr);
 
-// Scan Get*Component thunks; store the LEA'd type-name VA as the map key.
-// Also learns session area / local-player from UseFlaskSlot. Scanner thread
-// only. Requires Life and Monster.
-bool ensure_component_getters(const Game& game);
+// Scans the Get*Component thunks and keys each component by the type-name
+// VA it LEAs, and learns the session's area and local-player displacements
+// from UseFlaskSlot. Scanner thread, before LocalPlayerLocator is ready;
+// everything below reads what it learned only after that.
+bool learn_components(const Game& game);
 
 [[nodiscard]] std::uint32_t session_area_offset();
 [[nodiscard]] std::uint32_t session_local_player_offset();
@@ -84,22 +75,18 @@ struct ComponentSet {
 
 ComponentSet read_components(const Game& game, const GameObjectHandle& handle);
 
-std::optional<std::uintptr_t> get_component(const Game& game,
-                                            const GameObjectHandle& handle,
-                                            Component type);
-
-inline bool has_component(const Game& game,
-                          const GameObjectHandle& handle,
-                          Component type) {
-    const auto c = get_component(game, handle, type);
-    return c && *c != 0;
+// One component, 0 when the object has none.
+[[nodiscard]] inline std::uintptr_t component(const Game& game,
+                                              const GameObjectHandle& handle,
+                                              Component type) {
+    return read_components(game, handle).get(type);
 }
 
-// Metadata path of an entity (GameObject address), e.g.
-// "Metadata/MiscellaneousObjects/WorldItem".
+// Metadata path of an entity, e.g. "Metadata/MiscellaneousObjects/WorldItem".
 std::optional<std::wstring> read_entity_path(const Game& game,
                                              std::uintptr_t entity);
 
+// MSVC std::wstring embedded in `obj`.
 std::optional<std::wstring> read_std_wstring(const Game& game,
                                              std::uintptr_t obj,
                                              std::uint32_t name_off,

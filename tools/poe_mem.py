@@ -13,6 +13,7 @@ only. Nothing is written to the game.
     python tools/poe_mem.py watch [seconds] [interval_ms] [--out f.csv] [--log [--grep s]]
     python tools/poe_mem.py export-layout <name> [--force]
     python tools/poe_mem.py dump <addr> [bytes]
+    python tools/poe_mem.py aobs [--exe path]     (the executable on disk, no game)
 
 As a library: `from poe_mem import Poe; p = Poe(); p.player()`.
 """
@@ -31,98 +32,114 @@ import threading
 import time
 
 EXE = "PathOfExileSteam.exe"
-LAYOUTS = pathlib.Path(__file__).resolve().parent.parent / "layouts"
+EXE_PATH = r"C:\Program Files (x86)\Steam\steamapps\common\Path of Exile\PathOfExileSteam.exe"
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+LAYOUTS = ROOT / "layouts"
 
-# offsets.hpp
-AOB_SESSION_HOLDER = "48 39 2D ?? ?? ?? ?? 0F 85 ?? ?? ?? ?? B9 60 03 00 00"
-AOB_THE_GAME = "48 39 2D ?? ?? ?? ?? 0F 85 ?? ?? ?? ?? B9 30 01 00 00"
-AOB_USE_FLASK = "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 40 48 8B B9 ?? ?? ?? ??"
-AOB_USE_FLASK_LOCAL_PLAYER = "48 8B 8B ?? ?? ?? ?? 48 85 C9"
-AOB_GET_COMPONENT = (
-    "48 89 5C 24 18 57 48 83 EC 20 48 8B F9 48 83 C1 08 E8 ?? ?? ?? ?? 48 8B "
-    "D8 4C 8D 44 24 30 48 8D 05 ?? ?? ?? ?? 48 8D 54 24 38 48 89 44 24 30 48 "
-    "8D 4B 28 E8 ?? ?? ?? ?? 48 8B 10 48 3B 53 30"
-)
-GET_COMPONENT_LEA = 30
 
-SESSION_HOLDER_SESSION = 0x348
-THE_GAME_STATE_CONTROLLER = 0x88
-CONTROLLER_INGAME_STATE = 0x978
-INGAME_BOUND_SKILLS = 0x490
-BOUND_TABLE_SLOTS = 0x410
-BOUND_SLOT_SKILL = 0x320
-BOUND_SLOTS = 13
+def _load_offsets() -> dict[str, int | str]:
+    """Every `inline constexpr <type> kName = value;` of include/game/offsets.hpp:
+    numbers, and AOB strings. The overlay's one source of offsets."""
+    text = (ROOT / "include" / "game" / "offsets.hpp").read_text(encoding="utf-8")
+    out: dict[str, int | str] = {}
+    for m in re.finditer(r"inline constexpr [\w:<>]+ (k\w+)\s*=\s*([^;]+);", text):
+        name, value = m.group(1), m.group(2)
+        strings = re.findall(r'"([^"]*)"', value)
+        if strings:
+            out[name] = "".join(strings)
+            continue
+        number = re.search(r"0x[0-9A-Fa-f]+|\d+", re.sub(r"static_cast<[^>]*>", "", value))
+        if number:
+            out[name] = int(number.group(0), 0)
+    return out
 
-PLAYER_HANDLE = 0x08
-HANDLE_OBJECT_REF = 0x08
-HANDLE_SLOTS = 0x10
-OBJECT_REF_GAME_OBJECT = 0x28
-GAME_OBJECT_COMPONENTS = 0x28
-GAME_OBJECT_LOCATION = 0x98
-GAME_OBJECT_ID = 0x88
-SESSION_INVENTORY_CACHE = 0xC890
-GAME_OBJECT_FLAGS = 0x8C  # bit 0: position unset
-ENTITY_DETAILS = 0x08  # -> details; std::wstring metadata path at +0x08
 
-AREA_ENTITY_MANAGER = 0xA18
-ENTITY_MGR_AWAKE = 0x10
-ENTITY_MGR_SLEEP = 0x20
-TREE_IS_NIL = 0x19
-TREE_VALUE = 0x28
+OFF = _load_offsets()
 
-LOC_ALLIANCE = 0x1E0
-LOC_SIZE = 0x1E3  # int8; terrain passes when nibble >= size + 1
-LOC_GRID = 0x294
+AOB_SESSION_HOLDER = OFF["kSessionHolderAob"]
+AOB_THE_GAME = OFF["kTheGameAob"]
+AOB_USE_FLASK = OFF["kUseFlaskSlotAob"]
+AOB_USE_FLASK_LOCAL_PLAYER = OFF["kUseFlaskSlotLocalPlayerAob"]
+AOB_GET_COMPONENT = OFF["kGetComponentThunkAob"]
+GET_COMPONENT_LEA = OFF["kGetComponentThunkLea"]
+RIP_CMP_DISP = OFF["kRipRelCmpDisp"]
+RIP_CMP_LEN = OFF["kRipRelCmpLen"]
+
+SESSION_HOLDER_SESSION = OFF["kSessionHolderSession"]
+THE_GAME_STATE_CONTROLLER = OFF["kTheGameStateController"]
+CONTROLLER_INGAME_STATE = OFF["kGameStateControllerInGameState"]
+INGAME_BOUND_SKILLS = OFF["kInGameStateBoundSkills"]
+BOUND_TABLE_SLOTS = OFF["kBoundSkillTableSlots"]
+BOUND_SLOT_SKILL = OFF["kBoundSkillSlotSkill"]
+BOUND_SLOTS = OFF["kBoundSkillSlots"]
+
+PLAYER_HANDLE = OFF["kPlayerHandle"]
+HANDLE_OBJECT_REF = OFF["kHandleObjectRef"]
+HANDLE_SLOTS = OFF["kHandleComponentSlots"]
+OBJECT_REF_GAME_OBJECT = OFF["kObjectRefGameObject"]
+GAME_OBJECT_COMPONENTS = OFF["kGameObjectComponentMap"]
+GAME_OBJECT_LOCATION = OFF["kGameObjectLocation"]
+GAME_OBJECT_ID = OFF["kGameObjectId"]
+GAME_OBJECT_FLAGS = OFF["kGameObjectFlags"]  # bit 0: position unset
+ENTITY_DETAILS = OFF["kEntityDetails"]  # -> details; std::wstring path at +0x08
+SESSION_INVENTORY_CACHE = OFF["kSessionInventoryCache"]
+
+AREA_ENTITY_MANAGER = OFF["kAreaEntityManager"]
+ENTITY_MGR_AWAKE = OFF["kEntityMgrAwakeMap"]
+ENTITY_MGR_SLEEP = OFF["kEntityMgrSleepMap"]
+TREE_IS_NIL = OFF["kTreeIsNil"]
+TREE_VALUE = OFF["kTreeHolderPtr"]
+
+LOC_ALLIANCE = OFF["kLocationAlliance"]
+LOC_SIZE = OFF["kLocationSize"]  # int8; terrain passes when nibble >= size + 1
+LOC_GRID = OFF["kLocationGridX"]
 LOC_WORLD = 0x2B8
 
-AREA_TILE_MAP = 0xBF0
-TILE_COLS = 0x18
-TILE_ROWS = 0x20
-TILE_LAYERS = 0xD0  # two {begin, end, cap} vectors; +0x100 follows
+AREA_TILE_MAP = OFF["kAreaTileMap"]
+TILE_COLS = OFF["kTileMapCols"]
+TILE_ROWS = OFF["kTileMapRows"]
+TILE_LAYERS = OFF["kTileMapWalkBegin"]  # two {begin, end, cap} vectors
 TILE_LAYER_COUNT = 2
 TILE_LAYER_STRIDE = 0x18
-TILE_BYTES_PER_ROW = 0x100
+TILE_BYTES_PER_ROW = OFF["kTileMapBytesPerRow"]
 CELLS_PER_TILE = 23
 
-AREA_ENTITY_MANAGER = 0xA18
-ENTITY_AWAKE_MAP = 0x10
-ENTITY_ID = 0x88
-LIFE_POOL_LIFE = 0x178
-LIFE_POOL_ES = 0x210
-POOL_MAX = 0x2C
-POOL_CURRENT = 0x30
-OMP_RARITY = 0x144
-TARGETABLE_ON = 0x50
-TARGETABLE_HIDDEN = 0x5A
+LIFE_POOL_LIFE = OFF["kLifePoolLife"]
+LIFE_POOL_ES = OFF["kLifePoolEs"]
+POOL_MAX = OFF["kPoolMax"]
+POOL_CURRENT = OFF["kPoolCurrent"]
+OMP_RARITY = OFF["kObjectMagicRarity"]
+TARGETABLE_ON = OFF["kTargetableIsTargetable"]
+TARGETABLE_HIDDEN = OFF["kTargetableHiddenFromPlayer"]
 
-ACTOR_SKILL_MANAGER = 0x598
-MANAGER_COOLDOWNS = 0x170
-ACTOR_CURRENT_ACTION = 0x1B0
-ACTOR_QUEUED_ACTION = 0x1C0
-ACTOR_ACTION_FLAGS = 0x218
-ACTION_SKILL = 0xF0
-ACTION_SKILL_ID = 0x118
-ANIMATED_CLIP_DURATION = 0x1B0
-ANIMATED_CLIP_ELAPSED = 0x1B4
+ACTOR_SKILL_MANAGER = OFF["kActorSkillManager"]
+MANAGER_COOLDOWNS = OFF["kSkillManagerCooldownsBegin"]
+ACTOR_CURRENT_ACTION = OFF["kActorCurrentAction"]
+ACTOR_QUEUED_ACTION = OFF["kActorQueuedAction"]
+ACTOR_ACTION_FLAGS = OFF["kActorActionFlags"]
+ACTION_SKILL = OFF["kActionSkill"]
+ACTION_SKILL_ID = OFF["kActionSkillId"]
+ANIMATED_CLIP_DURATION = OFF["kAnimatedClipDuration"]
+ANIMATED_CLIP_ELAPSED = OFF["kAnimatedClipElapsed"]
 
-SKILL_FLAGS = 0x40
-SKILL_ID = 0x42
-SKILL_ROW = 0x48
-SKILL_USABLE = 0xB0
-SKILL_SUPPRESSED = 0xB1
-ROW_TYPE_LIST = 0x63
-TYPES_COUNT = 0x40
-TYPES_BEGIN = 0x48
-TYPE_ENTRY_STRIDE = 0x10
-TYPE_ROW_STRIDE = 0x18
+SKILL_KEY = OFF["kSkillKey"]
+SKILL_ID = OFF["kSkillId"]
+SKILL_ROW = OFF["kSkillActiveRow"]
+SKILL_GRANTED = OFF["kSkillGranted"]
+SKILL_SUPPRESSED = OFF["kSkillSuppressed"]
+ROW_TYPE_LIST = OFF["kActiveSkillsTypeList"]
+TYPES_COUNT = OFF["kActiveSkillTypesCount"]
+TYPES_BEGIN = OFF["kActiveSkillTypesBegin"]
+TYPE_ENTRY_STRIDE = OFF["kActiveSkillTypeStride"]
+TYPE_ROW_STRIDE = OFF["kActiveSkillTypeRowStride"]
 
-COOLDOWN_STRIDE = 0x48
-COOLDOWN_USES_BEGIN = 0x10
-COOLDOWN_USES_END = 0x18
-COOLDOWN_MAX_USES = 0x30
-COOLDOWN_MS = 0x34
-COOLDOWN_FLAGS = 0x3C
-COOLDOWN_USE_STRIDE = 0x10
+COOLDOWN_STRIDE = OFF["kSkillManagerCooldownStride"]
+COOLDOWN_USES_BEGIN = OFF["kCooldownUsesBegin"]
+COOLDOWN_USES_END = OFF["kCooldownUsesEnd"]
+COOLDOWN_MAX_USES = OFF["kCooldownMaxUses"]
+COOLDOWN_MS = OFF["kCooldownMs"]
+COOLDOWN_SKILL_KEY = OFF["kCooldownSkillKey"]
+COOLDOWN_USE_STRIDE = OFF["kCooldownUseStride"]
 
 # --- Win32 -----------------------------------------------------------------
 
@@ -360,16 +377,17 @@ class Poe(Proc):
     def __init__(self, exe: str = EXE):
         super().__init__(exe)
         self.session_holder = self.rip_rel(
-            self.find_unique(AOB_SESSION_HOLDER, "SessionHolder"), 3, 7)
+            self.find_unique(AOB_SESSION_HOLDER, "SessionHolder"), RIP_CMP_DISP, RIP_CMP_LEN)
         self.the_game_global = self.rip_rel(
-            self.find_unique(AOB_THE_GAME, "TheGame"), 3, 7)
+            self.find_unique(AOB_THE_GAME, "TheGame"), RIP_CMP_DISP, RIP_CMP_LEN)
         flask = self.find_unique(AOB_USE_FLASK, "UseFlaskSlot")
-        self.area_off = self.i32(flask + 18)
-        body = self.read(flask, 0x180)
+        self.area_off = self.i32(flask + OFF["kUseFlaskSlotAreaDisp"])
+        body = self.read(flask, OFF["kUseFlaskSlotScanBytes"])
         local = [m.start() for m in _aob_regex(AOB_USE_FLASK_LOCAL_PLAYER).finditer(body)]
         if len(local) != 1:
             raise SystemExit(f"local player AOB: {len(local)} hits")
-        self.player_off = struct.unpack_from("<i", body, local[0] + 3)[0]
+        self.player_off = struct.unpack_from(
+            "<i", body, local[0] + OFF["kUseFlaskSlotLocalPlayerDisp"])[0]
         self.component_keys: dict[str, int] = {}
         for hit in self.find_code(AOB_GET_COMPONENT):
             key = self.rip_rel(hit + GET_COMPONENT_LEA, 3, 7)
@@ -461,7 +479,7 @@ class Poe(Proc):
 
     def awake_handles(self, limit: int = 4096) -> list[int]:
         """Awake entity handles (the std::map values), in key order."""
-        head = self.ptr(self.area() + AREA_ENTITY_MANAGER + ENTITY_AWAKE_MAP)
+        head = self.ptr(self.area() + AREA_ENTITY_MANAGER + ENTITY_MGR_AWAKE)
         out: list[int] = []
         stack = [self.ptr(head + 8)]  # root is the head's parent
         while stack and len(out) < limit:
@@ -501,8 +519,8 @@ class Poe(Proc):
             tgt = comps.get("Targetable", 0)
             out.append({
                 "handle": h,
-                "id_handle": self.i32(h + ENTITY_ID),
-                "id_object": self.i32(self.game_object(h) + ENTITY_ID),
+                "id_handle": self.i32(h + GAME_OBJECT_ID),
+                "id_object": self.i32(self.game_object(h) + GAME_OBJECT_ID),
                 "grid": (gx, gy),
                 "dist": ((gx - px) ** 2 + (gy - py) ** 2) ** 0.5,
                 "rarity": self.i32(comps["ObjectMagicProperties"] + OMP_RARITY)
@@ -576,14 +594,14 @@ class Poe(Proc):
     def cooldown(self, actor: int, skill: int) -> dict | None:
         """The skill's cooldown record on the actor's skill manager, matched by
         Skill+0x40 (record +0x3C). Uses are raw 16-byte entries."""
-        flags = self.u16(skill + SKILL_FLAGS)
+        flags = self.u16(skill + SKILL_KEY)
         manager = actor + ACTOR_SKILL_MANAGER
         begin = self.ptr(manager + MANAGER_COOLDOWNS)
         end = self.ptr(manager + MANAGER_COOLDOWNS + 8)
         if not begin or end < begin or end - begin > COOLDOWN_STRIDE * 64:
             return None
         for rec in range(begin, end, COOLDOWN_STRIDE):
-            if self.u16(rec + COOLDOWN_FLAGS) != flags:
+            if self.u16(rec + COOLDOWN_SKILL_KEY) != flags:
                 continue
             ub, ue = self.ptr(rec + COOLDOWN_USES_BEGIN), self.ptr(rec + COOLDOWN_USES_END)
             uses = [self.read(u, COOLDOWN_USE_STRIDE)
@@ -605,11 +623,11 @@ class Poe(Proc):
             out.append({
                 "slot": i,
                 "skill": skill,
-                "flags": self.u16(skill + SKILL_FLAGS),
+                "flags": self.u16(skill + SKILL_KEY),
                 "id": self.i16(skill + SKILL_ID),
                 "id_name": self.dat_string(self.ptr(row)) if row else "",
                 "types": self.skill_types(row) if row else [],
-                "usable": self.u8(skill + SKILL_USABLE),
+                "usable": self.u8(skill + SKILL_GRANTED),
                 "suppressed": self.u8(skill + SKILL_SUPPRESSED),
                 "cooldown": self.cooldown(actor, skill) if actor else None,
             })
@@ -815,7 +833,7 @@ def cmd_actions(p: Poe, args) -> None:
             last = cur
             if cur:
                 skill = p.ptr(cur + ACTION_SKILL)
-                key = p.u16(skill + SKILL_FLAGS) if skill else None
+                key = p.u16(skill + SKILL_KEY) if skill else None
                 sid = p.i16(cur + ACTION_SKILL_ID)
                 print(f"{t:7.2f}s action {cur:#x} skill id {sid & 0xFFFF:#06x} key "
                       f"{'-' if key is None else f'{key:#06x}'}", flush=True)
@@ -867,6 +885,46 @@ def cmd_export_layout(p: Poe, args) -> None:
           f"min_walk {meta['min_walk']}")
 
 
+def cmd_aobs(_p, args) -> None:
+    """Every AOB of offsets.hpp against the executable on disk, without the
+    game: each must match once (GetComponent once per component thunk). Run
+    it after a client patch to see which ones broke."""
+    data = pathlib.Path(args.exe).read_bytes()
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    count, opt_size = struct.unpack_from("<H", data, pe + 6)[0], struct.unpack_from("<H", data, pe + 20)[0]
+    base = struct.unpack_from("<Q", data, pe + 48)[0]
+    code = []  # (rva, file offset, size) of executable sections
+    for i in range(count):
+        h = pe + 24 + opt_size + i * 40
+        _, rva, raw_size, raw_ptr = struct.unpack_from("<IIII", data, h + 8)
+        if struct.unpack_from("<I", data, h + 36)[0] & 0x20000000:
+            code.append((rva, raw_ptr, raw_size))
+    # Patterns that are unique only in the body of another hit: (that AOB,
+    # the bytes of body searched).
+    within = {"kUseFlaskSlotLocalPlayerAob": ("kUseFlaskSlotAob", "kUseFlaskSlotScanBytes")}
+    found: dict[str, list[int]] = {}
+    bad = 0
+    names = sorted((k for k in OFF if k.endswith("Aob")), key=lambda k: k in within)
+    for name in names:
+        rx = _aob_regex(OFF[name])
+        if name in within:
+            outer, span = within[name]
+            starts = [found[outer][0] - base - rva + raw for rva, raw, size in code
+                      if len(found.get(outer, [])) == 1 and rva <= found[outer][0] - base < rva + size]
+            hits = [base + found[outer][0] - base + m.start() - starts[0]
+                    for m in rx.finditer(data, starts[0], starts[0] + OFF[span])] if starts else []
+        else:
+            hits = [base + rva + m.start() - raw for rva, raw, size in code
+                    for m in rx.finditer(data, raw, raw + size)]
+        found[name] = hits
+        ok = len(hits) >= 1 if name == "kGetComponentThunkAob" else len(hits) == 1
+        bad += 0 if ok else 1
+        where = f"{hits[0]:#x}" if len(hits) == 1 else f"{len(hits)} hits"
+        print(f"{'ok ' if ok else 'BAD'} {name:40} {where}")
+    if bad:
+        raise SystemExit(f"{bad} AOBs do not match once")
+
+
 def cmd_dump(p: Poe, args) -> None:
     addr = int(args.addr, 16)
     raw = p.read(addr, args.bytes)
@@ -915,8 +973,11 @@ def main() -> None:
     d.add_argument("addr")
     d.add_argument("bytes", type=lambda v: int(v, 0), nargs="?", default=0x100)
     d.set_defaults(fn=cmd_dump)
+    o = sub.add_parser("aobs")
+    o.add_argument("--exe", default=EXE_PATH)
+    o.set_defaults(fn=cmd_aobs, offline=True)
     args = ap.parse_args()
-    args.fn(Poe(), args)
+    args.fn(None if getattr(args, "offline", False) else Poe(), args)
 
 
 if __name__ == "__main__":

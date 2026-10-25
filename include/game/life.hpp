@@ -53,18 +53,14 @@ struct VitalPool {
     }
 };
 
-// The character's energy shield is spent against mana, not life. Then life
-// alone is health and ES loss is not damage. A setting, not read from the game;
-// the Sim sets it on the character's snapshot. Enemies never set it.
-struct CharacterConfig {
-    bool es_counts_against_mana = false;
-};
-
 struct LifeSnapshot {
     std::uintptr_t address = 0;
     VitalPool life{};
     VitalPool mana{};
     VitalPool es{};
+    // The character's energy shield is spent against mana, not life: life
+    // alone is health and ES loss is not damage. A setting, not read from the
+    // game; the Sim sets it on the player's snapshot.
     bool es_counts_against_mana = false;
 
     // Health is Life, plus ES unless ES counts against mana.

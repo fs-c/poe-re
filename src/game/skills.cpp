@@ -2,7 +2,7 @@
 
 #include "game/offsets.hpp"
 
-#include <cctype>
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <string_view>
@@ -15,6 +15,7 @@ namespace {
 
 constexpr std::size_t kMaxCooldownRecords = 64;
 constexpr std::size_t kMaxCooldownUses = 8;
+constexpr std::size_t kMaxGrantedSkills = 256;
 
 bool finite_cd(float value) {
     return std::isfinite(value) && value > 0.02f && value < 600.0f;
@@ -25,121 +26,80 @@ struct BoundSlot {
     std::uintptr_t control = 0;
 };
 
-void read_bound_slots(const Game& game,
-                      std::uintptr_t ingame_state,
-                      BoundSlot* out,
-                      std::uintptr_t& table_out) {
-    table_out = 0;
-    if (ingame_state == 0) {
-        return;
-    }
+void read_bound_slots(const Game& game, std::uintptr_t ingame_state,
+                      BoundSlot* out) {
     const auto table =
-        game.read<std::uintptr_t>(ingame_state + off::kInGameStateBoundSkills);
+        ingame_state != 0
+            ? game.read<std::uintptr_t>(ingame_state + off::kInGameStateBoundSkills)
+            : std::nullopt;
     if (!table || *table == 0) {
         return;
     }
-    table_out = *table;
     for (std::uint32_t i = 0; i < off::kBoundSkillSlots; ++i) {
-        const auto slot_ptr = game.read<std::uintptr_t>(
+        const auto slot = game.read<std::uintptr_t>(
             *table + off::kBoundSkillTableSlots + i * 8);
-        if (!slot_ptr || *slot_ptr == 0) {
+        if (!slot || *slot == 0) {
             continue;
         }
-        const auto skill =
-            game.read<std::uintptr_t>(*slot_ptr + off::kBoundSkillSlotSkill);
-        const auto control =
-            game.read<std::uintptr_t>(*slot_ptr + off::kBoundSkillSlotControl);
-        if (skill && *skill != 0) {
-            out[i].skill = *skill;
-            out[i].control = control ? *control : 0;
-        }
+        out[i].skill =
+            game.read<std::uintptr_t>(*slot + off::kBoundSkillSlotSkill).value_or(0);
+        out[i].control =
+            game.read<std::uintptr_t>(*slot + off::kBoundSkillSlotControl)
+                .value_or(0);
     }
 }
 
-struct CooldownInfo {
-    bool on_cooldown = false;
-    float remaining = 0.0f;
-    float duration = 0.0f;
-    float base = 0.0f;
-};
-
-// Cooldown record of the skill whose Skill+0x40 is `flags`, on the actor's
-// skill manager.
-CooldownInfo read_cooldown(const Game& game,
-                           std::uintptr_t manager,
-                           std::uint16_t flags) {
-    CooldownInfo info{};
+// Cooldown record of the skill with this Skill+0x40 key, on the actor's skill
+// manager.
+void read_cooldown(const Game& game, std::uintptr_t manager, SkillSnapshot& skill) {
     const auto begin =
         game.read<std::uintptr_t>(manager + off::kSkillManagerCooldownsBegin);
     const auto end =
         game.read<std::uintptr_t>(manager + off::kSkillManagerCooldownsEnd);
-    if (!begin || !end || *end < *begin) {
-        return info;
+    if (!begin || !end || *end < *begin ||
+        (*end - *begin) % off::kSkillManagerCooldownStride != 0 ||
+        (*end - *begin) / off::kSkillManagerCooldownStride > kMaxCooldownRecords) {
+        return;
     }
-    const auto bytes = *end - *begin;
-    if (bytes % off::kSkillManagerCooldownStride != 0) {
-        return info;
-    }
-    const auto count = bytes / off::kSkillManagerCooldownStride;
-    if (count > kMaxCooldownRecords) {
-        return info;
-    }
-    for (std::uint64_t i = 0; i < count; ++i) {
-        const auto rec = *begin + i * off::kSkillManagerCooldownStride;
-        const auto rec_flags =
-            game.read<std::uint16_t>(rec + off::kCooldownFlags);
-        if (!rec_flags || *rec_flags != flags) {
+    for (auto rec = *begin; rec < *end; rec += off::kSkillManagerCooldownStride) {
+        const auto key = game.read<std::uint16_t>(rec + off::kCooldownSkillKey);
+        if (!key || *key != skill.key) {
             continue;
+        }
+        if (const auto ms = game.read<std::uint32_t>(rec + off::kCooldownMs);
+            ms && *ms > 0 && *ms < 600000) {
+            skill.cooldown_base = static_cast<float>(*ms) / 1000.0f;
         }
         const auto uses_begin =
             game.read<std::uintptr_t>(rec + off::kCooldownUsesBegin);
-        const auto uses_end =
-            game.read<std::uintptr_t>(rec + off::kCooldownUsesEnd);
-        const auto max_uses =
-            game.read<std::uint32_t>(rec + off::kCooldownMaxUses);
-        if (const auto ms = game.read<std::uint32_t>(rec + off::kCooldownMs);
-            ms && *ms > 0 && *ms < 600000) {
-            info.base = static_cast<float>(*ms) / 1000.0f;
+        const auto uses_end = game.read<std::uintptr_t>(rec + off::kCooldownUsesEnd);
+        const auto max_uses = game.read<std::uint32_t>(rec + off::kCooldownMaxUses);
+        if (!uses_begin || !uses_end || !max_uses || *uses_end < *uses_begin ||
+            (*uses_end - *uses_begin) % off::kCooldownUseStride != 0) {
+            return;
         }
-        if (!uses_begin || !uses_end || !max_uses || *uses_end < *uses_begin) {
-            return info;
-        }
-        const auto use_bytes = *uses_end - *uses_begin;
-        if (use_bytes % off::kCooldownUseStride != 0) {
-            return info;
-        }
-        auto uses = use_bytes / off::kCooldownUseStride;
-        if (uses > kMaxCooldownUses) {
-            uses = kMaxCooldownUses;
-        }
-        info.on_cooldown = *max_uses > 0 && uses >= *max_uses;
-        for (std::uint64_t u = 0; u < uses; ++u) {
+        const auto uses = (std::min)(
+            static_cast<std::size_t>((*uses_end - *uses_begin) /
+                                     off::kCooldownUseStride),
+            kMaxCooldownUses);
+        skill.on_cooldown = *max_uses > 0 && uses >= *max_uses;
+        for (std::size_t u = 0; u < uses; ++u) {
             const auto entry = *uses_begin + u * off::kCooldownUseStride;
-            const auto a = game.read<float>(entry);
-            const auto b = game.read<float>(entry + 4);
-            float remain = 0.0f;
-            float dur = 0.0f;
-            if (a && finite_cd(*a)) {
-                remain = *a;
-            }
-            if (b && finite_cd(*b) && *b >= remain) {
-                dur = *b;
-            }
-            if (remain > info.remaining) {
-                info.remaining = remain;
-                info.duration = dur;
+            const float remain = game.read<float>(entry).value_or(0.0f);
+            const float duration = game.read<float>(entry + 4).value_or(0.0f);
+            if (finite_cd(remain) && remain > skill.cooldown_remaining) {
+                skill.cooldown_remaining = remain;
+                skill.cooldown_duration =
+                    finite_cd(duration) && duration >= remain ? duration : 0.0f;
             }
         }
-        return info;
+        return;
     }
-    return info;
 }
 
 bool is_exerted_attack_display(const BuffSnapshot& b) {
-    if (b.def_index == off::kBuffDefIndexExertedAttackDisplay) {
-        return true;
-    }
-    return b.name == off::kBuffIdExertedAttackDisplay;
+    return b.def_index == off::kBuffDefIndexExertedAttackDisplay ||
+           b.name == off::kBuffIdExertedAttackDisplay;
 }
 
 std::uint16_t exert_charges(const BuffSnapshot& b) {
@@ -154,61 +114,76 @@ std::uint16_t exert_charges(const BuffSnapshot& b) {
     return 0;
 }
 
-const BuffSnapshot* match_exert_buff(const BuffsSnapshot* buffs,
-                                     std::int16_t skill_id,
-                                     std::uint16_t skill_flags) {
-    if (buffs == nullptr) {
-        return nullptr;
-    }
-    const BuffSnapshot* id_best = nullptr;
-    const BuffSnapshot* flags_best = nullptr;
-    for (const auto& b : buffs->buffs) {
+// The exerted-attacks buff of this skill: matched by SkillId, else by key;
+// the one with the most exerts left.
+const BuffSnapshot* match_exert_buff(const BuffsSnapshot& buffs,
+                                     const SkillSnapshot& skill) {
+    const BuffSnapshot* by_id = nullptr;
+    const BuffSnapshot* by_key = nullptr;
+    const auto more = [](const BuffSnapshot* best, const BuffSnapshot& b) {
+        return best == nullptr || exert_charges(b) > exert_charges(*best);
+    };
+    for (const auto& b : buffs.buffs) {
         if (!is_exerted_attack_display(b)) {
             continue;
         }
-        const auto count = exert_charges(b);
-        if (skill_id != 0 && b.skill_id == skill_id) {
-            if (id_best == nullptr || count > exert_charges(*id_best)) {
-                id_best = &b;
-            }
+        if (skill.id != 0 && b.skill_id == skill.id && more(by_id, b)) {
+            by_id = &b;
         }
-        if (skill_flags != 0 && b.skill_flags == skill_flags) {
-            if (flags_best == nullptr || count > exert_charges(*flags_best)) {
-                flags_best = &b;
-            }
+        if (skill.key != 0 && b.skill_key == skill.key && more(by_key, b)) {
+            by_key = &b;
         }
     }
-    if (id_best != nullptr) {
-        return id_best;
-    }
-    return flags_best;
+    return by_id != nullptr ? by_id : by_key;
 }
 
-const BuffSnapshot* match_skill_buff(const BuffsSnapshot* buffs,
+// The skill's own buff: same SkillId, preferring timed and longest left, or
+// more charges.
+const BuffSnapshot* match_skill_buff(const BuffsSnapshot& buffs,
                                      std::int16_t skill_id) {
-    if (buffs == nullptr || skill_id == 0 || skill_id == off::kSkillIdMove) {
+    if (skill_id == 0 || skill_id == off::kSkillIdMove) {
         return nullptr;
     }
     const BuffSnapshot* best = nullptr;
-    for (const auto& b : buffs->buffs) {
+    for (const auto& b : buffs.buffs) {
         if (b.skill_id != skill_id || b.name.empty() ||
-            b.name == off::kBuffIdExertedAttackDisplay) {
+            is_exerted_attack_display(b)) {
             continue;
         }
-        if (best == nullptr) {
-            best = &b;
-            continue;
-        }
-        const bool better_timed =
-            b.timed() && (!best->timed() || b.timer > best->timer);
-        const bool better_charges = b.charges > best->charges;
-        if (better_timed || better_charges) {
+        if (best == nullptr ||
+            (b.timed() && (!best->timed() || b.timer > best->timer)) ||
+            b.charges > best->charges) {
             best = &b;
         }
     }
     return best;
 }
 
+void apply_effect(SkillSnapshot& s, const BuffsSnapshot& buffs) {
+    const auto* named = match_skill_buff(buffs, s.id);
+    const auto* exert = match_exert_buff(buffs, s);
+    if (exert != nullptr && (s.warcry || (s.id != 0 && exert->skill_id == s.id))) {
+        s.warcry = true;
+        s.aura = false;
+        s.effect_exerts = true;
+        s.effect_active = true;
+        s.effect_buff = exert->address;
+        s.effect_charges = exert_charges(*exert);
+        const auto* timer = named != nullptr && named->timed() && !exert->timed()
+                                ? named
+                                : exert;
+        s.effect_remaining = timer->timer;
+        s.effect_duration = timer->max_time;
+    } else if (named != nullptr) {
+        s.effect_active = true;
+        s.effect_buff = named->address;
+        s.effect_charges = named->charges;
+        s.effect_remaining = named->timer;
+        s.effect_duration = named->max_time;
+    }
+}
+
+// 1-based ActiveSkillType id of a {row*, loader*} entry, 0 when unknown.
 std::uint32_t type_id_from_entry(const Game& game, std::uintptr_t entry) {
     const auto row = game.read<std::uintptr_t>(entry);
     const auto loader = game.read<std::uintptr_t>(entry + 8);
@@ -220,321 +195,212 @@ std::uint32_t type_id_from_entry(const Game& game, std::uintptr_t entry) {
     if (!slot || *slot == 0) {
         return 0;
     }
-    auto index_from_base = [&](std::uintptr_t base) -> std::uint32_t {
-        if (*row < base) {
+    const auto index_from = [&](std::uintptr_t base) -> std::uint32_t {
+        if (*row < base || (*row - base) % off::kActiveSkillTypeRowStride != 0) {
             return 0;
         }
-        const auto delta = *row - base;
-        if (delta % off::kActiveSkillTypeRowStride != 0) {
-            return 0;
-        }
-        const auto idx = delta / off::kActiveSkillTypeRowStride;
-        if (idx >= 512) {
-            return 0;
-        }
-        return static_cast<std::uint32_t>(idx + 1);
+        const auto idx = (*row - base) / off::kActiveSkillTypeRowStride;
+        return idx < 512 ? static_cast<std::uint32_t>(idx + 1) : 0;
     };
-    if (const auto id = index_from_base(*slot)) {
+    if (const auto id = index_from(*slot)) {
         return id;
     }
     const auto base = game.read<std::uintptr_t>(*slot);
-    if (!base || *base == 0) {
-        return 0;
-    }
-    return index_from_base(*base);
-}
-
-bool has_type_id(const std::vector<std::uint32_t>& types, std::uint32_t want) {
-    for (const auto id : types) {
-        if (id == want) {
-            return true;
-        }
-    }
-    return false;
-}
-
-void classify_skill_types(SkillSnapshot& snap,
-                          const std::vector<std::uint32_t>& types) {
-    snap.warcry = has_type_id(types, off::kActiveSkillTypeWarcry);
-    snap.blink = has_type_id(types, off::kActiveSkillTypeBlink);
-    snap.travel = !snap.blink && has_type_id(types, off::kActiveSkillTypeTravel);
-    snap.aura =
-        !snap.warcry &&
-        (has_type_id(types, off::kActiveSkillTypeHasReservation) ||
-         has_type_id(types, off::kActiveSkillTypeAura) ||
-         has_type_id(types, off::kActiveSkillTypeHerald));
+    return base && *base != 0 ? index_from(*base) : 0;
 }
 
 struct SkillRowInfo {
     std::string id_name;
     std::string name;
-    bool warcry = false;
     bool aura = false;
+    bool warcry = false;
     bool travel = false;
     bool blink = false;
 };
 
-std::vector<std::uint32_t> read_types_from_row(const Game& game,
-                                              std::uintptr_t row) {
-    std::vector<std::uint32_t> out;
-    const auto list =
-        game.read<std::uintptr_t>(row + off::kActiveSkillsTypeList);
-    if (!list || *list == 0) {
-        return out;
+SkillRowInfo read_row_info(const Game& game, std::uintptr_t row) {
+    SkillRowInfo info;
+    if (const auto id = game.read<std::uintptr_t>(row + off::kActiveSkillsIdPtr);
+        id && *id != 0) {
+        info.id_name = game.read_dat_string(*id);
     }
-    const auto count =
-        game.read<std::uint64_t>(*list + off::kActiveSkillTypesCount);
-    const auto begin =
-        game.read<std::uintptr_t>(*list + off::kActiveSkillTypesBegin);
-    if (!count || !begin || *count == 0 || *count > 32) {
-        return out;
+    if (const auto name =
+            game.read<std::uintptr_t>(row + off::kActiveSkillsDisplayedNamePtr);
+        name && *name != 0) {
+        info.name = game.read_dat_string(*name);
     }
-    out.reserve(static_cast<std::size_t>(*count));
-    for (std::uint64_t i = 0; i < *count; ++i) {
-        const auto id = type_id_from_entry(
-            game, *begin + i * off::kActiveSkillTypeStride);
-        if (id != 0) {
-            out.push_back(id);
+    std::vector<std::uint32_t> types;
+    const auto list = game.read<std::uintptr_t>(row + off::kActiveSkillsTypeList);
+    if (list && *list != 0) {
+        const auto count =
+            game.read<std::uint64_t>(*list + off::kActiveSkillTypesCount);
+        const auto begin =
+            game.read<std::uintptr_t>(*list + off::kActiveSkillTypesBegin);
+        if (count && begin && *count <= 32) {
+            for (std::uint64_t i = 0; i < *count; ++i) {
+                types.push_back(type_id_from_entry(
+                    game, *begin + i * off::kActiveSkillTypeStride));
+            }
         }
     }
-    return out;
-}
-
-SkillRowInfo skill_row_info(const Game& game, std::uintptr_t row) {
-    static std::unordered_map<std::uintptr_t, SkillRowInfo> cache;
-    if (const auto it = cache.find(row); it != cache.end()) {
-        return it->second;
-    }
-    SkillRowInfo info;
-    const auto id_ptr = game.read<std::uintptr_t>(row + off::kActiveSkillsIdPtr);
-    if (id_ptr && *id_ptr != 0) {
-        info.id_name = game.read_dat_string(*id_ptr);
-    }
-    const auto disp_ptr =
-        game.read<std::uintptr_t>(row + off::kActiveSkillsDisplayedNamePtr);
-    if (disp_ptr && *disp_ptr != 0) {
-        info.name = game.read_dat_string(*disp_ptr);
-    }
-    SkillSnapshot typed{};
-    classify_skill_types(typed, read_types_from_row(game, row));
-    info.warcry = typed.warcry;
-    info.aura = typed.aura;
-    info.travel = typed.travel;
-    info.blink = typed.blink;
-    cache.emplace(row, info);
+    const auto has = [&](std::uint32_t want) {
+        return std::find(types.begin(), types.end(), want) != types.end();
+    };
+    info.warcry = has(off::kActiveSkillTypeWarcry);
+    info.blink = has(off::kActiveSkillTypeBlink);
+    info.travel = !info.blink && has(off::kActiveSkillTypeTravel);
+    info.aura = !info.warcry && (has(off::kActiveSkillTypeHasReservation) ||
+                                 has(off::kActiveSkillTypeAura) ||
+                                 has(off::kActiveSkillTypeHerald));
     return info;
 }
 
-std::optional<SkillSnapshot> read_skill(const Game& game,
-                                        std::uintptr_t addr,
+// ActiveSkills rows are stable for the process, so each is read once. The
+// Sim's tick is the only caller.
+const SkillRowInfo& row_info(const Game& game, std::uintptr_t skill) {
+    static std::unordered_map<std::uintptr_t, SkillRowInfo> cache;
+    const auto handle = game.read<std::uintptr_t>(skill + off::kSkillActiveRow);
+    const auto row = handle && *handle != 0 ? game.read<std::uintptr_t>(*handle)
+                                            : std::nullopt;
+    const auto key = row.value_or(0);
+    if (const auto it = cache.find(key); it != cache.end()) {
+        return it->second;
+    }
+    return cache.emplace(key, key != 0 ? read_row_info(game, key) : SkillRowInfo{})
+        .first->second;
+}
+
+std::optional<SkillSnapshot> read_skill(const Game& game, std::uintptr_t addr,
                                         std::uintptr_t control) {
-    if (addr == 0 || (addr & 7) != 0) {
+    if (!plausible_ptr(addr)) {
         return std::nullopt;
     }
     const auto id = game.read<std::int16_t>(addr + off::kSkillId);
-    const auto flags = game.read<std::uint16_t>(addr + off::kSkillFlags);
-    const auto row_handle =
-        game.read<std::uintptr_t>(addr + off::kSkillActiveRow);
-    const auto usable = game.read<std::uint8_t>(addr + off::kSkillUsable);
-    const auto in_use = game.read<std::uint8_t>(addr + off::kSkillInUse);
-    if (!id || !flags || !row_handle || !usable || !in_use) {
+    const auto key = game.read<std::uint16_t>(addr + off::kSkillKey);
+    const auto granted = game.read<std::uint8_t>(addr + off::kSkillGranted);
+    const auto suppressed = game.read<std::uint8_t>(addr + off::kSkillSuppressed);
+    if (!id || !key || !granted || !suppressed) {
         return std::nullopt;
     }
-
     SkillSnapshot snap{};
     snap.address = addr;
     snap.control = control;
     snap.id = *id;
-    snap.flags = *flags;
-    snap.usable = *usable != 0;
-    snap.in_use = *in_use != 0;
-    snap.action_index = off::kBoundSkillActionBase;
-
-    if (*row_handle != 0) {
-        const auto row = game.read<std::uintptr_t>(*row_handle);
-        if (row && *row != 0) {
-            const auto info = skill_row_info(game, *row);
-            snap.id_name = info.id_name;
-            snap.name = info.name;
-            snap.warcry = info.warcry;
-            snap.aura = info.aura;
-            snap.travel = info.travel;
-            snap.blink = info.blink;
-        }
-    }
-    if (snap.name.empty()) {
-        snap.name = snap.id_name;
-    }
-    if (snap.id == off::kSkillIdMove && snap.name.empty()) {
-        snap.name = "Move";
-    }
+    snap.key = *key;
+    snap.granted = *granted != 0;
+    snap.suppressed = *suppressed != 0;
+    const auto& info = row_info(game, addr);
+    snap.id_name = info.id_name;
+    snap.name = !info.name.empty()       ? info.name
+                : !info.id_name.empty()  ? info.id_name
+                : *id == off::kSkillIdMove ? "Move"
+                                           : "";
+    snap.aura = info.aura;
+    snap.warcry = info.warcry;
+    snap.travel = info.travel;
+    snap.blink = info.blink;
     return snap;
 }
 
 void read_actor_action(const Game& game, std::uintptr_t actor,
-                       SkillsSnapshot& snap) {
+                       const GameObjectHandle& player, SkillsSnapshot& snap) {
     const auto flags = game.read<std::uint16_t>(actor + off::kActorActionFlags);
     const auto action = game.read<std::uintptr_t>(actor + off::kActorCurrentAction);
-    if (!flags) {
+    if (!flags || !action || !plausible_ptr(*action)) {
         return;
     }
-    if (action && *action != 0 && (*action & 7) == 0) {
-        snap.current_action = *action;
-        const auto skill_id =
-            game.read<std::int16_t>(*action + off::kActionSkillId);
-        if (skill_id) {
-            snap.current_skill_id = *skill_id;
-        }
-        const auto skill = game.read<std::uintptr_t>(*action + off::kActionSkill);
-        if (skill && *skill != 0 && (*skill & 7) == 0) {
-            snap.current_skill = *skill;
-        }
-    }
-    if ((*flags & off::kActorActionFlagUsingAbility) == 0) {
+    snap.current_action = *action;
+    snap.current_skill_id =
+        game.read<std::int16_t>(*action + off::kActionSkillId).value_or(0);
+    snap.using_skill = (*flags & off::kActorActionFlagUsingAbility) != 0 &&
+                       snap.current_skill_id != off::kSkillIdMove;
+    if (!snap.using_skill) {
         return;
     }
-    if (snap.current_skill_id == off::kSkillIdMove) {
-        return;
+    const auto animated = component(game, player, Component::Animated);
+    const auto duration =
+        game.read<float>(animated + off::kAnimatedClipDuration).value_or(0.0f);
+    const auto elapsed =
+        game.read<float>(animated + off::kAnimatedClipElapsed).value_or(-1.0f);
+    if (animated != 0 && duration > 0.02f && duration <= 20.0f &&
+        elapsed >= 0.0f && elapsed <= duration + 0.05f) {
+        snap.anim_duration = duration;
+        snap.anim_elapsed = elapsed;
     }
-    snap.using_skill = true;
 }
 
-bool has_skill_manager(const Game& game, std::uintptr_t actor) {
+// Actor_GetSkillManager is `lea rax, [rcx+disp32]; ret` on skilled actors
+// (the player); the base Actor's slot returns 0. The manager, or 0.
+std::uintptr_t skill_manager(const Game& game, std::uintptr_t actor) {
     const auto vt = game.read<std::uintptr_t>(actor);
-    if (!vt || *vt == 0 || !game.pointer_in_image(*vt)) {
-        return false;
-    }
-    const auto fn =
-        game.read<std::uintptr_t>(*vt + off::kActorGetSkillManager);
-    if (!fn || *fn == 0 || !game.pointer_in_image(*fn)) {
-        return false;
-    }
-    // lea rax, [rcx+disp32]; ret  — Actor_GetSkillManager.
+    const auto fn = vt && game.pointer_in_image(*vt)
+                        ? game.read<std::uintptr_t>(*vt + off::kActorGetSkillManager)
+                        : std::nullopt;
     std::uint8_t op[8]{};
-    if (!game.read(*fn, op, sizeof(op))) {
-        return false;
+    if (!fn || !game.pointer_in_image(*fn) || !game.read(*fn, op, sizeof(op)) ||
+        op[0] != 0x48 || op[1] != 0x8D || op[2] != 0x81 || op[7] != 0xC3) {
+        return 0;
     }
-    if (op[0] != 0x48 || op[1] != 0x8D || op[2] != 0x81 || op[7] != 0xC3) {
-        return false;
-    }
-    const std::uint32_t disp =
-        static_cast<std::uint32_t>(op[3]) |
-        (static_cast<std::uint32_t>(op[4]) << 8) |
-        (static_cast<std::uint32_t>(op[5]) << 16) |
-        (static_cast<std::uint32_t>(op[6]) << 24);
-    return disp == off::kActorSkillManager;
+    const std::uint32_t disp = static_cast<std::uint32_t>(op[3]) |
+                               (static_cast<std::uint32_t>(op[4]) << 8) |
+                               (static_cast<std::uint32_t>(op[5]) << 16) |
+                               (static_cast<std::uint32_t>(op[6]) << 24);
+    return disp == off::kActorSkillManager ? actor + off::kActorSkillManager : 0;
 }
 
 void read_detonate_mines(const Game& game, std::uintptr_t actor,
-                         SkillsSnapshot& snap) {
-    snap.detonate = {};
-    if (actor == 0) {
-        return;
-    }
+                         std::uintptr_t manager, SkillsSnapshot& snap) {
+    auto& d = snap.detonate;
     const auto flag = game.read<std::uint8_t>(actor + off::kActorDetonateMines);
-    const bool armed = flag && (*flag & off::kActorDetonateMinesBit) != 0;
-    snap.detonate.armed = armed;
-    if (!has_skill_manager(game, actor)) {
+    d.armed = flag && (*flag & off::kActorDetonateMinesBit) != 0;
+    const auto begin =
+        game.read<std::uintptr_t>(manager + off::kSkillManagerSkillsBegin);
+    const auto end = game.read<std::uintptr_t>(manager + off::kSkillManagerSkillsEnd);
+    if (!begin || !end || *end < *begin ||
+        (*end - *begin) % off::kSkillManagerSkillStride != 0 ||
+        (*end - *begin) / off::kSkillManagerSkillStride > kMaxGrantedSkills) {
         return;
     }
-    const auto manager = actor + off::kActorSkillManager;
-    const auto begin = game.read<std::uintptr_t>(
-        manager + off::kSkillManagerSkillsBegin);
-    const auto end =
-        game.read<std::uintptr_t>(manager + off::kSkillManagerSkillsEnd);
-    if (!begin || !end || *end < *begin) {
-        return;
-    }
-    const auto bytes = *end - *begin;
-    if (bytes % off::kSkillManagerSkillStride != 0) {
-        return;
-    }
-    auto count = bytes / off::kSkillManagerSkillStride;
-    constexpr std::uint64_t kMaxGrantedSkills = 256;
-    if (count > kMaxGrantedSkills) {
-        return;
-    }
-    std::uintptr_t skill = 0;
-    std::uintptr_t control = 0;
-    for (std::uint64_t i = 0; i < count; ++i) {
-        const auto entry = *begin + i * off::kSkillManagerSkillStride;
-        const auto skill_ptr = game.read<std::uintptr_t>(entry);
-        const auto control_ptr = game.read<std::uintptr_t>(entry + 8);
-        if (!skill_ptr || *skill_ptr == 0 || (*skill_ptr & 7) != 0) {
-            continue;
-        }
-        const auto id = game.read<std::int16_t>(*skill_ptr + off::kSkillId);
+    for (auto entry = *begin; entry < *end; entry += off::kSkillManagerSkillStride) {
+        const auto skill = game.read<std::uintptr_t>(entry).value_or(0);
+        const auto id = plausible_ptr(skill)
+                            ? game.read<std::int16_t>(skill + off::kSkillId)
+                            : std::nullopt;
         if (!id || *id != off::kSkillIdDetonateMines) {
             continue;
         }
-        skill = *skill_ptr;
-        control = control_ptr ? *control_ptr : 0;
-        break;
-    }
-    if (skill == 0 || control == 0) {
+        const auto read = read_skill(
+            game, skill, game.read<std::uintptr_t>(entry + 8).value_or(0));
+        if (!read || read->control == 0) {
+            return;
+        }
+        d.granted = true;
+        d.skill = read->address;
+        d.control = read->control;
+        // The actor sync shows the button when mines are out and the skill
+        // is ready.
+        d.button = d.armed && read->ready();
         return;
     }
-    auto& d = snap.detonate;
-    d.granted = true;
-    d.skill = skill;
-    d.control = control;
-    const auto usable = game.read<std::uint8_t>(skill + off::kSkillUsable);
-    const auto suppressed = game.read<std::uint8_t>(skill + off::kSkillInUse);
-    const bool can_use = usable && suppressed && *usable != 0 && *suppressed == 0;
-    const auto row_handle =
-        game.read<std::uintptr_t>(skill + off::kSkillActiveRow);
-    if (row_handle && *row_handle != 0) {
-        const auto row = game.read<std::uintptr_t>(*row_handle);
-        if (row && *row != 0) {
-            const auto info = skill_row_info(game, *row);
-            d.name = info.name.empty() ? info.id_name : info.name;
-        }
-    }
-    // Same show rule as the actor sync that toggles the button: the deploy
-    // bit is set and the skill is granted and not suppressed.
-    d.button = armed && can_use;
 }
 
 }  // namespace
 
 std::optional<SkillsSnapshot> read_skills(const Game& game,
-                                          const GameObjectHandle& player_handle,
+                                          const GameObjectHandle& player,
                                           std::uintptr_t ingame_state,
                                           const BuffsSnapshot* buffs) {
-    SkillsSnapshot snap{};
-    BoundSlot bound[off::kBoundSkillSlots]{};
-    read_bound_slots(game, ingame_state, bound, snap.bound_table);
-
-    const auto actor = get_component(game, player_handle, Component::Actor);
-    if (actor && *actor != 0) {
-        snap.actor = *actor;
-        read_actor_action(game, *actor, snap);
-        if (snap.using_skill) {
-            if (const auto animated =
-                    get_component(game, player_handle, Component::Animated)) {
-                const auto duration = game.read<float>(
-                    *animated + off::kAnimatedClipDuration);
-                const auto elapsed = game.read<float>(
-                    *animated + off::kAnimatedClipElapsed);
-                if (duration && elapsed && *duration > 0.02f &&
-                    *duration <= 20.0f && *elapsed >= 0.0f &&
-                    *elapsed <= *duration + 0.05f) {
-                    snap.anim_duration = *duration;
-                    snap.anim_elapsed = *elapsed;
-                }
-            }
-        }
+    const auto actor = component(game, player, Component::Actor);
+    if (actor == 0) {
+        return std::nullopt;
     }
+    SkillsSnapshot snap{};
+    read_actor_action(game, actor, player, snap);
+    const auto manager = skill_manager(game, actor);
 
-    const std::uintptr_t manager =
-        snap.actor != 0 && has_skill_manager(game, snap.actor)
-            ? snap.actor + off::kActorSkillManager
-            : 0;
-    snap.skills.reserve(off::kBoundSkillSlots);
+    BoundSlot bound[off::kBoundSkillSlots]{};
+    read_bound_slots(game, ingame_state, bound);
     for (std::uint32_t i = 0; i < off::kBoundSkillSlots; ++i) {
-        if (bound[i].skill == 0) {
-            continue;
-        }
         auto skill = read_skill(game, bound[i].skill, bound[i].control);
         if (!skill) {
             continue;
@@ -542,91 +408,38 @@ std::optional<SkillsSnapshot> read_skills(const Game& game,
         skill->bound_slot = static_cast<int>(i);
         skill->action_index = off::kBoundSkillActionBase + i;
         if (manager != 0) {
-            const auto cd = read_cooldown(game, manager, skill->flags);
-            skill->on_cooldown = cd.on_cooldown;
-            skill->cooldown_remaining = cd.remaining;
-            skill->cooldown_duration = cd.duration;
-            skill->cooldown_base = cd.base;
+            read_cooldown(game, manager, *skill);
+        }
+        if (buffs != nullptr) {
+            apply_effect(*skill, *buffs);
         }
         snap.skills.push_back(std::move(*skill));
     }
-
-    for (auto& s : snap.skills) {
-        const auto* named = match_skill_buff(buffs, s.id);
-        const auto* exert = match_exert_buff(buffs, s.id, s.flags);
-        const bool exert_for_skill =
-            exert != nullptr &&
-            (s.warcry || (s.id != 0 && exert->skill_id == s.id));
-        if (exert_for_skill) {
-            s.warcry = true;
-            s.aura = false;
-            s.effect_exerts = true;
-            s.effect_active = true;
-            s.effect_buff = exert->address;
-            s.effect_charges = exert_charges(*exert);
-            s.effect_remaining = exert->timer;
-            s.effect_duration = exert->max_time;
-            if (named != nullptr && named->timed() && !exert->timed()) {
-                s.effect_remaining = named->timer;
-                s.effect_duration = named->max_time;
-            }
-        } else if (named != nullptr) {
-            s.effect_active = true;
-            s.effect_buff = named->address;
-            s.effect_charges = named->charges;
-            s.effect_remaining = named->timer;
-            s.effect_duration = named->max_time;
-        }
-        s.aura_active = s.aura && s.effect_active;
-    }
-
-    if (snap.actor != 0) {
-        read_detonate_mines(game, snap.actor, snap);
-    }
-
-    if (snap.skills.empty() && snap.actor == 0 && snap.bound_table == 0) {
-        return std::nullopt;
+    if (manager != 0) {
+        read_detonate_mines(game, actor, manager, snap);
     }
     return snap;
 }
 
 std::uint16_t SkillsSnapshot::move_key() const {
     for (const auto& skill : skills) {
-        if (skill.id == off::kSkillIdMove && skill.flags != 0) {
-            return skill.flags;
+        if (skill.id == off::kSkillIdMove && skill.key != 0) {
+            return skill.key;
         }
     }
     return 0;
 }
 
-bool skill_buff_names_related(std::string_view skill_id,
-                              std::string_view buff_name) {
-    auto alnum = [](std::string_view s) {
-        std::string out;
-        out.reserve(s.size());
-        for (unsigned char ch : s) {
-            if (std::isalnum(ch) != 0) {
-                out.push_back(static_cast<char>(std::tolower(ch)));
-            }
+const SkillSnapshot* SkillsSnapshot::find(std::string_view id_name) const {
+    if (id_name.empty()) {
+        return nullptr;
+    }
+    for (const auto& skill : skills) {
+        if (skill.id != off::kSkillIdMove && skill.id_name == id_name) {
+            return &skill;
         }
-        return out;
-    };
-    const auto want = alnum(skill_id);
-    const auto have = alnum(buff_name);
-    if (want.size() < 4 || have.size() < 4) {
-        return false;
     }
-    if (have == want) {
-        return true;
-    }
-    if (have.find(want) != std::string::npos) {
-        return true;
-    }
-    // Buff token inside the skill id ("rage" in "bloodrage") is too loose.
-    if (have.size() >= 6 && want.find(have) != std::string::npos) {
-        return true;
-    }
-    return false;
+    return nullptr;
 }
 
 }  // namespace poe

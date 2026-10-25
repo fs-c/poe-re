@@ -7,26 +7,31 @@
 #include "game/skills.hpp"
 #include "sim/explore.hpp"
 #include "sim/pilot.hpp"
+#include "sim/skill_auto.hpp"
 
-#include <cstdint>
+#include <array>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace poe::sim {
 
+// What one tick read and decided, for the HUD.
 struct FrameSnapshot {
+    std::string status = "waiting for the game";
     std::optional<PlayerSnapshot> player;
-    std::optional<FlaskBarSnapshot> flasks;
+    std::optional<CameraSnapshot> camera;
     std::optional<BuffsSnapshot> buffs;
+    std::optional<FlaskBarSnapshot> flasks;
     std::optional<SkillsSnapshot> skills;
     ActivitySnapshot activity;
     ExploreSnapshot explore;
     PilotSnapshot pilot;
-    std::uintptr_t image_base = 0;
-    std::optional<CameraSnapshot> camera;
-    std::string status = "waiting for instance";
+    // What each flask slot's and bound skill's automation is doing.
+    std::array<const char*, kFlaskSlots> flask_status{};
+    std::vector<SkillStatus> skill_status;
+    bool paused = false;
     std::string action_note;
-    std::string skill_auto_note;
 };
 
 }  // namespace poe::sim

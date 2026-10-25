@@ -1,13 +1,13 @@
 #pragma once
 
 #include "game/game.hpp"
+#include "game/grid.hpp"
 #include "game/handle.hpp"
 #include "game/item.hpp"
 
 #include <chrono>
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -15,33 +15,13 @@
 
 namespace poe {
 
-// Default grid radius for "enemies nearby" and the debug radar.
-// ~16 tiles ≈ 174 world units (tile is 10.869565).
-inline constexpr int kNearbyGridRange = 16;
-inline constexpr int kNearbyGridRangeMin = 4;
-inline constexpr int kNearbyGridRangeMax = 80;
-inline constexpr float kTileWorld = 10.869565f;
-inline constexpr int kMaxRadarHostiles = 64;
-inline constexpr int kMaxNearbyRares = 16;
-inline constexpr int kMaxMapPois = 512;
-inline constexpr int kMaxCachedPois = 1024;
-inline constexpr int kMaxMapHostiles = 256;
-// Location cells. Hostiles this close are read every pass, for auto-play.
-inline constexpr int kFightRange = 160;
-inline constexpr int kMaxFightHostiles = 128;
-inline constexpr int kMaxGroundItems = 256;
-inline constexpr std::uint8_t kRarityMagic = 1;
-inline constexpr std::uint8_t kRarityRare = 2;
-inline constexpr std::uint8_t kRarityUnique = 3;
-
-struct ActivityConfig {
-    int nearby_grid_range = kNearbyGridRange;
-};
+// Location cells around the player read every pass: monsters with their
+// life, and ground items. Auto-play sees no further.
+inline constexpr int kScanRange = 160;
 
 // Full generated collision grid (GetWalkNibble), not the revealed minimap.
 // Packed as in memory: low nibble is even x, high nibble is odd x.
 struct WalkMap {
-    bool valid = false;
     int tile_cols = 0;
     int tile_rows = 0;
     int width = 0;
@@ -57,7 +37,7 @@ struct WalkMap {
     }
 
     [[nodiscard]] std::uint8_t nibble(int x, int y) const {
-        if (x < 0 || y < 0 || x >= width || y >= height || bytes_per_row <= 0) {
+        if (x < 0 || y < 0 || x >= width || y >= height) {
             return 0;
         }
         const auto b = packed[static_cast<std::size_t>(y) *
@@ -74,175 +54,115 @@ enum class MapPoiKind : std::uint8_t {
     Shrine,
     Stash,
     Boss,
-    Essence,
-    Breach,
-    Harvest,
-    Expedition,
-    Ritual,
-    Legion,
-    Blight,
-    Abyss,
-    Delirium,
-    Incursion,
-    Heist,
+    League,  // Essence, Breach, Harvest, Ritual, ...
 };
 
 struct MapPoi {
-    std::int32_t grid_x = 0;
-    std::int32_t grid_y = 0;
-    std::int32_t entity_id = 0;
+    std::int32_t id = 0;
+    GridPoint at{};
     MapPoiKind kind = MapPoiKind::Exit;
 };
 
-// Entity ids visited by one completed pass of the awake and sleep lists.
-// `ids` is every positioned entity. `poi_ids` is the subset that is still a
-// static POI. An id in `ids` but not `poi_ids` is the server's current answer
-// that the object is no longer one. An id in neither list was not streamed.
-struct EntityScan {
-    bool complete = false;
-    std::vector<std::int32_t> ids;
-    std::vector<std::int32_t> poi_ids;
-};
-
-struct NearbyHostile {
-    float x = 0.0f;
-    float y = 0.0f;
-    std::int32_t grid_x = 0;
-    std::int32_t grid_y = 0;
-    bool has_world = false;
-    std::uint8_t rarity = 0;  // 0 Normal, 1 Magic, 2 Rare, 3 Unique
-    // Life pool max plus energy shield pool max. 0 when a pool could not be
-    // read. This is the full pool, not the remaining life.
-    std::int32_t life_max = 0;
-    // Life plus energy shield now. Only filled in `fight`.
-    std::int32_t life = 0;
-    // Entity id (GameObject+0x88). Only filled in `fight`.
-    std::int32_t id = 0;
-};
-
-struct NearbyDebuff {
+struct MonsterDebuff {
     std::string name;
     float remaining = 0.0f;
     float duration = 0.0f;
     std::int32_t source_id = 0;
 };
 
-struct NearbyRare {
-    std::uint8_t rarity = 0;
-    std::int32_t grid_x = 0;
-    std::int32_t grid_y = 0;
-    float x = 0.0f;
-    float y = 0.0f;
-    bool has_world = false;
-    std::vector<NearbyDebuff> debuffs;
+// A live, hostile, attackable monster. A boss in an invulnerable phase is not
+// attackable and is not listed.
+struct Monster {
+    std::int32_t id = 0;
+    GridPoint at{};
+    std::uint8_t rarity = kRarityNormal;
+    // Life plus energy shield, now and their max.
+    std::int32_t life = 0;
+    std::int32_t life_max = 0;
+    // Buffs on it, read only for rare and unique monsters in the near range
+    // (curses to keep up).
+    std::vector<MonsterDebuff> debuffs;
 };
 
 struct ActivitySnapshot {
-    // Why the hostile lists of this pass cannot be trusted (they may be empty
-    // or short), else empty.
-    std::string incomplete;
     bool valid = false;
-    bool has_pos = false;
-    bool moving = false;
-    // Attackable hostiles inside the grid radius. A live monster whose
-    // Targetable component is off (boss invulnerability) does not count.
-    bool enemies_nearby = false;
-    int enemy_count = 0;
-    int awake_count = 0;
-    int walked_count = 0;
-    int nearby_count = 0;
-    int rare_count = 0;
-    int unique_count = 0;
+    // Why this pass's monsters and items cannot be trusted to be complete,
+    // else empty.
+    std::string incomplete;
     std::int32_t player_id = 0;
-    int nearby_range = kNearbyGridRange;
-    std::int32_t grid_x = 0;
-    std::int32_t grid_y = 0;
-    std::uint16_t alliance = 0;
-    float x = 0.0f;
-    float y = 0.0f;
-    std::vector<NearbyHostile> hostiles;
-    std::vector<NearbyHostile> map_hostiles;
-    // Attackable hostiles within kFightRange, with id and current life. Read
-    // every pass (80ms) whatever the nearby range.
-    std::vector<NearbyHostile> fight;
-    std::vector<NearbyRare> rares;
-    // Live POIs plus ones remembered for this area. Dropped on area change,
-    // or when that entity id is still streamed and is no longer a POI.
-    std::vector<MapPoi> pois;
-    // Items on the ground among the awake entities this pass visited: all of
-    // them on a map pass, else only those in fight range.
+    GridPoint pos{};
+    // Location cells: "near enemies" for flasks and skills.
+    int near_range = 0;
+    // Within kScanRange, read every pass (about every 80ms).
+    std::vector<Monster> monsters;
     std::vector<GroundItem> ground_items;
+    // Every monster in the area, position and rarity, as of the last map pass
+    // (about once a second).
+    std::vector<Monster> area_monsters;
+    // Live POIs plus ones remembered for this area.
+    std::vector<MapPoi> pois;
     std::shared_ptr<const WalkMap> walk;
+    int awake = 0;  // entities in the awake list
 
-    [[nodiscard]] bool near_hostiles() const {
-        return valid && enemies_nearby;
+    [[nodiscard]] bool in_near_range(const Monster& m) const {
+        return dist_sq(m.at, pos) <=
+               static_cast<long long>(near_range) * near_range;
     }
-
-    [[nodiscard]] bool near_rares() const {
-        return valid && (rare_count > 0 || unique_count > 0);
+    // A monster of at least this rarity is within near_range.
+    [[nodiscard]] bool near_hostiles(std::uint8_t min_rarity = kRarityNormal) const {
+        for (const auto& m : monsters) {
+            if (m.rarity >= min_rarity && in_near_range(m)) {
+                return true;
+            }
+        }
+        return false;
     }
 };
 
-// Metadata path result for one entity id in the current area.
-// Non-POIs are not read again. POIs are re-read on the slow map pass.
-struct PoiClass {
-    std::uintptr_t address = 0;
-    bool is_poi = false;
-    bool not_monster = false;
-    MapPoiKind kind = MapPoiKind::Exit;
-};
-
-// One-shot: moving is always false (needs two samples).
-// `map_pass` also walks the sleep list and classifies POIs. The tracker
-// sets that about once a second; the 80ms pass only keeps nearby hostiles.
-ActivitySnapshot read_activity(const Game& game,
-                               const GameObjectHandle& player,
-                               std::uintptr_t session,
-                               int nearby_grid_range = kNearbyGridRange,
-                               EntityScan* scan = nullptr,
-                               bool map_pass = true,
-                               std::unordered_map<std::int32_t, PoiClass>*
-                                   poi_class = nullptr);
-
-// World position of the player's Render component, read now.
-[[nodiscard]] std::optional<std::pair<float, float>> read_world_xy(
-    const Game& game, const GameObjectHandle& player);
-
-// Nearby hostiles refresh about every 80ms (awake list, in range only).
-// POIs, the sleep list, and off-screen hostiles refresh about once a second.
+// Reads the player's cell every tick, the monsters and ground items within
+// kScanRange about every 80ms, and on a map pass about once a second the
+// whole area: every awake monster, and the POIs among the awake and sleeping
+// entities. Each entity's kind is read once per area, so static scenery is
+// skipped after that.
 class ActivityTracker {
    public:
     void reset();
-    ActivitySnapshot update(const Game& game,
-                            const GameObjectHandle& player,
-                            std::uintptr_t session,
-                            std::chrono::steady_clock::time_point now,
-                            int nearby_grid_range = kNearbyGridRange);
+    const ActivitySnapshot& update(const Game& game,
+                                   const GameObjectHandle& player,
+                                   std::uintptr_t session, int near_range,
+                                   std::chrono::steady_clock::time_point now);
 
    private:
-    void refresh_walk(const Game& game,
-                      const GameObjectHandle& player,
-                      std::uintptr_t session,
-                      std::chrono::steady_clock::time_point now);
-    void remember_pois(ActivitySnapshot& snap, const EntityScan* scan,
-                       std::uintptr_t area);
+    // What an entity id was found to be, for the entity at `address`. Its
+    // path (POI or not) is read when first seen; its components once it is
+    // seen awake.
+    struct Kind {
+        std::uintptr_t address = 0;
+        bool components_read = false;
+        bool scenery = false;  // no Monster or WorldItem: never read again
+    };
 
-    ActivitySnapshot last_{};
-    std::vector<MapPoi> poi_cache_;
-    std::unordered_map<std::int32_t, PoiClass> poi_class_;
-    // Ground item entity ids already written to the debug log, per area.
+    // False when the lists cannot be read at all.
+    bool scan(const Game& game, const GameObjectHandle& player,
+              std::uintptr_t area, bool map_pass);
+    // Classifies an entity, reading only what is not known yet. True when it
+    // is scenery.
+    bool classify(const Game& game, std::uintptr_t entity, std::int32_t id,
+                  GridPoint at, bool awake);
+    void refresh_walk(const Game& game, const GameObjectHandle& player,
+                      std::uintptr_t area,
+                      std::chrono::steady_clock::time_point now);
+
+    ActivitySnapshot snap_{};
+    std::uintptr_t area_ = 0;
+    std::unordered_map<std::int32_t, Kind> kinds_;
+    std::unordered_map<std::int32_t, MapPoi> pois_;
+    // Ground item ids already written to the debug log.
     std::unordered_set<std::int32_t> logged_items_;
-    std::uintptr_t poi_area_ = 0;
-    std::chrono::steady_clock::time_point next_{};
-    std::chrono::steady_clock::time_point map_next_{};
-    std::chrono::steady_clock::time_point walk_next_{};
-    std::optional<float> last_x_;
-    std::optional<float> last_y_;
-    bool moving_ = false;
-    // Last `incomplete` written to the debug log, which gets each change.
     std::string logged_incomplete_;
-    std::uintptr_t walk_area_ = 0;
-    std::shared_ptr<const WalkMap> walk_;
+    std::chrono::steady_clock::time_point next_scan_{};
+    std::chrono::steady_clock::time_point next_map_{};
+    std::chrono::steady_clock::time_point next_walk_{};
 };
 
 }  // namespace poe

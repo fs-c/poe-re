@@ -1,7 +1,7 @@
 #pragma once
 
 #include "game/activity.hpp"
-#include "sim/explore_plan.hpp"
+#include "sim/config.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -13,32 +13,14 @@
 
 namespace poe::sim {
 
-inline constexpr int kMaxLootRules = 32;
-// Pickup range, location cells. Ground items are read every pass within
-// kFightRange, so that is the limit.
-inline constexpr int kLootRangeMin = 20;
-inline constexpr int kLootRangeMax = kFightRange;
-inline constexpr int kLootRangeDefault = 100;
-
-// An item is wanted when a row matches it: its base name and metadata path
-// both match their glob (empty matches anything) and its rarity reaches
-// `min_rarity` (0 Normal .. 3 Unique, as PilotConfig::rules).
-struct LootRule {
-    std::string name;  // against the base type name, "*Chaos Orb*"
-    std::string path;  // against the metadata path, "*Currency*"
-    int min_rarity = 0;
-};
-
-struct LootConfig {
-    bool enabled = false;
-    int range_cells = kLootRangeDefault;
-    std::vector<LootRule> rules;
-};
+// Ground items are read within kScanRange, so the pickup range ends there.
+static_assert(kLootRange.max <= kScanRange);
 
 // Case-insensitive glob: `*` any run, `?` any one character.
 [[nodiscard]] bool glob_match(std::string_view pattern, std::string_view text);
 
-[[nodiscard]] bool loot_wanted(const LootConfig& cfg, const GroundItem& item);
+// A loot rule matches it (see LootRule).
+[[nodiscard]] bool loot_wanted(const AutoPlayConfig& cfg, const GroundItem& item);
 
 // Picks up wanted items on the ground, one at a time, nearest first.
 //
@@ -54,7 +36,7 @@ class Looter {
 
     // Called each tick the Pilot has nothing else to do. `busy`: the Interact
     // action is live (walking to the item). The item to click now, if any.
-    std::optional<GroundItem> tick(const LootConfig& cfg,
+    std::optional<GroundItem> tick(const AutoPlayConfig& cfg,
                                    const ActivitySnapshot& activity,
                                    GridPoint pos, bool busy,
                                    std::chrono::steady_clock::time_point now);

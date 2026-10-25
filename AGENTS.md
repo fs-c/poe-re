@@ -1,12 +1,16 @@
 - Injected overlay `poe-inproc` (loaded by `poe-load`)
     - `src/host` — DXGI/MinHook, threads, Present / Area_Tick trampolines
-    - `src/game` — memory reads, AOB, offsets, `Actions` (game calls)
-    - `src/sim` — `Sim`, `FrameSnapshot`, flask/skill/pause automators, auto-play (`Pilot` decides each tick from the route (`Explorer`), targets and danger, and moves through `Mover`; `MoveModel` (`movement.hpp`) describes walking and movement skills for both the planner and the `Mover`; planning in `explore_plan`, tested by `explore-plan-test`)
-    - `src/ui` — ImGui draw and settings; Present draws a snapshot, does not read the game
+    - `src/game` — memory reads (snapshots), AOB, offsets, `Actions` (game calls); `grid.hpp` is the one coordinate type (location cells)
+    - `src/sim` — `Sim` ticks on Area_Tick and publishes a `FrameSnapshot`; one `Config` (`config.hpp`) holds every setting
+        - flask/skill automators share `KeepUp` (recast timing); flasks of one base are one flask
+        - auto-play: `Pilot` decides each tick from the route (`Explorer`), targets and danger, and moves through `Mover`; `MoveModel` (`movement.hpp`) describes walking and movement skills for both the planner and the `Mover`; planning in `explore_plan`
+        - the pure parts (planning, automators, config, loot) are tested by `sim-test` (`tests/`)
+    - `src/ui` — ImGui: `panel`, `map`, `world`, `settings` (ini, one field list for load and save); draws a snapshot, does not read the game
 - A Ghidra MCP is available and **PathOfExileSteam.exe** should be loaded
     - If it's not, prompt the user to load it, don't continue otherwise (unless you really don't need it)
     - When a symbol, offset, or type is confirmed, document it in Ghidra (rename, struct, plate comment)
-- `tools/poe_mem.py` reads the running game (read-only, same AOBs/offsets): confirm findings live rather than guessing, and extend it when something is missing
+- `tools/poe_mem.py` reads the running game (read-only, offsets and AOBs parsed from `offsets.hpp`): confirm findings live rather than guessing, and extend it when something is missing
+    - `poe_mem.py aobs` checks every AOB against the executable on disk, without the game (after a patch)
 - Prefer unique `.text` AOB patterns to known sites over broad heap scans (for performance & robustness)
 - Try to *minimize* code/complexity/surprise
     - Use existing functions when possible, don't shy away from refactoring

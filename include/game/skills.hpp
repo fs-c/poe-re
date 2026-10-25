@@ -14,69 +14,71 @@ namespace poe {
 
 struct SkillSnapshot {
     std::uintptr_t address = 0;
-    std::uintptr_t control = 0;
-    std::int16_t id = 0;
-    std::uint16_t flags = 0;
-    std::string id_name;
-    std::string name;
-    int bound_slot = -1;  // 0..12 on the skill bar, else unbound
+    std::uintptr_t control = 0;  // shared_ptr control block
+    std::int16_t id = 0;         // SkillId; 0x2909 is Move
+    std::uint16_t key = 0;       // Skill+0x40, what UseSkillAtTarget takes
+    std::string id_name;         // ActiveSkills Id
+    std::string name;            // displayed name, else the Id
+    int bound_slot = -1;         // 0..12 on the skill bar
     std::uint32_t action_index = 0;
-    bool usable = false;
-    bool in_use = false;
-    bool aura = false;
-    bool aura_active = false;
+    bool granted = false;
+    bool suppressed = false;  // granted but switched off (weapon, stats)
+    // ActiveSkillType classes. A blink teleports (Frostblink); travel moves
+    // along the ground (Shield Charge). A blink skill is not also travel.
+    bool aura = false;  // reserves; on until cancelled, a cast toggles it
     bool warcry = false;
-    // Movement skills. Blink teleports (Frostblink); travel moves along the
-    // ground (Shield Charge). A blink skill is not also travel.
     bool travel = false;
     bool blink = false;
+    // The skill's buff on the player. For a warcry it is the exert count.
     bool effect_active = false;
     bool effect_exerts = false;
     float effect_remaining = 0.0f;
     float effect_duration = 0.0f;
     std::uint16_t effect_charges = 0;
     std::uintptr_t effect_buff = 0;
+    // All uses spent, and the use recharging longest.
     bool on_cooldown = false;
-    // Seconds per use, from the cooldown record. 0 without one.
-    float cooldown_base = 0.0f;
+    float cooldown_base = 0.0f;  // seconds per use, 0 without a cooldown
     float cooldown_remaining = 0.0f;
     float cooldown_duration = 0.0f;
+
+    // The game would take it now.
+    [[nodiscard]] bool ready() const {
+        return granted && !suppressed && !on_cooldown && control != 0;
+    }
 };
 
 struct SkillsSnapshot {
-    std::uintptr_t actor = 0;
-    std::uintptr_t bound_table = 0;
-    // Actor CurrentAction: UsingAbility and not Move. Stays set until the
-    // action is destroyed, which is the full attack, not one tick.
-    bool using_skill = false;
-    std::int16_t current_skill_id = 0;
+    // Actor CurrentAction: its SkillId, and whether it is a skill being used
+    // (UsingAbility, not Move). That stays set until the action is destroyed,
+    // which is the full attack, not one tick.
     std::uintptr_t current_action = 0;
-    std::uintptr_t current_skill = 0;
+    std::int16_t current_skill_id = 0;
+    bool using_skill = false;
     // Animated clip while using_skill. Zero when the component has no clip.
     float anim_elapsed = 0.0f;
     float anim_duration = 0.0f;
-    std::vector<SkillSnapshot> skills;
-    // Skill+0x40 key of the bound Move skill, 0 when Move is not bound.
-    [[nodiscard]] std::uint16_t move_key() const;
-    // SkillId 0xC429 on the actor skill manager (not the bound bar).
-    // `armed` is Actor+0x219 bit 0x8: mines are deployed. `button` is armed
-    // and the skill is usable, which is when the game shows the icon.
+    std::vector<SkillSnapshot> skills;  // the bound skill bar
+    // The granted skill behind the detonate button above the skill bar
+    // (SkillId 0xC429). `armed` is Actor+0x219 bit 0x8: mines are deployed.
+    // `button` is armed and the skill ready, which is when the game shows it.
     struct DetonateMines {
         bool granted = false;
         bool armed = false;
         bool button = false;
         std::uintptr_t skill = 0;
         std::uintptr_t control = 0;
-        std::string name;
     } detonate;
+
+    // Skill+0x40 key of the bound Move skill, 0 when Move is not bound.
+    [[nodiscard]] std::uint16_t move_key() const;
+    // The bound skill with this ActiveSkills Id (not Move), or null.
+    [[nodiscard]] const SkillSnapshot* find(std::string_view id_name) const;
 };
 
 std::optional<SkillsSnapshot> read_skills(const Game& game,
-                                          const GameObjectHandle& player_handle,
+                                          const GameObjectHandle& player,
                                           std::uintptr_t ingame_state,
                                           const BuffsSnapshot* buffs);
-
-[[nodiscard]] bool skill_buff_names_related(std::string_view skill_id,
-                                            std::string_view buff_name);
 
 }  // namespace poe

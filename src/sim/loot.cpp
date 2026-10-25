@@ -28,16 +28,6 @@ bool lower_eq(char a, char b) {
            std::tolower(static_cast<unsigned char>(b));
 }
 
-float dist(GridPoint a, GridPoint b) {
-    const double dx = static_cast<double>(a.x) - b.x;
-    const double dy = static_cast<double>(a.y) - b.y;
-    return static_cast<float>(std::sqrt(dx * dx + dy * dy));
-}
-
-GridPoint at(const GroundItem& item) {
-    return {item.grid_x, item.grid_y};
-}
-
 }  // namespace
 
 bool glob_match(std::string_view pattern, std::string_view text) {
@@ -66,12 +56,8 @@ bool glob_match(std::string_view pattern, std::string_view text) {
     return p == pattern.size();
 }
 
-bool loot_wanted(const LootConfig& cfg, const GroundItem& item) {
-    // An unreadable rarity is not guessed at.
-    if (item.rarity < 0) {
-        return false;
-    }
-    for (const auto& rule : cfg.rules) {
+bool loot_wanted(const AutoPlayConfig& cfg, const GroundItem& item) {
+    for (const auto& rule : cfg.loot_rules) {
         if (item.rarity >= rule.min_rarity &&
             (rule.name.empty() || glob_match(rule.name, item.name)) &&
             (rule.path.empty() || glob_match(rule.path, item.path))) {
@@ -81,12 +67,12 @@ bool loot_wanted(const LootConfig& cfg, const GroundItem& item) {
     return false;
 }
 
-std::optional<GroundItem> Looter::tick(const LootConfig& cfg,
+std::optional<GroundItem> Looter::tick(const AutoPlayConfig& cfg,
                                        const ActivitySnapshot& activity,
                                        GridPoint pos, bool busy,
                                        Clock::time_point now) {
     note_.clear();
-    if (!cfg.enabled || cfg.rules.empty()) {
+    if (!cfg.loot || cfg.loot_rules.empty()) {
         pending_.reset();
         return std::nullopt;
     }
@@ -119,7 +105,7 @@ std::optional<GroundItem> Looter::tick(const LootConfig& cfg,
             if (item.id == p.item.id) {
                 still = true;
             } else if (!p.before.contains(item.id) && item.name == p.item.name &&
-                       dist(at(item), at(p.item)) <= kRedropNear) {
+                       dist(item.at, p.item.at) <= kRedropNear) {
                 redropped = true;
             }
         }
@@ -143,12 +129,12 @@ std::optional<GroundItem> Looter::tick(const LootConfig& cfg,
     }
 
     const GroundItem* best = nullptr;
-    float best_dist = static_cast<float>(cfg.range_cells);
+    float best_dist = static_cast<float>(cfg.loot_range);
     for (const auto& item : ground) {
         if (!loot_wanted(cfg, item)) {
             continue;
         }
-        const float d = dist(at(item), pos);
+        const float d = dist(item.at, pos);
         if (d <= best_dist) {
             best_dist = d;
             best = &item;
@@ -163,7 +149,7 @@ std::optional<GroundItem> Looter::tick(const LootConfig& cfg,
     for (const auto& item : ground) {
         p.before.insert(item.id);
     }
-    dbg("loot: picking up %s %s at %.0f cells", item_rarity_name(p.item.rarity),
+    dbg("loot: picking up %s %s at %.0f cells", kRarityNames[p.item.rarity],
         p.item.name.c_str(), best_dist);
     pending_ = std::move(p);
     return pending_->item;

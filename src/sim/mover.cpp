@@ -1,10 +1,7 @@
 #include "sim/mover.hpp"
 
-#include "game/actions.hpp"
 #include "game/log.hpp"
 #include "game/offsets.hpp"
-#include "game/player.hpp"
-#include "game/skills.hpp"
 
 #include <cmath>
 
@@ -33,38 +30,18 @@ constexpr auto kBlinkLand = std::chrono::milliseconds(150);
 // Weight of a new measurement.
 constexpr float kLearn = 0.2f;
 
-float dist(GridPoint a, GridPoint b) {
-    const double dx = static_cast<double>(a.x) - b.x;
-    const double dy = static_cast<double>(a.y) - b.y;
-    return static_cast<float>(std::sqrt(dx * dx + dy * dy));
-}
-
 float seconds(Clock::duration d) {
     return std::chrono::duration<float>(d).count();
 }
 
-// Bound movement skill `id` of the given kind, or null.
-const SkillSnapshot* bound_skill(const SkillsSnapshot& skills,
-                                 const std::string& id, bool blink) {
-    if (id.empty()) {
-        return nullptr;
-    }
-    for (const auto& skill : skills.skills) {
-        if (skill.id_name == id && skill.flags != 0 &&
-            (blink ? skill.blink : skill.travel)) {
-            return &skill;
-        }
-    }
-    return nullptr;
-}
-
 }  // namespace
 
-MoveSkills movement_skills(const SkillsSnapshot& skills,
-                           const std::string& travel_id,
-                           const std::string& blink_id) {
-    return {bound_skill(skills, travel_id, false),
-            bound_skill(skills, blink_id, true)};
+MoveSkills movement_skills(const SkillsSnapshot& skills, std::string_view travel_id,
+                           std::string_view blink_id) {
+    const auto* travel = skills.find(travel_id);
+    const auto* blink = skills.find(blink_id);
+    return {travel != nullptr && travel->travel ? travel : nullptr,
+            blink != nullptr && blink->blink ? blink : nullptr};
 }
 
 void Mover::reset() {
@@ -92,9 +69,8 @@ MoveModel Mover::model(const MoveSkills& skills) const {
 }
 
 bool Mover::ready(const SkillSnapshot* skill, Clock::time_point next,
-                  Clock::time_point now) const {
-    return skill != nullptr && skill->usable && !skill->in_use &&
-           !skill->on_cooldown && now >= next;
+                  Clock::time_point now) {
+    return skill != nullptr && skill->ready() && now >= next;
 }
 
 void Mover::interrupted() {
@@ -152,17 +128,21 @@ void Mover::observe(GridPoint pos, const SkillsSnapshot& skills,
     }
 }
 
-void Mover::cast(const SkillSnapshot& skill, GridPoint at, Actions& actions,
-                 const Game& game, const PlayerSnapshot& player) {
-    actions.use_skill(game, player, aimed_skill_use(skill, at.x, at.y));
+void Mover::blink(GridPoint pos, GridPoint aim, const MoveSkills& move,
+                  const Controls& ctl, Clock::time_point now) {
+    ctl.cast(*move.blink, aim);
     clicked_ = false;
+    next_blink_ = now + kRecast;
+    next_travel_ = (std::max)(next_travel_, now + kBlinkSettle);
+    blink_from_ = pos;
+    blink_at_ = now;
+    blink_far_ = 0.0f;
 }
 
-void Mover::click(GridPoint at, std::uint16_t move_key, Actions& actions,
-                  const Game& game, const PlayerSnapshot& player,
+void Mover::click(GridPoint at, std::uint16_t move_key, const Controls& ctl,
                   Clock::time_point now) {
     if (now >= next_click_) {
-        actions.move_to_grid(game, player, move_key, at.x, at.y, "move");
+        ctl.move(move_key, at);
         next_click_ = now + kClickInterval;
         clicked_ = true;
     }
@@ -170,10 +150,9 @@ void Mover::click(GridPoint at, std::uint16_t move_key, Actions& actions,
 
 void Mover::go(GridPoint pos, GridPoint aim, const MoveSkills& move,
                MoveOptions opts, const SkillsSnapshot& skills,
-               Actions& actions, const Game& game,
-               const PlayerSnapshot& player, Clock::time_point now) {
+               const Controls& ctl, Clock::time_point now) {
     if (travel_) {
-        finish_travel(pos, aim, move, opts, skills, actions, game, player, now);
+        finish_travel(pos, aim, move, opts, skills, ctl, now);
         return;
     }
     const MoveModel m = model(move);
@@ -181,19 +160,15 @@ void Mover::go(GridPoint pos, GridPoint aim, const MoveSkills& move,
     // The blink whenever it is ready, the travel skill in between.
     if (opts.blink && m.blink.usable && len >= m.blink.min_use &&
         ready(move.blink, next_blink_, now)) {
-        cast(*move.blink, aim, actions, game, player);
-        next_blink_ = now + kRecast;
-        next_travel_ = (std::max)(next_travel_, now + kBlinkSettle);
-        blink_from_ = pos;
-        blink_at_ = now;
-        blink_far_ = 0.0f;
+        blink(pos, aim, move, ctl, now);
         note_ = "blink";
         dbg("move blink from %d,%d to %d,%d", pos.x, pos.y, aim.x, aim.y);
         return;
     }
     if (opts.travel && m.travel.usable && len >= m.travel.min_use &&
         ready(move.travel, next_travel_, now)) {
-        cast(*move.travel, aim, actions, game, player);
+        ctl.cast(*move.travel, aim);
+        clicked_ = false;
         next_travel_ = now + kRecast;
         travel_ = true;
         travel_live_ = false;
@@ -206,14 +181,13 @@ void Mover::go(GridPoint pos, GridPoint aim, const MoveSkills& move,
         dbg("move travel from %d,%d to %d,%d", pos.x, pos.y, aim.x, aim.y);
         return;
     }
-    click(aim, skills.move_key(), actions, game, player, now);
+    click(aim, skills.move_key(), ctl, now);
     note_ = "walking";
 }
 
 void Mover::finish_travel(GridPoint pos, GridPoint aim, const MoveSkills& move,
                           MoveOptions opts, const SkillsSnapshot& skills,
-                          Actions& actions, const Game& game,
-                          const PlayerSnapshot& player, Clock::time_point now) {
+                          const Controls& ctl, Clock::time_point now) {
     note_ = "travel skill";
     if (!travel_live_) {
         return;
@@ -254,12 +228,7 @@ void Mover::finish_travel(GridPoint pos, GridPoint aim, const MoveSkills& move,
     const MoveModel m = model(move);
     if (opts.blink && m.blink.usable && dist(aim, pos) >= m.blink.min_use &&
         ready(move.blink, next_blink_, now)) {
-        cast(*move.blink, aim, actions, game, player);
-        next_blink_ = now + kRecast;
-        next_travel_ = (std::max)(next_travel_, now + kBlinkSettle);
-        blink_from_ = pos;
-        blink_at_ = now;
-        blink_far_ = 0.0f;
+        blink(pos, aim, move, ctl, now);
         note_ = "travel skill into blink";
         dbg("move blink out of travel at %d,%d to %d,%d", pos.x, pos.y, aim.x,
             aim.y);
@@ -267,7 +236,7 @@ void Mover::finish_travel(GridPoint pos, GridPoint aim, const MoveSkills& move,
     }
     // Hold the move into the end, as a player holding the move input does:
     // the character walks on instead of standing through the recovery.
-    click(aim, skills.move_key(), actions, game, player, now);
+    click(aim, skills.move_key(), ctl, now);
     note_ = "travel skill, walking on";
 }
 

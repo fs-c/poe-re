@@ -2,51 +2,32 @@
 
 #include "game/life.hpp"
 
-namespace poe {
+namespace poe::sim {
 
-struct LowLifePauseConfig {
-    bool enabled = false;
-    // Fraction of unreserved health (see LifeSnapshot). Fires once on the
-    // falling edge.
-    float threshold = 0.35f;
-};
-
+// Pauses once when health falls to the threshold (a fraction of unreserved
+// health, see LifeSnapshot), and not again until it has been above it: not
+// while the game is paused already, and not straight after unpausing still
+// low.
 class LowLifePauser {
    public:
     void reset() { armed_ = true; }
 
-    // True when health has just dropped to/below threshold. Stays quiet while
-    // already paused (so we do not toggle the menu closed) and until the pool
-    // recovers above the line — unpausing still-low does not immediately
-    // re-fire.
-    [[nodiscard]] bool evaluate(const LowLifePauseConfig& cfg,
-                                const LifeSnapshot& snap,
-                                bool already_paused) {
-        if (!cfg.enabled) {
+    [[nodiscard]] bool tick(bool enabled, float threshold, const LifeSnapshot& life,
+                            bool paused) {
+        if (!enabled || life.ehp_unreserved_max() <= 0) {
             return false;
         }
-        const std::int32_t cap = snap.ehp_unreserved_max();
-        if (cap <= 0) {
-            return false;
-        }
-        const bool low = snap.ehp_unreserved_ratio() <= cfg.threshold;
-        if (!low) {
+        if (life.ehp_unreserved_ratio() > threshold) {
             armed_ = true;
             return false;
         }
-        if (already_paused) {
-            armed_ = false;
-            return false;
-        }
-        if (!armed_) {
-            return false;
-        }
+        const bool fire = armed_ && !paused;
         armed_ = false;
-        return true;
+        return fire;
     }
 
    private:
     bool armed_ = true;
 };
 
-}  // namespace poe
+}  // namespace poe::sim

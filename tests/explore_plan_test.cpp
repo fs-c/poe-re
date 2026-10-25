@@ -1,4 +1,5 @@
 #include "sim/explore_plan.hpp"
+#include "test.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -8,18 +9,10 @@
 #include <string>
 #include <vector>
 
+using namespace poe;
 using namespace poe::sim;
 
 namespace {
-
-int g_fails = 0;
-
-void check(bool ok, const std::string& what) {
-    if (!ok) {
-        std::printf("FAIL %s\n", what.c_str());
-        ++g_fails;
-    }
-}
 
 // Location-cell walk grid. Everything starts blocked.
 struct Map {
@@ -503,9 +496,23 @@ void test_large() {
     explore("large", map, {300, 300}, 300);
 }
 
+// A length cap stops the search near the ends: no path through a long
+// detour, and a short one still found.
+void test_max_len() {
+    Map map(800, 400);
+    map.fill(20, 20, 780, 380, true);
+    map.fill(396, 0, 404, 360, false);  // wall, open only at the bottom
+    const NavGrid nav = nav_of(map);
+    check(!find_path(nav, {380, 40}, {420, 40}).empty(), "max_len: detour exists");
+    check(find_path(nav, {380, 40}, {420, 40}, nullptr, 100.0f).empty(),
+          "max_len: no detour within 100 cells");
+    check(!find_path(nav, {100, 200}, {200, 200}, nullptr, 150.0f).empty(),
+          "max_len: a short path is found");
+}
+
 }  // namespace
 
-int main() {
+void test_explore_plan() {
     test_line_and_path();
     test_straighten();
     test_order();
@@ -515,16 +522,11 @@ int main() {
     for (const int percent : {40, 55, 60, 70, 85}) {
         test_exact(percent);
     }
+    test_max_len();
     explore("open room", open_room(), {600, 450}, 175);
     explore("serpentine", serpentine(), {60, 60}, 175);
     explore("rooms", rooms(), {800, 800}, 175);
     explore("small radius", rooms(), {800, 800}, 64);
     test_resume();
     test_large();
-    if (g_fails != 0) {
-        std::printf("%d failed\n", g_fails);
-        return 1;
-    }
-    std::printf("explore plan ok\n");
-    return 0;
 }

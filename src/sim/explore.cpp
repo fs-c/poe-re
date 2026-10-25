@@ -30,12 +30,6 @@ bool walk_open(const void* ctx, int x, int y) {
     return static_cast<const WalkMap*>(ctx)->walkable(x, y);
 }
 
-long long dist_sq(GridPoint a, GridPoint b) {
-    const long long dx = static_cast<long long>(a.x) - b.x;
-    const long long dy = static_cast<long long>(a.y) - b.y;
-    return dx * dx + dy * dy;
-}
-
 long long sq(long long v) {
     return v * v;
 }
@@ -251,20 +245,19 @@ void Explorer::on_stuck() {
     drop_path();
 }
 
-void Explorer::update(const ExploreConfig& cfg,
-                      const ActivitySnapshot& activity,
+void Explorer::update(int radius, const ActivitySnapshot& activity,
                       const MoveModel& model) {
-    radius_ = cfg.radius;
+    radius_ = radius;
     model_ = model;
-    if (!activity.valid || !activity.walk || !activity.walk->valid) {
+    if (!activity.valid || !activity.walk) {
         if (running_) {
             note_ = "walk grid unreadable";
         }
         return;
     }
     track_walk(activity.walk);
-    const GridPoint pos{activity.grid_x, activity.grid_y};
-    coverage_.stamp(pos, cfg.radius);
+    const GridPoint pos = activity.pos;
+    coverage_.stamp(pos, radius);
     take_job();
     if (running_) {
         plan(pos);

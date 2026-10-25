@@ -19,6 +19,7 @@
 //   explore-plan-cli <stem> [--radius N] [--travel] [--blink-cd S]
 //                    [--start X Y] [--out file.json]
 
+using namespace poe;
 using namespace poe::sim;
 
 namespace {
@@ -80,11 +81,6 @@ bool load(const std::string& stem, Layout* l) {
                static_cast<std::size_t>(l->bytes_per_row) * l->height;
 }
 
-double dist(GridPoint a, GridPoint b) {
-    return std::hypot(static_cast<double>(a.x) - b.x,
-                      static_cast<double>(a.y) - b.y);
-}
-
 // Seconds to move along `path` under `model`: each straight stretch (between
 // direction changes) at the model's pace over its length.
 double leg_seconds(const std::vector<GridPoint>& path, const MoveModel& model) {
@@ -121,7 +117,7 @@ struct Leg {
 int main(int argc, char** argv) {
     std::string stem;
     std::string out;
-    int radius = kExploreRadius;
+    int radius = 175;
     MoveModel model;
     std::optional<GridPoint> start;
     for (int i = 1; i < argc; ++i) {
@@ -237,8 +233,8 @@ int main(int argc, char** argv) {
         tour->stops.size(), legs.size(), skipped, unreachable, cells, seconds,
         left, reachable, ms(t0, t1), ms(t1, t2), ms(t2, t3));
 
-    std::FILE* f = std::fopen(out.c_str(), "w");
-    if (f == nullptr) {
+    std::FILE* f = nullptr;
+    if (fopen_s(&f, out.c_str(), "w") != 0 || f == nullptr) {
         std::fprintf(stderr, "cannot write %s\n", out.c_str());
         return 1;
     }
