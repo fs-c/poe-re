@@ -24,12 +24,13 @@ static_assert(kLootRange.max <= kScanRange);
 
 // Picks up wanted items on the ground, one at a time, nearest first.
 //
-// A pickup is judged once the player has been idle for kSettle after the
-// click. It failed when the item is still on the ground, or when an item with
-// the same name and a new entity id has appeared by it (a full inventory drops
-// the item again as a new entity). Two failures in a row stop looting until
-// reset, which keeps a full inventory or an item that cannot be reached from
-// turning into an endless loop.
+// The walk to an item ends once the Interact action has been gone for a moment.
+// The next item is clicked at once; the pickup is judged kSettle after the walk
+// ended, meanwhile. It failed when the item is still on the ground, or when an
+// item with the same name and a new entity id has appeared by it (a full
+// inventory drops the item again as a new entity). Two failures in a row stop
+// looting until reset, which keeps a full inventory or an item that cannot be
+// reached from turning into an endless loop.
 class Looter {
    public:
     void reset() { *this = Looter{}; }
@@ -47,13 +48,18 @@ class Looter {
    private:
     struct Pending {
         GroundItem item;
-        std::chrono::steady_clock::time_point issued{};
-        std::chrono::steady_clock::time_point busy_at{};
+        // The click, or the last moment of walking to the item.
+        std::chrono::steady_clock::time_point last{};
         // Entity ids on the ground when it was clicked.
         std::unordered_set<std::int32_t> before;
     };
 
-    std::optional<Pending> pending_;
+    // Judges the settled pickups against the ground, which may stop looting.
+    void judge(const std::vector<GroundItem>& ground,
+               std::chrono::steady_clock::time_point now);
+
+    std::optional<Pending> walking_;
+    std::vector<Pending> settling_;
     int failures_ = 0;
     bool stopped_ = false;
     std::chrono::steady_clock::time_point last_tick_{};

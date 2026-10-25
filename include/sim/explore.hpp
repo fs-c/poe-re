@@ -84,7 +84,8 @@ struct ExploreSnapshot {
 // Only following counts: a leg makes progress or is stuck while the Pilot
 // follows it. Afterwards the leg continues from wherever the player is, or is
 // planned again when the player is no longer near it. A leg that makes no
-// progress is planned again, and after a few tries its stop is skipped.
+// progress wiggles free (walks towards points all around), is planned again,
+// and after a few tries its stop is skipped.
 class Explorer {
    public:
     Explorer() = default;
@@ -131,7 +132,11 @@ class Explorer {
     void plan(GridPoint pos);
     [[nodiscard]] bool stop_done(const TourStop& stop) const;
     void drop_path();
-    void on_stuck();
+    // Count a stuck and start wiggling; the stop is skipped after a few.
+    void on_stuck(GridPoint pos, std::chrono::steady_clock::time_point now);
+    // Aim for walking this way and that, then the leg is planned again.
+    std::optional<GridPoint> wiggle(GridPoint pos,
+                                    std::chrono::steady_clock::time_point now);
     // Leave the current stop for good with `state` and go on to the next.
     void leave_stop(StopState state);
 
@@ -165,6 +170,10 @@ class Explorer {
     GridPoint stuck_pos_{};
     std::chrono::steady_clock::time_point stuck_since_{};
     int stuck_count_ = 0;
+    // Wiggling after a stuck, until wiggle_until_ (unset when not).
+    std::chrono::steady_clock::time_point wiggle_from_{};
+    std::chrono::steady_clock::time_point wiggle_until_{};
+    float wiggle_base_ = 0.0f;
 
     std::future<JobResult> job_;
     std::shared_ptr<Cancel> job_cancel_;

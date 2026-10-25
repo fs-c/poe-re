@@ -24,6 +24,11 @@ constexpr std::size_t kPathWindow = 64;
 constexpr int kStuckMove = 6;
 constexpr auto kStuckTime = std::chrono::milliseconds(2000);
 constexpr int kStuckLimit = 3;
+// Getting unstuck: walk towards points all around, kWiggleDist cells out,
+// each for kWiggleStep, before the leg is planned again.
+constexpr int kWiggleDirs = 8;
+constexpr float kWiggleDist = 14.0f;
+constexpr auto kWiggleStep = std::chrono::milliseconds(400);
 constexpr std::size_t kMaxDrawnPath = 512;
 
 bool walk_open(const void* ctx, int x, int y) {
@@ -64,6 +69,7 @@ void Explorer::reset() {
     tour_reason_.clear();
     stop_ = 0;
     stuck_count_ = 0;
+    wiggle_until_ = {};
     drop_path();
 }
 
@@ -79,12 +85,14 @@ void Explorer::start() {
     floor_changed_ = false;
     stop_ = 0;
     stuck_count_ = 0;
+    wiggle_until_ = {};
     drop_path();
 }
 
 void Explorer::stop() {
     cancel_job();
     running_ = false;
+    wiggle_until_ = {};
     drop_path();
     note_ = done_ ? "explored" : "stopped";
     dbg("explore: stop requested (%s)", note_.c_str());
@@ -234,15 +242,41 @@ void Explorer::leave_stop(StopState state) {
     drop_path();
 }
 
-void Explorer::on_stuck() {
+void Explorer::on_stuck(GridPoint pos, Clock::time_point now) {
     ++stuck_count_;
     dbg("explore: stuck %d/%d on stop %zu/%zu (%s)", stuck_count_, kStuckLimit,
         stop_ + 1, tour_->stops.size(), note_.c_str());
+    // Whatever is in the way is towards the stop: try away from it first.
+    wiggle_from_ = now;
+    wiggle_until_ = now + kWiggleDirs * kWiggleStep;
+    wiggle_base_ = std::atan2(static_cast<float>(path_.back().y - pos.y),
+                              static_cast<float>(path_.back().x - pos.x)) +
+                   3.14159265f;
+    // The leg is planned again once the wiggling is over.
     if (stuck_count_ >= kStuckLimit) {
         leave_stop(StopState::Skipped);
-        return;
     }
-    drop_path();
+}
+
+std::optional<GridPoint> Explorer::wiggle(GridPoint pos, Clock::time_point now) {
+    if (now >= wiggle_until_ || !nav_) {
+        wiggle_until_ = {};
+        drop_path();
+        return std::nullopt;
+    }
+    note_ = "unsticking";
+    const int step = static_cast<int>((now - wiggle_from_) / kWiggleStep);
+    for (int k = 0; k < kWiggleDirs; ++k) {
+        const float a = wiggle_base_ + 6.2831853f *
+                                           static_cast<float>((step + k) % kWiggleDirs) /
+                                           kWiggleDirs;
+        const GridPoint p{pos.x + static_cast<int>(std::lround(std::cos(a) * kWiggleDist)),
+                          pos.y + static_cast<int>(std::lround(std::sin(a) * kWiggleDist))};
+        if (nav_->open(p) && nav_->line_open(pos, p)) {
+            return p;
+        }
+    }
+    return std::nullopt;
 }
 
 void Explorer::update(int radius, const ActivitySnapshot& activity,
@@ -309,7 +343,13 @@ void Explorer::plan(GridPoint pos) {
 
 std::optional<GridPoint> Explorer::follow(GridPoint pos, int cap, bool carried,
                                           Clock::time_point now) {
-    if (!running_ || job_.valid() || path_.empty()) {
+    if (!running_) {
+        return std::nullopt;
+    }
+    if (wiggle_until_ != Clock::time_point{}) {
+        return wiggle(pos, now);
+    }
+    if (job_.valid() || path_.empty()) {
         return std::nullopt;
     }
     // Progress: the nearest leg point a little way ahead.
@@ -349,7 +389,7 @@ std::optional<GridPoint> Explorer::follow(GridPoint pos, int cap, bool carried,
     }
     if (!aim) {
         note_ = "no straight line ahead";
-        on_stuck();
+        on_stuck(pos, now);
         return std::nullopt;
     }
 
@@ -359,7 +399,7 @@ std::optional<GridPoint> Explorer::follow(GridPoint pos, int cap, bool carried,
         stuck_since_ = now;
     } else if (now - stuck_since_ >= kStuckTime) {
         note_ = "stuck";
-        on_stuck();
+        on_stuck(pos, now);
         return std::nullopt;
     }
 
