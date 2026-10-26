@@ -18,9 +18,6 @@ constexpr auto kStart = std::chrono::milliseconds(150);
 // judged: the ground list refreshes every 80ms and the server confirms a pickup
 // a little after the action ends. The next item is not waited for it.
 constexpr auto kSettle = std::chrono::milliseconds(600);
-// A walk not looked at for this long was dropped for something else (an
-// attack): the item is chosen again.
-constexpr auto kAbandonGap = std::chrono::milliseconds(250);
 // Failed pickups in a row that stop looting.
 constexpr int kMaxFailures = 2;
 // A walk that ended further than this from the item (location cells) was cut
@@ -30,6 +27,14 @@ constexpr float kReach = 10.0f;
 constexpr int kMaxCutShort = 3;
 // A re-dropped item lands by the one that was clicked.
 constexpr float kRedropNear = 30.0f;
+// Location cells from the item it is clicked within; the game walks the rest.
+constexpr float kClickNear = 60.0f;
+// Seconds a pickup takes once there.
+constexpr float kPickup = 0.3f;
+
+TaskKey loot_key(const GroundItem& item) {
+    return {TaskKind::Loot, item.id, item.at};
+}
 
 bool lower_eq(char a, char b) {
     return std::tolower(static_cast<unsigned char>(a)) ==
@@ -64,18 +69,20 @@ bool glob_match(std::string_view pattern, std::string_view text) {
     return p == pattern.size();
 }
 
-bool loot_wanted(const AutoPlayConfig& cfg, const GroundItem& item) {
+std::optional<float> loot_worth(const AutoPlayConfig& cfg, const GroundItem& item) {
+    std::optional<float> worth;
     for (const auto& rule : cfg.loot_rules) {
         if (item.rarity >= rule.min_rarity &&
             (rule.name.empty() || glob_match(rule.name, item.name)) &&
             (rule.path.empty() || glob_match(rule.path, item.path))) {
-            return true;
+            worth = (std::max)(worth.value_or(0.0f), rule.worth);
         }
     }
-    return false;
+    return worth;
 }
 
-void Looter::judge(const std::vector<GroundItem>& ground, Clock::time_point now) {
+void Looter::judge(const std::vector<GroundItem>& ground, EntityMemory& memory,
+                   Clock::time_point now) {
     for (std::size_t i = 0; i < settling_.size() && !stopped_;) {
         const Pending& p = settling_[i];
         if (now - p.last < kSettle) {
@@ -96,15 +103,18 @@ void Looter::judge(const std::vector<GroundItem>& ground, Clock::time_point now)
         if (redropped || (still && away <= kReach)) {
             ++failures_;
             dbg("loot: %s not picked up (%s), %d in a row", p.item.name.c_str(),
-                redropped ? "dropped again, inventory full?" : "still there",
-                failures_);
+                redropped ? "dropped again, inventory full?" : "still there", failures_);
             if (failures_ >= kMaxFailures) {
                 stopped_ = true;
                 dbg("loot: stopped, restart auto-play to loot again");
             }
         } else if (still) {
+            Memo& m = memory[loot_key(p.item)];
             dbg("loot: %s walk cut short %.0f cells away, try %d", p.item.name.c_str(),
-                away, ++cut_short_[p.item.id]);
+                away, ++m.cut_short);
+            if (m.cut_short >= kMaxCutShort) {
+                m.gave_up = "walks there cut short";
+            }
         } else {
             failures_ = 0;
             dbg("loot: picked up %s", p.item.name.c_str());
@@ -117,80 +127,113 @@ void Looter::judge(const std::vector<GroundItem>& ground, Clock::time_point now)
     }
 }
 
-std::optional<GroundItem> Looter::tick(const AutoPlayConfig& cfg,
-                                       const ActivitySnapshot& activity,
-                                       GridPoint pos, bool busy,
-                                       Clock::time_point now) {
-    note_.clear();
-    if (!cfg.loot || cfg.loot_rules.empty()) {
+void Looter::settle(GridPoint end) {
+    walking_->end = end;
+    settling_.push_back(std::move(*walking_));
+    walking_.reset();
+}
+
+void Looter::preempted(GridPoint pos) {
+    if (walking_) {
+        settle(pos);
+    }
+}
+
+void Looter::propose(const World& w, EntityMemory& memory, std::vector<Task>& out) {
+    if (!w.cfg.loot || w.cfg.loot_rules.empty()) {
         walking_.reset();
         settling_.clear();
-        return std::nullopt;
+        return;
     }
-    if (now - last_tick_ > kAbandonGap) {
-        walking_.reset();
-    }
-    last_tick_ = now;
+    const auto& ground = w.activity.ground_items;
+    judge(ground, memory, w.now);
     if (stopped_) {
-        note_ = "looting stopped";
-        return std::nullopt;
+        Task t;
+        t.key = {TaskKind::Loot, 0, {}};
+        t.label = "looting";
+        t.why_not = "stopped: pickups failed (inventory full?)";
+        out.push_back(std::move(t));
+        return;
     }
-
-    const auto& ground = activity.ground_items;
-    judge(ground, now);
-    if (stopped_) {
-        note_ = "looting stopped";
-        return std::nullopt;
-    }
-    if (busy) {
-        if (walking_) {
-            walking_->last = now;
-        }
-        note_ = "walking to an item";
-        return std::nullopt;
-    }
-    if (walking_) {
-        if (now - walking_->last < kStart) {
-            note_ = "picking up " + walking_->item.name;
-            return std::nullopt;
-        }
-        // The walk is over; the verdict comes later, the next item now.
-        walking_->end = pos;
-        settling_.push_back(std::move(*walking_));
-        walking_.reset();
-    }
-
-    const auto skipped = [&](const GroundItem& item) {
-        const auto it = cut_short_.find(item.id);
-        return (it != cut_short_.end() && it->second >= kMaxCutShort) ||
-               std::any_of(settling_.begin(), settling_.end(),
-                           [&](const Pending& p) { return p.item.id == item.id; });
-    };
-    const GroundItem* best = nullptr;
-    float best_dist = static_cast<float>(cfg.loot_range);
     for (const auto& item : ground) {
-        if (!loot_wanted(cfg, item) || skipped(item)) {
+        const auto worth = loot_worth(w.cfg, item);
+        if (!worth || *worth <= 0.0f ||
+            std::any_of(settling_.begin(), settling_.end(),
+                        [&](const Pending& p) { return p.item.id == item.id; })) {
             continue;
         }
-        const float d = dist(item.at, pos);
-        if (d <= best_dist) {
-            best_dist = d;
-            best = &item;
+        Task t;
+        t.key = loot_key(item);
+        t.at = item.at;
+        t.label = item.name;
+        t.worth = *worth;
+        if (const Memo* m = memory.find(t.key); m != nullptr && m->gave_up != nullptr) {
+            t.why_not = m->gave_up;
+        } else if (const auto detour = w.detour(item.at)) {
+            t.cost_s = w.time_s(*detour) + kPickup;
+        } else {
+            t.why_not = "no way there";
         }
+        out.push_back(std::move(t));
     }
-    if (best == nullptr) {
-        return std::nullopt;
+}
+
+Intent Looter::run(const World& w, const Task& task, EntityMemory& memory) {
+    Intent in;
+    in.mode = PilotMode::Loot;
+    in.note = task.label;
+    const auto& ground = w.activity.ground_items;
+    const auto it = std::find_if(ground.begin(), ground.end(), [&](const GroundItem& item) {
+        return loot_key(item) == task.key;
+    });
+    if (it == ground.end()) {
+        return in;
+    }
+    if (walking_ && walking_->item.id == it->id) {
+        if (w.interacting) {
+            walking_->last = w.now;
+            in.note = "walking to " + it->name;
+            return in;
+        }
+        if (w.now - walking_->last < kStart) {
+            in.note = "picking up " + it->name;
+            return in;
+        }
+        // The walk is over; the verdict comes later, the next item now.
+        settle(w.pos);
+        return in;
+    }
+    if (walking_) {
+        settle(w.pos);
+    }
+    if (dist(w.pos, it->at) > kClickNear) {
+        if (const auto aim = w.step_to(it->at)) {
+            in.what = Intent::Do::Move;
+            in.at = *aim;
+            in.note = "going to " + it->name;
+        }
+        return in;
+    }
+    if (!w.can_cast) {
+        return in;
     }
     Pending p;
-    p.item = *best;
-    p.last = now;
+    p.item = *it;
+    p.last = w.now;
     for (const auto& item : ground) {
         p.before.insert(item.id);
     }
-    dbg("loot: picking up %s %s at %.0f cells", kRarityNames[p.item.rarity],
-        p.item.name.c_str(), best_dist);
+    Memo& m = memory[task.key];
+    if (m.first == Clock::time_point{}) {
+        m.first = w.now;
+    }
+    dbg("loot: picking up %s %s at %.0f cells", kRarityNames[it->rarity], it->name.c_str(),
+        dist(w.pos, it->at));
     walking_ = std::move(p);
-    return walking_->item;
+    in.what = Intent::Do::Interact;
+    in.entity = it->id;
+    in.at = it->at;
+    return in;
 }
 
 }  // namespace poe::sim

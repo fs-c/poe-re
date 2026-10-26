@@ -23,6 +23,9 @@ constexpr int kWallCost = 6 * kNavBlock;
 // stop, to stand by it.
 constexpr int kSnap = 32;
 constexpr int kObjectiveSnap = 8;
+// Location cells a DistanceField looks up a point by: a monster, an item or a
+// chest stands on floor or right by it.
+constexpr int kFieldSnap = 8;
 // Larger than any real walking distance, small enough to add without overflow.
 constexpr int kFar = 1 << 28;
 // straighten: path points a stretch may span, seconds per corner, and seconds
@@ -62,6 +65,61 @@ int octile(GridPoint a, GridPoint b) {
 using HeapNode = std::pair<int, int>;  // cost, index
 using MinHeap =
     std::priority_queue<HeapNode, std::vector<HeapNode>, std::greater<>>;
+
+// Dijkstra from node `src` by octile length (no wall cost), with a bucket
+// queue: a link costs less than kBuckets, so the live distances span fewer
+// than that many values. `dist` comes in kFar everywhere and leaves with every
+// node reached; `parent` (if set) with the node each was reached from.
+// `settled(node)` hears each node as its distance is final and returns false
+// to end the search; so does reaching `max_cost`. `buckets` (kBuckets of
+// them, empty) is scratch space. Returns the nodes it reached.
+template <typename Settled>
+std::vector<int> flood(const NavGrid& nav, int src, int max_cost, std::vector<int>& dist,
+                       std::vector<int>* parent, std::vector<std::vector<int>>& buckets,
+                       Settled&& settled) {
+    std::vector<int> reached{src};
+    std::size_t queued = 1;
+    dist[static_cast<std::size_t>(src)] = 0;
+    if (parent != nullptr) {
+        (*parent)[static_cast<std::size_t>(src)] = -1;
+    }
+    buckets[0].push_back(src);
+    int links[NavGrid::kMaxLinks];
+    bool go = true;
+    for (int dc = 0; go && queued > 0 && dc <= max_cost; ++dc) {
+        auto& bucket = buckets[static_cast<std::size_t>(dc) % kBuckets];
+        for (std::size_t h = 0; go && h < bucket.size(); ++h) {
+            const int i = bucket[h];
+            --queued;
+            if (dc > dist[static_cast<std::size_t>(i)]) {
+                continue;
+            }
+            go = settled(i);
+            const GridPoint p = nav.node_point(i);
+            const int m = nav.links(i, links);
+            for (int e = 0; e < m; ++e) {
+                const int j = links[e];
+                const int nd = dc + octile(p, nav.node_point(j));
+                if (nd < dist[static_cast<std::size_t>(j)]) {
+                    if (dist[static_cast<std::size_t>(j)] == kFar) {
+                        reached.push_back(j);
+                    }
+                    dist[static_cast<std::size_t>(j)] = nd;
+                    if (parent != nullptr) {
+                        (*parent)[static_cast<std::size_t>(j)] = i;
+                    }
+                    buckets[static_cast<std::size_t>(nd) % kBuckets].push_back(j);
+                    ++queued;
+                }
+            }
+        }
+        bucket.clear();
+    }
+    for (auto& bucket : buckets) {
+        bucket.clear();
+    }
+    return reached;
+}
 
 }  // namespace
 
@@ -516,6 +574,10 @@ void Coverage::stamp(GridPoint fine, int radius) {
     }
 }
 
+void Coverage::mark(int cell) {
+    cells_[static_cast<std::size_t>(cell)] = 1;
+}
+
 std::vector<int> order_open_path(const std::vector<int>& dist, int n,
                                  const Cancel* cancel) {
     const auto d = [&](int a, int b) {
@@ -761,39 +823,12 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
             unsettled += w == 0;
             w = 1;
         }
-        // Bucket queue: a link costs less than kBuckets, so the live
-        // distances span fewer than that many values.
-        std::size_t queued = 1;
-        const int src = stop_node[static_cast<std::size_t>(a)];
-        dist[static_cast<std::size_t>(src)] = 0;
-        buckets[0].push_back(src);
-        int links[NavGrid::kMaxLinks];
-        for (int dc = 0; queued > 0 && unsettled > 0; ++dc) {
-            auto& bucket = buckets[static_cast<std::size_t>(dc) % kBuckets];
-            for (std::size_t h = 0; h < bucket.size(); ++h) {
-                const int i = bucket[h];
-                --queued;
-                if (dc > dist[static_cast<std::size_t>(i)]) {
-                    continue;
-                }
-                unsettled -= wanted[static_cast<std::size_t>(i)];
-                const GridPoint p = nav.node_point(i);
-                const int m = nav.links(i, links);
-                for (int e = 0; e < m; ++e) {
-                    const int j = links[e];
-                    const int nd = dc + octile(p, nav.node_point(j));
-                    if (nd < dist[static_cast<std::size_t>(j)]) {
-                        dist[static_cast<std::size_t>(j)] = nd;
-                        buckets[static_cast<std::size_t>(nd) % kBuckets]
-                            .push_back(j);
-                        ++queued;
-                    }
-                }
-            }
-            bucket.clear();
-        }
-        for (auto& bucket : buckets) {
-            bucket.clear();
+        if (unsettled > 0) {
+            flood(nav, stop_node[static_cast<std::size_t>(a)], kFar, dist, nullptr,
+                  buckets, [&](int i) {
+                      unsettled -= wanted[static_cast<std::size_t>(i)];
+                      return unsettled > 0;
+                  });
         }
         for (int b = a + 1; b < k; ++b) {
             const int node = stop_node[static_cast<std::size_t>(b)];
@@ -855,6 +890,72 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
         at = tour.stops.back().at;
     }
     return tour;
+}
+
+void DistanceField::build(std::shared_ptr<const NavGrid> nav, GridPoint from,
+                          float max_len) {
+    const auto n = static_cast<std::size_t>(nav ? nav->nodes() : 0);
+    if (nav != nav_ || dist_.size() != n) {
+        dist_.assign(n, kFar);
+        parent_.assign(n, -1);
+        reached_.clear();
+    }
+    for (const int i : reached_) {
+        dist_[static_cast<std::size_t>(i)] = kFar;
+    }
+    reached_.clear();
+    nav_ = std::move(nav);
+    origin_ = from;
+    built_ = false;
+    if (!nav_) {
+        return;
+    }
+    const auto start = nav_->nearest_open(from, kSnap);
+    if (!start) {
+        return;
+    }
+    if (buckets_.size() != kBuckets) {
+        buckets_.resize(kBuckets);
+    }
+    reached_ = flood(*nav_, nav_->node_at(*start),
+                     static_cast<int>(max_len * kStraight), dist_, &parent_, buckets_,
+                     [](int) { return true; });
+    built_ = true;
+}
+
+int DistanceField::node(GridPoint p) const {
+    if (!built_) {
+        return -1;
+    }
+    const auto open = nav_->nearest_open(p, kFieldSnap);
+    if (!open) {
+        return -1;
+    }
+    const int i = nav_->node_at(*open);
+    return dist_[static_cast<std::size_t>(i)] < kFar ? i : -1;
+}
+
+std::optional<float> DistanceField::to(GridPoint p) const {
+    const int i = node(p);
+    if (i < 0) {
+        return std::nullopt;
+    }
+    // Node points are a block apart: on a straight line the distance itself,
+    // else the way between the nodes plus the bits from and to them.
+    if (nav_->line_open(origin_, p)) {
+        return dist(origin_, p);
+    }
+    return static_cast<float>(dist_[static_cast<std::size_t>(i)]) / kStraight +
+           dist(nav_->node_point(i), p) + dist(origin_, nav_->node_point(reached_.front()));
+}
+
+std::vector<GridPoint> DistanceField::path(GridPoint p) const {
+    std::vector<GridPoint> out;
+    for (int i = node(p); i >= 0; i = parent_[static_cast<std::size_t>(i)]) {
+        out.push_back(nav_->node_point(i));
+    }
+    std::reverse(out.begin(), out.end());
+    return out;
 }
 
 std::size_t cheapest_insertion(const std::vector<TourStop>& stops,

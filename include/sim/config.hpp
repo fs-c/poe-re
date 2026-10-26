@@ -75,57 +75,63 @@ inline constexpr Limits<float> kMinMana{0.05f, 0.9f};
 
 // ---- Auto-play ---------------------------------------------------------
 
+// Worth is in points, where a second of exploring is worth 1 (see
+// sim/decide.hpp): something worth 10 is gone out of the way for when that
+// takes less than 10 seconds, and is not worth taking 10 seconds over.
+inline constexpr Limits<float> kWorth{0.0f, 100.0f};
+
 // What auto-play does about a monster of one rarity.
 enum class TargetPolicy : int {
     Ignore = 0,
     OnTheWay,  // attacked when in range, never stopped for
-    Kill,      // stayed for until dead or its budget is spent
+    Kill,      // stayed for until dead or it takes longer than it is worth
 };
 inline constexpr const char* kTargetPolicyNames = "Ignore\0On the way\0Kill\0";
 
 struct RarityRule {
     TargetPolicy policy = TargetPolicy::Ignore;
-    float budget_s = 0.0f;  // Kill: longest it may take, 0 for no limit
+    // Kill: its worth, which is also the longest it may take; 0 for no limit.
+    float worth = 0.0f;
 };
 
-// A ground item is picked up when a row matches it: its base name and
-// metadata path both match their glob (empty matches anything) and its rarity
-// reaches `min_rarity`.
+// A ground item is wanted when a row matches it: its base name and metadata
+// path both match their glob (empty matches anything) and its rarity reaches
+// `min_rarity`. It is worth the most any matching row says.
 struct LootRule {
     std::string name;  // "*Chaos Orb*"
     std::string path;  // "*Currency*"
     int min_rarity = kRarityRare;
+    float worth = 10.0f;
 };
 
 // What auto-play does about the POIs of one activatable kind (MapPoiKind).
+// Either way one is clicked when it is worth the detour, never during a fight.
 enum class ActivatePolicy : int {
     Off = 0,
-    OnTheWay,  // clicked when the route passes within activate_range, no fight
-    Seek,      // a stop on the route
+    OnTheWay,  // when the route passes by
+    Seek,      // also a stop on the route
 };
 inline constexpr const char* kActivatePolicyNames = "Off\0On the way\0Seek\0";
 
 struct ActivateRule {
     ActivatePolicy policy = ActivatePolicy::Off;
+    float worth = 0.0f;
     // After a click, stay by the POI, fighting what comes at it, until it is
     // over or this long has passed. 0: click and move on.
     int stay_s = 0;
 };
 inline constexpr Limits<int> kActivateStay{0, 120};
 
-inline constexpr Limits<int> kActivateRange{16, 60};
 inline constexpr Limits<int> kExploreRadius{48, 400};
 inline constexpr Limits<float> kManualPause{0.5f, 30.0f};
 inline constexpr Limits<int> kAttackRange{32, 148};
 inline constexpr Limits<float> kAttackPause{0.1f, 10.0f};
 inline constexpr Limits<float> kDpsWindow{0.5f, 15.0f};
-inline constexpr float kBudgetMax = 60.0f;
 // Incoming damage, as a fraction of health max per second.
 inline constexpr Limits<float> kDanger{0.02f, 1.0f};
-inline constexpr Limits<int> kLootRange{20, 160};
 inline constexpr std::size_t kMaxRules = 48;
 
-// Everything Off, staying by the kinds that let monsters out.
+// Everything Off; worth by kind, staying by the kinds that let monsters out.
 [[nodiscard]] std::array<ActivateRule, kMapPoiKinds> default_activate_rules();
 
 struct AutoPlayConfig {
@@ -152,12 +158,9 @@ struct AutoPlayConfig {
     float danger_space = 0.08f;
     float danger_leave = 0.25f;
     bool loot = false;
-    int loot_range = 100;
     std::vector<LootRule> loot_rules;
-    // By MapPoiKind; only the activatable kinds are used. On the way ones are
-    // clicked within `activate_range` location cells.
+    // By MapPoiKind; only the activatable kinds are used.
     std::array<ActivateRule, kMapPoiKinds> activate = default_activate_rules();
-    int activate_range = 24;
 };
 
 // ---- All ---------------------------------------------------------------

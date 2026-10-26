@@ -3,7 +3,9 @@
     - `src/game` — memory reads (snapshots), AOB, offsets, `Actions` (game calls); `grid.hpp` is the one coordinate type (location cells)
     - `src/sim` — `Sim` ticks on Area_Tick and publishes a `FrameSnapshot`; one `Config` (`config.hpp`) holds every setting
         - flask/skill automators share `KeepUp` (recast timing); flasks of one base are one flask
-        - auto-play: `Pilot` decides each tick from the route (`Explorer`), targets and danger, and moves through `Mover`; `MoveModel` (`movement.hpp`) describes walking and movement skills for both the planner and the `Mover`; planning in `explore_plan`
+        - auto-play (`decide.hpp`): each part (`Combat`, `Looter`, `Activator`, the route `Explorer`) proposes `Task`s priced in one currency (worth in seconds of exploring vs. time and risk); the `Arbiter` picks one (safety tier first, then rate with a switching margin); its part carries it out as an `Intent`, which the `Pilot` hands to the game, moving through `Mover`. Per-entity history lives in `EntityMemory`; detours are priced and walked with `DistanceField`. A new feature is a new part that proposes tasks, not a new branch in the `Pilot`
+        - every change of the chosen task is logged as a `decide: {json}` line (chosen task, why, lock, runners-up); the panel's Debug section shows the full scored table
+        - `MoveModel` (`movement.hpp`) describes walking and movement skills for both the planner and the `Mover`; planning in `explore_plan`
         - the pure parts (planning, automators, config, loot) are tested by `sim-test` (`tests/`)
     - `src/ui` — ImGui: `panel`, `map`, `world`, `settings` (ini, one field list for load and save); draws a snapshot, does not read the game
 - A Ghidra MCP is available and **PathOfExileSteam.exe** should be loaded

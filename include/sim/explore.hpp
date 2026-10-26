@@ -56,9 +56,8 @@ struct ExploreSnapshot {
     // in its fixed walking order.
     std::vector<GridPoint> path;
     std::vector<ExploreStop> stops;
-    // The tour is planned once, and again only when auto-play is started or
-    // the area is new. `tour` counts the plans; `tour_reason` says why the last
-    // one happened.
+    // `tour` counts the plans of the tour; `tour_reason` says why the last one
+    // happened.
     int tour = 0;
     std::string tour_reason;
     int stop_total = 0;
@@ -82,6 +81,10 @@ struct ExploreSnapshot {
 // wanted (opened, given up) counts as passed. Each objective gets one stop:
 // once it has been left it is up to the Pilot.
 //
+// The whole tour is planned again, at most every kReplanEvery, when an
+// objective turned up or the route was left for a while (a detour), so its
+// order suits where the player is now. The old tour is followed meanwhile.
+//
 // Coverage is stamped from the player's position every tick, running or not,
 // so manual play counts. Start plans a tour over whatever is still open from
 // where the player stands, which is also how a stopped run resumes.
@@ -89,10 +92,11 @@ struct ExploreSnapshot {
 // with the MoveModel (straighten), so they suit the movement skills.
 //
 // Only following counts: a leg makes progress or is stuck while the Pilot
-// follows it. Afterwards the leg continues from wherever the player is, or is
-// planned again when the player is no longer near it. A leg that makes no
-// progress wiggles free (walks towards points all around), is planned again,
-// and after a few tries its stop is skipped.
+// follows it. Afterwards the leg continues from wherever the player is; away
+// from it, by the way back (the Pilot's DistanceField) to where rejoining it
+// costs the least, or it is planned again when there is none. A leg that
+// makes no progress wiggles free (walks towards points all around), is
+// planned again, and after a few tries its stop is skipped.
 class Explorer {
    public:
     Explorer() = default;
@@ -109,14 +113,16 @@ class Explorer {
     // Every tick: coverage within `radius` of the player, and planning while
     // running. `model` prices the next leg planned; `objectives` are the ones
     // wanted now.
-    void update(int radius, const ActivitySnapshot& activity,
-                const MoveModel& model, std::vector<Objective> objectives);
+    void update(int radius, const ActivitySnapshot& activity, const MoveModel& model,
+                std::vector<Objective> objectives,
+                std::chrono::steady_clock::time_point now);
 
     // Following the route from `pos`: the furthest leg point within `cap` on
-    // a straight open line, or nothing while planning, after leaving the leg,
-    // or when explored. `carried` while a movement skill moves the player,
-    // which is never stuck.
+    // a straight open line, or the way back to the leg by `around` (walking from
+    // `pos`); nothing while planning a leg, or when explored. `carried` while
+    // a movement skill moves the player, which is never stuck.
     std::optional<GridPoint> follow(GridPoint pos, int cap, bool carried,
+                                    const DistanceField& around,
                                     std::chrono::steady_clock::time_point now);
 
     // The Pilot does something else this tick (opening a door): standing
@@ -129,7 +135,7 @@ class Explorer {
 
     // The walk grid's floor, for goals off the route. Null before the first
     // plan.
-    [[nodiscard]] const NavGrid* nav() const { return nav_.get(); }
+    [[nodiscard]] const std::shared_ptr<const NavGrid>& nav() const { return nav_; }
 
     [[nodiscard]] ExploreSnapshot snapshot() const;
 
@@ -147,11 +153,16 @@ class Explorer {
     void launch(GridPoint from, std::optional<GridPoint> goal);
     void cancel_job();
     void take_job();
-    void plan(GridPoint pos);
+    void plan(GridPoint pos, std::chrono::steady_clock::time_point now);
     [[nodiscard]] bool stop_done(const TourStop& stop) const;
     // The wanted objectives that have had no stop yet, into the tour.
     void insert_objectives(GridPoint pos);
     void drop_path();
+    // The tour is to be planned again, for `reason`.
+    void want_tour(const char* reason);
+    // Where to walk to get back onto the leg, by `around`.
+    [[nodiscard]] std::optional<GridPoint> rejoin(GridPoint pos, int cap,
+                                                  const DistanceField& around) const;
     // Count a stuck and start wiggling; the stop is skipped after a few.
     void on_stuck(GridPoint pos, std::chrono::steady_clock::time_point now);
     // Aim for walking this way and that, then the leg is planned again.
@@ -183,6 +194,11 @@ class Explorer {
     // Why the tour is being planned, and why it was.
     std::string replan_reason_;
     std::string tour_reason_;
+    // Why the tour is to be planned again (empty when not), when it last was,
+    // and when the route was last followed.
+    std::string tour_wanted_;
+    std::chrono::steady_clock::time_point tour_at_{};
+    std::chrono::steady_clock::time_point followed_at_{};
 
     // Current leg, location cells, and the index of the point we are nearest.
     std::vector<GridPoint> path_;

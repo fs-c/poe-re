@@ -40,6 +40,17 @@ inline constexpr float kBlinkReach = 40.0f;
 inline constexpr float kBlinkMinUse = 40.0f;
 inline constexpr float kBlinkCast = 0.05f;
 
+// Location cells. A click or a movement skill is aimed at most this far ahead:
+// casts aimed ~130 out are dropped by the game.
+inline constexpr int kAimCap = 80;
+
+// What a move toward a point may use. Travel skills stop at monsters in the
+// way, so a fight turns them off near a pack.
+struct MoveOptions {
+    bool travel = true;
+    bool blink = true;
+};
+
 struct MoveModel {
     MoveSpec walk{true, kWalkSpeed};
     MoveSpec travel;

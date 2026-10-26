@@ -50,14 +50,14 @@ void fields(F& f, sim::Config& c, View& v) {
         std::snprintf(key, sizeof(key), "Rarity%zuPolicy", i);
         f(key, a.targets[i].policy);
         std::snprintf(key, sizeof(key), "Rarity%zuBudget", i);
-        f(key, a.targets[i].budget_s);
+        f(key, a.targets[i].worth);
     }
     f("LootEnabled", a.loot);
-    f("LootRange", a.loot_range);
     f.list("Loot", a.loot_rules, [](auto& g, sim::LootRule& r) {
         g("Name", r.name);
         g("Path", r.path);
         g("Rarity", r.min_rarity);
+        g("Worth", r.worth);
     });
     for (std::size_t i = 0; i < a.activate.size(); ++i) {
         char key[32];
@@ -65,8 +65,9 @@ void fields(F& f, sim::Config& c, View& v) {
         f(key, a.activate[i].policy);
         std::snprintf(key, sizeof(key), "Activate%zuStay", i);
         f(key, a.activate[i].stay_s);
+        std::snprintf(key, sizeof(key), "Activate%zuWorth", i);
+        f(key, a.activate[i].worth);
     }
-    f("ActivateRange", a.activate_range);
     f.list("Flask", c.flasks, [](auto& g, sim::FlaskRule& r) {
         g("Base", r.base);
         g("Mode", r.mode);

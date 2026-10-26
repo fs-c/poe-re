@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -102,12 +103,48 @@ std::vector<GridPoint> straighten(const NavGrid& nav,
                                   const MoveModel& model,
                                   const Cancel* cancel = nullptr);
 
+// Walking distance from one place to everywhere within `max_len` location
+// cells of walking, by the node graph (path length, no wall cost), with the
+// way there. Points snap to open floor as find_path's ends do. Every goal off
+// the route is priced and walked to with one of these.
+class DistanceField {
+   public:
+    // From `from`, reusing the storage of the last build. Empty when `nav` is
+    // null or there is no floor near `from`.
+    void build(std::shared_ptr<const NavGrid> nav, GridPoint from, float max_len);
+    void clear() { build(nullptr, {}, 0.0f); }
+
+    [[nodiscard]] bool empty() const { return !built_; }
+    [[nodiscard]] GridPoint origin() const { return origin_; }
+    [[nodiscard]] const NavGrid* nav() const { return nav_.get(); }
+    // Location cells of walking to `p`; nothing when it is not within reach.
+    [[nodiscard]] std::optional<float> to(GridPoint p) const;
+    // Node points from the origin to `p`; empty when it is not within reach.
+    [[nodiscard]] std::vector<GridPoint> path(GridPoint p) const;
+
+   private:
+    // The reached node by `p`, or -1.
+    [[nodiscard]] int node(GridPoint p) const;
+
+    std::shared_ptr<const NavGrid> nav_;
+    GridPoint origin_{};
+    bool built_ = false;
+    // Per node, tenths of a cell (kFar when not reached), and where from. The
+    // nodes reached, the origin's first.
+    std::vector<int> dist_;
+    std::vector<int> parent_;
+    std::vector<int> reached_;
+    std::vector<std::vector<int>> buckets_;
+};
+
 // Cover cells the player has been within the radius of, for one area.
 // A cell counts when its centre is inside the radius.
 class Coverage {
    public:
     void reset(int fine_w, int fine_h);
     void stamp(GridPoint fine, int radius);
+    // Counts `cell` as seen (a cell given up, so a new tour leaves it out).
+    void mark(int cell);
 
     [[nodiscard]] int width() const { return w_; }
     [[nodiscard]] int height() const { return h_; }

@@ -35,7 +35,7 @@ inline void tooltip(const char* text) {
 }
 
 // A tracked monster: red to kill, orange on the way, grey given up.
-[[nodiscard]] inline ImU32 track_color(const sim::PilotTrackView& t, int alpha) {
+[[nodiscard]] inline ImU32 track_color(const sim::TrackView& t, int alpha) {
     return t.gave_up ? IM_COL32(150, 150, 150, alpha)
            : t.policy == sim::TargetPolicy::Kill ? IM_COL32(240, 60, 60, alpha)
                                                  : IM_COL32(255, 160, 50, alpha);

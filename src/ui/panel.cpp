@@ -270,6 +270,66 @@ bool skills_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& sim)
 
 // ---- Auto-play ----------------------------------------------------------
 
+// Every task on offer, best first: what it is worth, takes and risks, its
+// rate, and why it won or was not wanted.
+void decision_table(const sim::DecisionTrace& d) {
+    ImGui::TextDisabled("decision: %s (%s)", d.why, sim::lock_name(d.lock));
+    tooltip("Worth is in seconds of exploring. Rate is (worth - risk) / time; the "
+            "task on keeps going until another's rate beats its own by a margin.");
+    std::vector<std::size_t> order(d.tasks.size());
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        order[i] = i;
+    }
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+        const auto& x = d.tasks[a];
+        const auto& y = d.tasks[b];
+        return (x.why_not == nullptr) != (y.why_not == nullptr) ? x.why_not == nullptr
+                                                                : x.rate > y.rate;
+    });
+    if (!ImGui::BeginTable("decision", 7,
+                           ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+        return;
+    }
+    for (const char* name : {"", "task", "worth", "time", "risk", "rate", ""}) {
+        ImGui::TableSetupColumn(name);
+    }
+    ImGui::TableHeadersRow();
+    for (const std::size_t i : order) {
+        const auto& t = d.tasks[i];
+        const bool chosen = static_cast<int>(i) == d.chosen;
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(chosen ? ">" : "");
+        ImGui::TableNextColumn();
+        const ImVec4 color = chosen              ? ImVec4(1.0f, 1.0f, 1.0f, 1.0f)
+                             : t.why_not != nullptr ? ImVec4(0.5f, 0.5f, 0.5f, 1.0f)
+                                                    : ImVec4(0.75f, 0.75f, 0.75f, 1.0f);
+        ImGui::TextColored(color, "%s %s", sim::task_kind_name(t.key.kind), t.label.c_str());
+        if (t.why_not != nullptr) {
+            ImGui::TableNextColumn();
+            ImGui::TableNextColumn();
+            ImGui::TableNextColumn();
+            ImGui::TableNextColumn();
+            ImGui::TableNextColumn();
+            ImGui::TextDisabled("%s", t.why_not);
+            continue;
+        }
+        ImGui::TableNextColumn();
+        ImGui::TextColored(color, "%.1f", t.worth);
+        ImGui::TableNextColumn();
+        ImGui::TextColored(color, "%.1fs", t.cost_s);
+        ImGui::TableNextColumn();
+        ImGui::TextColored(color, "%.1f", t.risk);
+        ImGui::TableNextColumn();
+        ImGui::TextColored(color, "%.2f", t.rate);
+        ImGui::TableNextColumn();
+        if (t.tier == sim::Tier::Safety) {
+            ImGui::TextDisabled("safety");
+        }
+    }
+    ImGui::EndTable();
+}
+
 void auto_play_debug(const sim::FrameSnapshot& snap) {
     const auto& explore = snap.explore;
     const auto& pilot = snap.pilot;
@@ -278,10 +338,10 @@ void auto_play_debug(const sim::FrameSnapshot& snap) {
                             explore.stop_current, explore.stop_total,
                             explore.stops_left, explore.open_left);
         ImGui::TextDisabled("tour %d (%s)", explore.tour, explore.tour_reason.c_str());
-        tooltip("The order of the stops is fixed when the tour is planned. It is "
-                "planned again only when auto-play is started. Doors count as "
-                "open; they are opened on the way. Stops seen on the way are "
-                "dropped, not reordered.");
+        tooltip("The tour is planned when auto-play is started, and again (at "
+                "most every 10s) when an objective turns up or after a detour. "
+                "Doors count as open; they are opened on the way. Stops seen on "
+                "the way are dropped.");
         if (explore.leg_left > 0.0f) {
             ImGui::TextDisabled("leg: %.0f cells to go · stuck %d", explore.leg_left,
                                 explore.stuck);
@@ -289,21 +349,20 @@ void auto_play_debug(const sim::FrameSnapshot& snap) {
     }
     ImGui::TextDisabled("%s%s%s", sim::pilot_mode_name(pilot.mode),
                         pilot.note.empty() ? "" : " · ", pilot.note.c_str());
-    if (pilot.has_focus) {
-        ImGui::TextDisabled("target #%d %s · %.0f%%", pilot.focus_id,
-                            kRarityNames[pilot.focus_rarity], pilot.focus_life * 100.0f);
-        if (pilot.focus_elapsed_s >= 0.0f) {
+    if (const auto& f = pilot.focus) {
+        ImGui::TextDisabled("target #%d %s · %.0f%%", f->id, kRarityNames[f->rarity],
+                            f->life * 100.0f);
+        if (f->elapsed_s >= 0.0f) {
             ImGui::SameLine();
-            if (pilot.focus_budget_s > 0.0f) {
-                ImGui::TextDisabled("· %.1f of %.0fs", pilot.focus_elapsed_s,
-                                    pilot.focus_budget_s);
+            if (f->worth > 0.0f) {
+                ImGui::TextDisabled("· %.1f of %.0fs", f->elapsed_s, f->worth);
             } else {
-                ImGui::TextDisabled("· %.1fs", pilot.focus_elapsed_s);
+                ImGui::TextDisabled("· %.1fs", f->elapsed_s);
             }
         }
-        if (pilot.focus_eta_s >= 0.0f && pilot.focus_eta_s < 1e5f) {
+        if (f->eta_s >= 0.0f && f->eta_s < 1e5f) {
             ImGui::SameLine();
-            ImGui::TextDisabled("· %.1fs to go", pilot.focus_eta_s);
+            ImGui::TextDisabled("· %.1fs to go", f->eta_s);
         }
     }
     ImGui::TextDisabled("damage taken %.0f%%/s · dps %.0f", pilot.danger * 100.0f,
@@ -338,24 +397,25 @@ void auto_play_debug(const sim::FrameSnapshot& snap) {
         ImGui::TextDisabled("· blink %.0f every %.1fs", pilot.model.blink.reach,
                             pilot.model.blink.cooldown_s);
     }
+    decision_table(pilot.decision);
 }
 
 bool loot_section(const sim::FrameSnapshot& snap, sim::AutoPlayConfig& a) {
     bool changed = ImGui::Checkbox("Pick up loot", &a.loot);
-    tooltip("Left-clicks wanted items on the ground when there is nothing to "
-            "fight, nearest first. Two pickups in a row that fail (inventory "
-            "full, item out of reach) stop looting until auto-play is started "
-            "again.");
-    changed |= ImGui::SliderInt("Pickup range", &a.loot_range, sim::kLootRange.min,
-                                sim::kLootRange.max, "%d cells");
-    ImGui::TextDisabled("An item is picked up when a row matches it: its name and "
+    tooltip("Left-clicks wanted items on the ground when they are worth the walk. "
+            "Two pickups in a row that fail (inventory full, item out of reach) "
+            "stop looting until auto-play is started again.");
+    ImGui::TextDisabled("An item is wanted when a row matches it: its name and "
                         "metadata (empty is anything, * and ? wildcards) and its "
-                        "rarity at least the one set.");
+                        "rarity at least the one set. It is worth the most a "
+                        "matching row says, in seconds of exploring: picked up "
+                        "when the walk there and back takes less.");
     int remove = -1;
-    if (ImGui::BeginTable("loot_rules", 4, ImGuiTableFlags_SizingStretchProp)) {
+    if (ImGui::BeginTable("loot_rules", 5, ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("Name");
         ImGui::TableSetupColumn("Metadata");
         ImGui::TableSetupColumn("Rarity", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("Worth", ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableHeadersRow();
         const auto text = [&](const char* id, const char* hint, std::string& value) {
@@ -381,6 +441,10 @@ bool loot_section(const sim::FrameSnapshot& snap, sim::AutoPlayConfig& a) {
             changed |= ImGui::Combo("##rarity", &rule.min_rarity,
                                     "Normal\0Magic\0Rare\0Unique\0");
             ImGui::TableNextColumn();
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
+            changed |= ImGui::SliderFloat("##worth", &rule.worth, sim::kWorth.min,
+                                          sim::kWorth.max, "%.0f");
+            ImGui::TableNextColumn();
             if (ImGui::SmallButton("x")) {
                 remove = static_cast<int>(i);
             }
@@ -401,9 +465,13 @@ bool loot_section(const sim::FrameSnapshot& snap, sim::AutoPlayConfig& a) {
             ImGui::TextDisabled("nothing");
         }
         for (const auto& item : snap.activity.ground_items) {
+            const auto worth = sim::loot_worth(a, item);
             ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(rarity_color(item.rarity)),
-                               "%s%s", item.name.c_str(),
-                               sim::loot_wanted(a, item) ? "  (wanted)" : "");
+                               "%s", item.name.c_str());
+            if (worth) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("(worth %.0f)", *worth);
+            }
             tooltip(item.path.c_str());
         }
         ImGui::TreePop();
@@ -413,11 +481,11 @@ bool loot_section(const sim::FrameSnapshot& snap, sim::AutoPlayConfig& a) {
 
 bool activate_section(sim::AutoPlayConfig& a) {
     bool changed = false;
-    ImGui::TextDisabled("On the way: clicked when the route passes close by and "
-                        "no Kill target is being fought. Seek: a stop on the route. "
-                        "Stay: after the click, stayed by until it is open and its "
-                        "monsters are dead (all of them fought, whatever the rarity "
-                        "rules), or for this long at most.");
+    ImGui::TextDisabled("Clicked when worth the walk there and back (in seconds "
+                        "of exploring), never during a fight. Seek: also a stop on "
+                        "the route. Stay: after the click, stayed by until it is "
+                        "open and its monsters are dead (all of them fought, "
+                        "whatever the rarity rules), or for this long at most.");
     for (std::size_t i = 0; i < a.activate.size(); ++i) {
         const auto kind = static_cast<MapPoiKind>(i);
         if (!activatable(kind)) {
@@ -432,6 +500,10 @@ bool activate_section(sim::AutoPlayConfig& a) {
             changed = true;
         }
         ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+        changed |= ImGui::SliderFloat("##worth", &rule.worth, sim::kWorth.min,
+                                      sim::kWorth.max, "worth %.0f");
+        ImGui::SameLine();
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
         changed |= ImGui::SliderInt("##stay", &rule.stay_s, sim::kActivateStay.min,
                                     sim::kActivateStay.max,
@@ -442,11 +514,6 @@ bool activate_section(sim::AutoPlayConfig& a) {
         ImGui::TextUnformatted(poi_name(kind));
         ImGui::PopID();
     }
-    changed |= ImGui::SliderInt("On the way range", &a.activate_range,
-                                sim::kActivateRange.min, sim::kActivateRange.max,
-                                "%d cells");
-    tooltip("How close an On the way one has to be to be clicked. Seek ones are "
-            "clicked from this close too.");
     return changed;
 }
 
@@ -513,7 +580,7 @@ bool auto_play_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& s
     if (ImGui::BeginTable("targets", 3, ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("Rarity", ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableSetupColumn("Policy");
-        ImGui::TableSetupColumn("Budget");
+        ImGui::TableSetupColumn("Worth");
         for (std::size_t r = 0; r < a.targets.size(); ++r) {
             auto& rule = a.targets[r];
             ImGui::PushID(static_cast<int>(r));
@@ -530,13 +597,13 @@ bool auto_play_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& s
             ImGui::TableNextColumn();
             if (rule.policy == sim::TargetPolicy::Kill) {
                 ImGui::SetNextItemWidth(-1.0f);
-                changed |= ImGui::SliderFloat("##budget", &rule.budget_s, 0.0f,
-                                              sim::kBudgetMax,
-                                              rule.budget_s <= 0.0f ? "no limit"
-                                                                    : "%.1f s");
-                tooltip("Longest it may take. Given up when spent, or once how fast "
-                        "it is dying (before the first hit, the damage you deal) "
-                        "says it will be. Halved while taking a lot of damage.");
+                changed |= ImGui::SliderFloat("##worth", &rule.worth, sim::kWorth.min,
+                                              sim::kWorth.max,
+                                              rule.worth <= 0.0f ? "no limit" : "%.1f");
+                tooltip("In seconds of exploring: gone out of the way for when that "
+                        "and the kill take less, and given up once it has taken "
+                        "this long, or once how fast it is dying says it will. "
+                        "Halved while taking a lot of damage.");
             }
             ImGui::PopID();
         }
@@ -545,8 +612,9 @@ bool auto_play_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& s
 
     ImGui::SeparatorText("Danger (health lost per second)");
     changed |= percent_slider("Keep away", &a.danger_space, sim::kDanger, "%.0f%%/s");
-    tooltip("Of health max, over 2s. From here stays keep further out, budgets "
-            "halve, and travel skills are not cast through monsters.");
+    tooltip("Of health max, over 2s. From here stays keep further out, worths "
+            "halve, and travel skills are not cast through monsters. Leaving "
+            "stops here too.");
     changed |= percent_slider("Flee", &a.danger_leave, sim::kDanger, "%.0f%%/s");
     tooltip("From here auto-play stops attacking and gets away from the monsters.");
 

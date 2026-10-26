@@ -76,7 +76,7 @@ float draw_status(const sim::ExploreSnapshot& explore,
         // what comes in.
         char now_dps[16];
         char avg_dps[16];
-        amount(pilot.has_focus ? pilot.focus_dps : 0.0f, now_dps, sizeof(now_dps));
+        amount(pilot.focus ? pilot.focus->dps : 0.0f, now_dps, sizeof(now_dps));
         amount(pilot.dps, avg_dps, sizeof(avg_dps));
         n += std::snprintf(progress, sizeof(progress), "dps %s (avg %s) · hit %.0f%%/s · ",
                            now_dps, avg_dps, pilot.danger * 100.0f);
@@ -521,12 +521,32 @@ void draw_body(const sim::FrameSnapshot& snap, const WalkMap& walk_map,
                           track_color(t, 200), 12, 1.0f);
         }
     }
-    if (pilot.has_focus) {
+    if (pilot.focus) {
         if (activity.valid) {
-            dl->AddLine(me, centre(pilot.focus), IM_COL32(240, 60, 60, 120), 1.0f);
+            dl->AddLine(me, centre(pilot.focus->at), IM_COL32(240, 60, 60, 120), 1.0f);
         }
-        dl->AddCircle(centre(pilot.focus), (std::max)(view.zoom * 2.5f, 7.0f),
+        dl->AddCircle(centre(pilot.focus->at), (std::max)(view.zoom * 2.5f, 7.0f),
                       IM_COL32(240, 60, 60, 255), 20, 2.0f);
+    }
+    // What else is on offer (loot, chests): a diamond, filled for the chosen.
+    const auto& decision = pilot.decision;
+    for (std::size_t i = 0; i < decision.tasks.size(); ++i) {
+        const auto& t = decision.tasks[i];
+        if (t.key.kind != sim::TaskKind::Loot && t.key.kind != sim::TaskKind::Activate &&
+            t.key.kind != sim::TaskKind::Guard) {
+            continue;
+        }
+        const ImVec2 c = centre(t.at);
+        const float r = (std::max)(view.zoom * 1.8f, 5.0f);
+        const ImU32 color = t.why_not != nullptr ? IM_COL32(150, 150, 150, 140)
+                                                 : IM_COL32(120, 220, 255, 220);
+        if (static_cast<int>(i) == decision.chosen) {
+            dl->AddQuadFilled(ImVec2(c.x, c.y - r), ImVec2(c.x + r, c.y),
+                              ImVec2(c.x, c.y + r), ImVec2(c.x - r, c.y), color);
+        } else {
+            dl->AddQuad(ImVec2(c.x, c.y - r), ImVec2(c.x + r, c.y), ImVec2(c.x, c.y + r),
+                        ImVec2(c.x - r, c.y), color, 1.5f);
+        }
     }
 
     const float mark = (std::max)(view.zoom * 0.65f, 2.0f);

@@ -11,10 +11,6 @@
 
 namespace poe::sim {
 
-// Location cells. A click or a movement skill is aimed at most this far ahead:
-// casts aimed ~130 out are dropped by the game.
-inline constexpr int kAimCap = 80;
-
 // The bound movement skills auto-play was given. Either may be null.
 struct MoveSkills {
     const SkillSnapshot* travel = nullptr;
@@ -23,13 +19,6 @@ struct MoveSkills {
 
 MoveSkills movement_skills(const SkillsSnapshot& skills, std::string_view travel_id,
                            std::string_view blink_id);
-
-// What a move toward a point may use. Travel skills stop at monsters in the
-// way, so a fight turns them off near a pack.
-struct MoveOptions {
-    bool travel = true;
-    bool blink = true;
-};
 
 // Gets the character to a point: clicks Move, or casts a movement skill
 // along the way when it is allowed, ready, and the MoveModel says the stretch
@@ -57,6 +46,9 @@ class Mover {
 
     // A travel skill it cast is out, or may still come out.
     [[nodiscard]] bool travelling() const { return travel_; }
+    // Where that travel skill ends: where it was aimed, or as far as its
+    // learned reach goes that way.
+    [[nodiscard]] GridPoint lands_at() const;
 
     // A skill (or an Interact click) cast now is not dropped: no travel skill is
     // out, or in its recovery, and no blink is landing.

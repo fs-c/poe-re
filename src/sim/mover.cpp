@@ -68,6 +68,16 @@ MoveModel Mover::model(const MoveSkills& skills) const {
     return m;
 }
 
+GridPoint Mover::lands_at() const {
+    const float aimed = dist(travel_to_, travel_from_);
+    if (travel_reach_ <= 0.0f || aimed <= travel_reach_) {
+        return travel_to_;
+    }
+    const float f = travel_reach_ / aimed;
+    return {travel_from_.x + static_cast<int>(std::lround((travel_to_.x - travel_from_.x) * f)),
+            travel_from_.y + static_cast<int>(std::lround((travel_to_.y - travel_from_.y) * f))};
+}
+
 bool Mover::ready(const SkillSnapshot* skill, Clock::time_point next,
                   Clock::time_point now) {
     return skill != nullptr && skill->ready() && now >= next;

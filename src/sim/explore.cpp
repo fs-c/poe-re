@@ -30,6 +30,15 @@ constexpr int kWiggleDirs = 8;
 constexpr float kWiggleDist = 14.0f;
 constexpr auto kWiggleStep = std::chrono::milliseconds(400);
 constexpr std::size_t kMaxDrawnPath = 512;
+// The tour is planned again at most this often, and after the route was not
+// followed for kDetour.
+constexpr auto kReplanEvery = std::chrono::seconds(10);
+constexpr auto kDetour = std::chrono::seconds(5);
+// Rejoining the leg: leg points this far on are looked at, every few, and
+// one is only walked back to within this many location cells.
+constexpr std::size_t kRejoinWindow = 256;
+constexpr std::size_t kRejoinStride = 4;
+constexpr float kRejoinMax = 200.0f;
 
 bool walk_open(const void* ctx, int x, int y) {
     return static_cast<const WalkMap*>(ctx)->walkable(x, y);
@@ -69,6 +78,9 @@ void Explorer::reset() {
     planned_.clear();
     tour_id_ = 0;
     tour_reason_.clear();
+    tour_wanted_.clear();
+    tour_at_ = {};
+    followed_at_ = {};
     stop_ = 0;
     stuck_count_ = 0;
     wiggle_until_ = {};
@@ -84,6 +96,8 @@ void Explorer::start() {
     replan_reason_ = tour_id_ == 0 ? "started" : "restarted";
     dbg("explore: %s", replan_reason_.c_str());
     tour_.reset();
+    tour_wanted_.clear();
+    followed_at_ = {};
     planned_.clear();
     stop_ = 0;
     stuck_count_ = 0;
@@ -104,6 +118,13 @@ void Explorer::drop_path() {
     path_.clear();
     path_i_ = 0;
     stuck_since_ = {};
+}
+
+void Explorer::want_tour(const char* reason) {
+    if (tour_wanted_.empty()) {
+        tour_wanted_ = reason;
+        dbg("explore: tour to be planned again (%s)", reason);
+    }
 }
 
 void Explorer::track_walk(const std::shared_ptr<const WalkMap>& walk) {
@@ -134,9 +155,16 @@ void Explorer::track_walk(const std::shared_ptr<const WalkMap>& walk) {
 void Explorer::launch(GridPoint from, std::optional<GridPoint> goal) {
     job_cancel_ = std::make_shared<Cancel>(false);
     job_tour_ = !goal;
+    // Cells given up count as seen: a new tour leaves them out.
+    Coverage coverage = coverage_;
+    for (std::size_t c = 0; c < skipped_.size(); ++c) {
+        if (skipped_[c] != 0) {
+            coverage.mark(static_cast<int>(c));
+        }
+    }
     job_ = std::async(
         std::launch::async,
-        [walk = walk_, nav = nav_, coverage = coverage_, from, goal,
+        [walk = walk_, nav = nav_, coverage = std::move(coverage), from, goal,
          radius = radius_, model = model_, objectives = objectives_,
          cancel = job_cancel_]() {
             JobResult r;
@@ -196,6 +224,8 @@ void Explorer::take_job() {
         stop_state_.assign(tour_->stops.size(), StopState::Pending);
         stop_ = 0;
         stuck_count_ = 0;
+        wiggle_until_ = {};
+        drop_path();
         ++tour_id_;
         tour_reason_ = replan_reason_.empty() ? "replanned" : replan_reason_;
         dbg("explore: tour %d (%s): %zu stops, first at %d,%d", tour_id_,
@@ -248,6 +278,7 @@ void Explorer::insert_objectives(GridPoint pos) {
                            StopState::Pending);
         dbg("explore: objective #%d at %d,%d is stop %zu/%zu", o.id, o.at.x, o.at.y,
             i + 1, stops.size());
+        want_tour("an objective turned up");
         if (i == stop_) {
             // The leg there instead of to the stop that was next.
             if (job_.valid() && !job_tour_) {
@@ -315,7 +346,8 @@ std::optional<GridPoint> Explorer::wiggle(GridPoint pos, Clock::time_point now) 
 }
 
 void Explorer::update(int radius, const ActivitySnapshot& activity,
-                      const MoveModel& model, std::vector<Objective> objectives) {
+                      const MoveModel& model, std::vector<Objective> objectives,
+                      Clock::time_point now) {
     radius_ = radius;
     model_ = model;
     objectives_ = std::move(objectives);
@@ -333,7 +365,7 @@ void Explorer::update(int radius, const ActivitySnapshot& activity,
         insert_objectives(pos);
     }
     if (running_) {
-        plan(pos);
+        plan(pos, now);
     }
     if (note_ != logged_note_) {
         logged_note_ = note_;
@@ -341,14 +373,25 @@ void Explorer::update(int radius, const ActivitySnapshot& activity,
     }
 }
 
-void Explorer::plan(GridPoint pos) {
+void Explorer::plan(GridPoint pos, Clock::time_point now) {
     if (job_.valid()) {
-        note_ = job_tour_ ? "planning route" : "planning leg";
+        if (path_.empty()) {
+            note_ = job_tour_ ? "planning route" : "planning leg";
+        }
         return;
     }
     if (!tour_) {
         launch(pos, std::nullopt);
+        tour_at_ = now;
         note_ = "planning route";
+        return;
+    }
+    if (!tour_wanted_.empty() && now - tour_at_ >= kReplanEvery) {
+        // Planned in the background; the old tour is followed meanwhile.
+        replan_reason_ = tour_wanted_;
+        tour_wanted_.clear();
+        launch(pos, std::nullopt);
+        tour_at_ = now;
         return;
     }
     while (stop_ < tour_->stops.size() && stop_done(tour_->stops[stop_])) {
@@ -374,15 +417,58 @@ void Explorer::plan(GridPoint pos) {
     }
 }
 
+std::optional<GridPoint> Explorer::rejoin(GridPoint pos, int cap,
+                                          const DistanceField& around) const {
+    // The leg point where walking back and then on along the leg is least.
+    const std::size_t end = (std::min)(path_.size(), path_i_ + kRejoinWindow);
+    float along = 0.0f;
+    float best_score = 0.0f;
+    std::optional<GridPoint> best;
+    for (std::size_t i = path_i_; i < end; ++i) {
+        if (i > path_i_) {
+            along += dist(path_[i - 1], path_[i]);
+        }
+        if ((i - path_i_) % kRejoinStride != 0 && i + 1 != end) {
+            continue;
+        }
+        const auto back = around.to(path_[i]);
+        if (!back || *back > kRejoinMax) {
+            continue;
+        }
+        if (const float score = *back - along; !best || score < best_score) {
+            best_score = score;
+            best = path_[i];
+        }
+    }
+    if (!best) {
+        return std::nullopt;
+    }
+    if (nav_->line_open(pos, *best) && dist(pos, *best) <= static_cast<float>(cap)) {
+        return best;
+    }
+    const auto way = around.path(*best);
+    for (std::size_t i = way.size(); i-- > 0;) {
+        if (dist(way[i], pos) <= static_cast<float>(cap) && nav_->line_open(pos, way[i])) {
+            return way[i];
+        }
+    }
+    return std::nullopt;
+}
+
 std::optional<GridPoint> Explorer::follow(GridPoint pos, int cap, bool carried,
+                                          const DistanceField& around,
                                           Clock::time_point now) {
     if (!running_) {
         return std::nullopt;
     }
+    if (tour_ && followed_at_ != Clock::time_point{} && now - followed_at_ >= kDetour) {
+        want_tour("after a detour");
+    }
+    followed_at_ = now;
     if (wiggle_until_ != Clock::time_point{}) {
         return wiggle(pos, now);
     }
-    if (job_.valid() || path_.empty()) {
+    if (path_.empty()) {
         return std::nullopt;
     }
     // Progress: the nearest leg point a little way ahead.
@@ -396,28 +482,32 @@ std::optional<GridPoint> Explorer::follow(GridPoint pos, int cap, bool carried,
             nearest = i;
         }
     }
-    if (nearest_d > sq(kOffPath)) {
-        note_ = "back to route";
-        dbg("explore: %d cells off the leg, planning it again",
-            static_cast<int>(std::sqrt(static_cast<double>(nearest_d))));
-        drop_path();
-        return std::nullopt;
-    }
-    path_i_ = nearest;
-    if (dist_sq(pos, path_.back()) <= sq(kArrive)) {
-        // Standing on the stop. What it was meant to see and has not is out
-        // of reach of the plan; do not walk back for it.
-        leave_stop(StopState::Reached);
-        return std::nullopt;
-    }
-
-    // The furthest leg point within reach on a straight open line.
     std::optional<GridPoint> aim;
-    const std::size_t last = (std::min)(path_.size() - 1, path_i_ + kPathWindow);
-    for (std::size_t i = last + 1; i-- > path_i_;) {
-        if (dist_sq(path_[i], pos) <= sq(cap) && nav_->line_open(pos, path_[i])) {
-            aim = path_[i];
-            break;
+    const bool off = nearest_d > sq(kOffPath);
+    if (off) {
+        aim = rejoin(pos, cap, around);
+        if (!aim) {
+            note_ = "back to route";
+            dbg("explore: %d cells off the leg, no way back to it, planning it again",
+                static_cast<int>(std::sqrt(static_cast<double>(nearest_d))));
+            drop_path();
+            return std::nullopt;
+        }
+    } else {
+        path_i_ = nearest;
+        if (dist_sq(pos, path_.back()) <= sq(kArrive)) {
+            // Standing on the stop. What it was meant to see and has not is
+            // out of reach of the plan; do not walk back for it.
+            leave_stop(StopState::Reached);
+            return std::nullopt;
+        }
+        // The furthest leg point within reach on a straight open line.
+        const std::size_t last = (std::min)(path_.size() - 1, path_i_ + kPathWindow);
+        for (std::size_t i = last + 1; i-- > path_i_;) {
+            if (dist_sq(path_[i], pos) <= sq(cap) && nav_->line_open(pos, path_[i])) {
+                aim = path_[i];
+                break;
+            }
         }
     }
     if (!aim) {
@@ -437,8 +527,8 @@ std::optional<GridPoint> Explorer::follow(GridPoint pos, int cap, bool carried,
     }
 
     char buf[64];
-    std::snprintf(buf, sizeof(buf), "to stop %zu/%zu", stop_ + 1,
-                  tour_->stops.size());
+    std::snprintf(buf, sizeof(buf), "%s stop %zu/%zu", off ? "back to the leg to" : "to",
+                  stop_ + 1, tour_->stops.size());
     note_ = buf;
     if (stuck_count_ > 0) {
         std::snprintf(buf, sizeof(buf), " · retry %d", stuck_count_);

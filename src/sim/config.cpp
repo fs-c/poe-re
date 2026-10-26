@@ -41,10 +41,16 @@ FlaskRule default_flask_rule(const FlaskSlotSnapshot& slot) {
 
 std::array<ActivateRule, kMapPoiKinds> default_activate_rules() {
     std::array<ActivateRule, kMapPoiKinds> rules{};
-    for (const auto kind : {MapPoiKind::Strongbox, MapPoiKind::Deepwater,
-                            MapPoiKind::Heist, MapPoiKind::Essence}) {
-        rules[static_cast<std::size_t>(kind)].stay_s = 60;
-    }
+    const auto set = [&](MapPoiKind kind, float worth, int stay_s) {
+        rules[static_cast<std::size_t>(kind)].worth = worth;
+        rules[static_cast<std::size_t>(kind)].stay_s = stay_s;
+    };
+    set(MapPoiKind::Chest, 1.0f, 0);
+    set(MapPoiKind::Shrine, 5.0f, 0);
+    set(MapPoiKind::Strongbox, 30.0f, 60);
+    set(MapPoiKind::Deepwater, 20.0f, 60);
+    set(MapPoiKind::Heist, 20.0f, 60);
+    set(MapPoiKind::Essence, 30.0f, 60);
     return rules;
 }
 
@@ -73,22 +79,22 @@ void sanitize(Config& cfg) {
     clamp(a.dps_window_s, kDpsWindow);
     for (auto& t : a.targets) {
         clamp_enum(t.policy, TargetPolicy::Kill);
-        t.budget_s = std::clamp(t.budget_s, 0.0f, kBudgetMax);
+        clamp(t.worth, kWorth);
     }
     clamp(a.danger_space, kDanger);
     a.danger_leave = std::clamp(a.danger_leave, a.danger_space, kDanger.max);
-    clamp(a.loot_range, kLootRange);
     for (auto& r : a.loot_rules) {
         r.min_rarity = std::clamp(r.min_rarity, 0, 3);
+        clamp(r.worth, kWorth);
     }
     if (a.loot_rules.size() > kMaxRules) {
         a.loot_rules.resize(kMaxRules);
     }
     for (auto& r : a.activate) {
         clamp_enum(r.policy, ActivatePolicy::Seek);
+        clamp(r.worth, kWorth);
         clamp(r.stay_s, kActivateStay);
     }
-    clamp(a.activate_range, kActivateRange);
 }
 
 FlaskRule flask_rule(const Config& cfg, const FlaskSlotSnapshot& slot) {

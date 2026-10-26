@@ -53,7 +53,9 @@ endfunction()
 # Pure logic, no game reads: also built into the test and the planner CLI.
 set(POE_SIM_PURE_SOURCES
     src/sim/activate.cpp
+    src/sim/combat.cpp
     src/sim/config.cpp
+    src/sim/decide.cpp
     src/sim/door.cpp
     src/sim/explore_plan.cpp
     src/sim/flask_auto.cpp
@@ -104,6 +106,7 @@ set(POE_TEST_SOURCES
     tests/main.cpp
     tests/explore_plan_test.cpp
     tests/automation_test.cpp
+    tests/decide_test.cpp
 )
 add_executable(sim-test ${POE_TEST_SOURCES})
 poe_target(sim-test)

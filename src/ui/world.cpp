@@ -80,24 +80,24 @@ void draw_world(const sim::FrameSnapshot& snap,
             label(t.at, text, IM_COL32(160, 160, 160, 150));
             continue;
         }
-        if (pilot.has_focus && t.id == pilot.focus_id && pilot.focus_elapsed_s >= 0.0f) {
-            if (pilot.focus_budget_s > 0.0f) {
+        if (pilot.focus && t.id == pilot.focus->id && pilot.focus->elapsed_s >= 0.0f) {
+            if (pilot.focus->worth > 0.0f) {
                 std::snprintf(text, sizeof(text), "#%d  %.1f/%.0fs", t.id,
-                              pilot.focus_elapsed_s, pilot.focus_budget_s);
+                              pilot.focus->elapsed_s, pilot.focus->worth);
             } else {
                 std::snprintf(text, sizeof(text), "#%d  %.1fs", t.id,
-                              pilot.focus_elapsed_s);
+                              pilot.focus->elapsed_s);
             }
         }
         ring(cell_world(t.at.x), cell_world(t.at.y), 2.0f, track_color(t, 230), 2.0f);
         label(t.at, text, track_color(t, 230));
     }
-    if (pilot.has_focus) {
-        ring(cell_world(pilot.focus.x), cell_world(pilot.focus.y), 3.0f,
+    if (pilot.focus) {
+        ring(cell_world(pilot.focus->at.x), cell_world(pilot.focus->at.y), 3.0f,
              IM_COL32(255, 255, 255, 255), 2.5f);
         ImVec2 from{};
         ImVec2 to{};
-        if (ground(px, py, &from) && at_cell(pilot.focus, &to)) {
+        if (ground(px, py, &from) && at_cell(pilot.focus->at, &to)) {
             dl->AddLine(from, to, IM_COL32(240, 60, 60, 120), 1.5f);
         }
     }
