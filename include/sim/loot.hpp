@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -26,11 +27,13 @@ static_assert(kLootRange.max <= kScanRange);
 //
 // The walk to an item ends once the Interact action has been gone for a moment.
 // The next item is clicked at once; the pickup is judged kSettle after the walk
-// ended, meanwhile. It failed when the item is still on the ground, or when an
-// item with the same name and a new entity id has appeared by it (a full
-// inventory drops the item again as a new entity). Two failures in a row stop
-// looting until reset, which keeps a full inventory or an item that cannot be
-// reached from turning into an endless loop.
+// ended, meanwhile. It failed when the item is still on the ground with the walk
+// ended by it, or when an item with the same name and a new entity id has
+// appeared by it (a full inventory drops the item again as a new entity). Two
+// failures in a row stop looting until reset, which keeps a full inventory from
+// turning into an endless loop. A walk that ended far from the item was cut
+// short (by the next click, a fight, a travel skill): that says nothing about
+// the pickup, so the item is tried again, a few times at most.
 class Looter {
    public:
     void reset() { *this = Looter{}; }
@@ -50,6 +53,8 @@ class Looter {
         GroundItem item;
         // The click, or the last moment of walking to the item.
         std::chrono::steady_clock::time_point last{};
+        // Where the player was when the walk was taken to be over.
+        GridPoint end{};
         // Entity ids on the ground when it was clicked.
         std::unordered_set<std::int32_t> before;
     };
@@ -60,6 +65,8 @@ class Looter {
 
     std::optional<Pending> walking_;
     std::vector<Pending> settling_;
+    // Walks cut short, by item entity id.
+    std::unordered_map<std::int32_t, int> cut_short_;
     int failures_ = 0;
     bool stopped_ = false;
     std::chrono::steady_clock::time_point last_tick_{};

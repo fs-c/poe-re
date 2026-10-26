@@ -259,6 +259,39 @@ inline constexpr std::uint32_t kModsRarity = 0xB4;
 // entity's handle (Base, Mods, ...). Confirmed live.
 inline constexpr std::uint32_t kWorldItemItem = 0x28;
 
+// TriggerableBlockage, on every door (also Transitionable, InteractionAction,
+// Targetable; sleeping doors too). Confirmed live on four doors.
+// +0x30 u8: 1 closed, 0 open. +0x64..+0x70 int32 x0,y0,x1,y1: the rect of
+// location cells it rewrites, half-open. +0x78/+0x80 vector<byte> (begin, end):
+// what opening makes of the walk grid in that rect, in the walk grid's packing
+// (low nibble even x) from x0 rounded down to even: layer 0, then layer 1, each
+// y1-y0 rows of (x1 - (x0 & ~1) + 1) / 2 bytes; 0 outside the passage.
+// TriggerableBlockage_Open (0x141E43B60, vtable 0x1435DCFE0 slot 23) clears
+// +0x30, adds each nibble to the grid's (up to 5) in both layers, and stores the
+// sum back in the vector: an open door's vector is a copy of the grid there.
+inline constexpr std::uint32_t kBlockageClosed = 0x30;
+inline constexpr std::uint32_t kBlockageRect = 0x64;
+inline constexpr std::uint32_t kBlockageOpenBegin = 0x78;
+inline constexpr std::uint32_t kBlockageOpenEnd = 0x80;
+
+// Chest, on chests, strongboxes, league chests, and also barrels, crates and
+// pots (same layout; also InteractionAction, Targetable). Confirmed live
+// (poe_mem poi-watch) on a chest, an Arcanist and a Gemcutter strongbox, a
+// coral nest, a cursed treasure, a Brinerot stores chest, a smuggler's cache.
+// +0x168 u8: 1 once opened. +0x169 u8: 1 while an encounter holds it shut: a
+// strongbox from the click that starts its fight until it opens by itself, a
+// cursed treasure or Brinerot chest from the start until the click after its
+// fight. The cursed treasure is also not Targetable (+0x50 clear) during its
+// fight. Opening clears Targetable+0x50, as for a door.
+inline constexpr std::uint32_t kChestOpened = 0x168;
+inline constexpr std::uint32_t kChestEncounter = 0x169;
+
+// Transitionable, on doors, mini monoliths and the essence Monolith
+// (Metadata/MiscellaneousObjects/Monolith). +0x120 u8 is its state: a door goes
+// 1 -> 2 when opened; the Monolith 1 -> 2 -> 3 -> 4 with each of three clicks,
+// the last also clearing Targetable+0x50. Confirmed live.
+inline constexpr std::uint32_t kTransitionableState = 0x120;
+
 // Targetable live component (GameObjectHandle_GetTargetableComponent
 // 0x140141dc0, same thunk as GetLife). Targetable_Dump (0x14161f7f0):
 // +0x50 is "Targetable", +0x5A is "Hidden from Player".

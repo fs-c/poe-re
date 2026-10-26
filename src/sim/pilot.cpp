@@ -55,6 +55,9 @@ constexpr auto kDropout = std::chrono::milliseconds(300);
 constexpr auto kBlindHold = std::chrono::milliseconds(2000);
 // Ticks further apart than this mean the game was not running (paused).
 constexpr auto kTickGap = std::chrono::milliseconds(250);
+// Location cells from a Seek POI being stayed by within which every monster
+// is fought.
+constexpr float kGuard = 60.0f;
 
 float seconds(Clock::duration d) {
     return std::chrono::duration<float>(d).count();
@@ -85,6 +88,19 @@ float path_length(const std::vector<GridPoint>& path) {
     return len;
 }
 
+// The furthest point of `path` within kAimCap on a straight open line. Empty
+// when there is none.
+std::optional<GridPoint> aim_on(const NavGrid& nav, GridPoint pos,
+                                const std::vector<GridPoint>& path) {
+    for (std::size_t i = path.size(); i-- > 0;) {
+        if (dist(path[i], pos) <= static_cast<float>(kAimCap) &&
+            nav.line_open(pos, path[i])) {
+            return path[i];
+        }
+    }
+    return std::nullopt;
+}
+
 // Where to walk to get to `goal`: itself on a straight open line, else the
 // furthest point of a path no longer than `max_len` on one within kAimCap.
 // Empty when there is no way.
@@ -93,14 +109,7 @@ std::optional<GridPoint> step_toward(const NavGrid& nav, GridPoint pos,
     if (nav.line_open(pos, goal)) {
         return goal;
     }
-    const auto path = find_path(nav, pos, goal, nullptr, max_len);
-    for (std::size_t i = path.size(); i-- > 0;) {
-        if (dist(path[i], pos) <= static_cast<float>(kAimCap) &&
-            nav.line_open(pos, path[i])) {
-            return path[i];
-        }
-    }
-    return std::nullopt;
+    return aim_on(nav, pos, find_path(nav, pos, goal, nullptr, max_len));
 }
 
 }  // namespace
@@ -123,8 +132,12 @@ const char* pilot_mode_name(PilotMode mode) {
             return "stay";
         case PilotMode::Space:
             return "space";
+        case PilotMode::Door:
+            return "door";
         case PilotMode::Loot:
             return "loot";
+        case PilotMode::Activate:
+            return "activate";
         case PilotMode::Route:
             return "route";
     }
@@ -216,6 +229,15 @@ void Pilot::track(const ActivitySnapshot& activity, GridPoint pos,
     }
 }
 
+RarityRule Pilot::rule_for(const AutoPlayConfig& cfg, const Track& t) const {
+    const RarityRule& r = cfg.targets[t.rarity];
+    const auto guard = activator_.guarding();
+    if (r.policy != TargetPolicy::Kill && guard && dist(t.at, *guard) <= kGuard) {
+        return {TargetPolicy::Kill, 0.0f};
+    }
+    return r;
+}
+
 float Pilot::damage_rate(const Track& t, Clock::time_point now) const {
     if (t.hit == Clock::time_point{} || t.samples.empty() ||
         seconds(now - t.hit) < window_s_) {
@@ -265,7 +287,7 @@ std::pair<std::int32_t, const Pilot::Track*> Pilot::choose_focus(
             why(id, t, "out of sight", false);
             continue;
         }
-        const RarityRule& rule = cfg.targets[t.rarity];
+        const RarityRule rule = rule_for(cfg, t);
         if (rule.policy == TargetPolicy::Ignore) {
             why(id, t, "ignored by rule", false);
             continue;
@@ -418,8 +440,7 @@ PilotSnapshot Pilot::tick(const AutoPlayConfig& cfg,
         s.attack_ready = ready(skills->find(cfg.attack_id)) && now >= next_attack_;
     }
     for (const auto& [id, t] : tracks_) {
-        s.tracks.push_back(
-            {id, t.at, t.rarity, cfg.targets[t.rarity].policy, t.gave_up});
+        s.tracks.push_back({id, t.at, t.rarity, rule_for(cfg, t).policy, t.gave_up});
     }
     return s;
 }
@@ -459,7 +480,10 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg,
         waiting_attack_ = false;
         saw_attack_ = false;
         ignore_live_ = false;
+        doors_.reset();
         looter_.reset();
+        activator_.reset();
+        clicked_by_ = Clicker::None;
         s.mode = PilotMode::Off;
         return s;
     }
@@ -536,9 +560,12 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg,
                                            : 0.0f;
         s.focus_eta_s = eta(*focus, now);
         s.focus_id = focus_id;
-        s.focus_budget_s = cfg.targets[focus->rarity].policy == TargetPolicy::Kill
-                               ? cfg.targets[focus->rarity].budget_s
-                               : 0.0f;
+        const RarityRule focus_rule = rule_for(cfg, *focus);
+        s.focus_budget_s =
+            focus_rule.policy == TargetPolicy::Kill ? focus_rule.budget_s : 0.0f;
+        if (focus_rule.policy == TargetPolicy::Kill) {
+            activator_.stir(now);
+        }
         if (focus->hit != Clock::time_point{}) {
             s.focus_elapsed_s = seconds(now - focus->hit);
         }
@@ -587,7 +614,7 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg,
             return s;
         }
 
-        const bool kill = cfg.targets[focus->rarity].policy == TargetPolicy::Kill;
+        const bool kill = rule_for(cfg, *focus).policy == TargetPolicy::Kill;
         const float fx = static_cast<float>(focus->at.x - pos.x);
         const float fy = static_cast<float>(focus->at.y - pos.y);
         const bool ahead = fx * route_dx_ + fy * route_dy_ > 0.0f;
@@ -654,18 +681,64 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg,
         }
     }
 
-    if (!mover_.travelling()) {
-        if (const auto item = looter_.tick(cfg, activity, pos, picking, now)) {
-            ctl.interact(item->id, item->at);
+    // Interact is a cast too: right after a dash its click is dropped, and the
+    // walk to the item would be counted as cut short.
+    if (mover_.can_cast(now)) {
+        // One thing at a time is walked to with Interact: whoever clicked sees
+        // its walk through, the others wait.
+        const Clicker walking = picking ? clicked_by_ : Clicker::None;
+        const auto free_for = [&](Clicker c) {
+            return walking == Clicker::None || walking == c;
+        };
+        const auto click = [&](Clicker c, std::int32_t id, GridPoint at) {
+            ctl.interact(id, at);
+            clicked_by_ = c;
             mover_.interrupted();
-            s.mode = PilotMode::Loot;
-            s.note = item->name;
-            return s;
+        };
+        // The walk grid has the doors open; they are opened before the route
+        // (or a movement skill) gets to one.
+        if (free_for(Clicker::Door)) {
+            const auto door = doors_.tick(activity, route.ahead(static_cast<float>(kAimCap)),
+                                          walking == Clicker::Door, now);
+            if (door || !doors_.note().empty()) {
+                if (door) {
+                    click(Clicker::Door, door->id, door->at);
+                }
+                route.hold();
+                s.mode = PilotMode::Door;
+                s.note = doors_.note();
+                return s;
+            }
         }
-        if (!looter_.note().empty() && !looter_.stopped()) {
-            s.mode = PilotMode::Loot;
-            s.note = looter_.note();
-            return s;
+        if (free_for(Clicker::Loot)) {
+            if (const auto item =
+                    looter_.tick(cfg, activity, pos, walking == Clicker::Loot, now)) {
+                click(Clicker::Loot, item->id, item->at);
+                s.mode = PilotMode::Loot;
+                s.note = item->name;
+                return s;
+            }
+            if (!looter_.note().empty() && !looter_.stopped()) {
+                s.mode = PilotMode::Loot;
+                s.note = looter_.note();
+                return s;
+            }
+        }
+        if (free_for(Clicker::Activate)) {
+            // On the way monsters are not stopped for, nor do they hold up a
+            // click.
+            const bool fighting =
+                focus != nullptr && rule_for(cfg, *focus).policy == TargetPolicy::Kill;
+            if (const auto poi = activator_.tick(cfg, activity, *nav, pos, fighting,
+                                                 walking == Clicker::Activate, now)) {
+                click(Clicker::Activate, poi->id, poi->at);
+            }
+            if (!activator_.note().empty()) {
+                route.hold();
+                s.mode = PilotMode::Activate;
+                s.note = activator_.note();
+                return s;
+            }
         }
     }
 

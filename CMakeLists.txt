@@ -52,7 +52,9 @@ endfunction()
 
 # Pure logic, no game reads: also built into the test and the planner CLI.
 set(POE_SIM_PURE_SOURCES
+    src/sim/activate.cpp
     src/sim/config.cpp
+    src/sim/door.cpp
     src/sim/explore_plan.cpp
     src/sim/flask_auto.cpp
     src/sim/keep_up.cpp

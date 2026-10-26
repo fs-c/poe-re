@@ -5,6 +5,7 @@
 #include "game/handle.hpp"
 #include "game/item.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -18,6 +19,38 @@ namespace poe {
 // Location cells around the player read every pass: monsters with their
 // life, and ground items. Auto-play sees no further.
 inline constexpr int kScanRange = 160;
+
+// A door (TriggerableBlockage): a wall across a passage in the walk grid until
+// it is opened. The walk grid read by the tracker has every closed door opened
+// already (see WalkMap::open), exactly as it will be once the game opens it, so
+// a route may cross one; it has to be opened on the way.
+struct Door {
+    std::int32_t id = 0;
+    GridPoint at{};
+    // Location cells it rewrites, half-open.
+    int x0 = 0;
+    int y0 = 0;
+    int x1 = 0;
+    int y1 = 0;
+    bool closed = true;
+    // The walk nibbles opening it makes of the rect, packed as in the walk
+    // grid from x0 rounded down to even, (x1 - (x0 & ~1) + 1) / 2 bytes a row.
+    // 0 outside the passage.
+    std::shared_ptr<const std::vector<std::uint8_t>> passage;
+
+    [[nodiscard]] int row_bytes() const { return (x1 - (x0 & ~1) + 1) / 2; }
+
+    [[nodiscard]] std::uint8_t nibble(int x, int y) const {
+        if (x < x0 || x >= x1 || y < y0 || y >= y1) {
+            return 0;
+        }
+        const auto b = (*passage)[static_cast<std::size_t>(y - y0) *
+                                      static_cast<std::size_t>(row_bytes()) +
+                                  static_cast<std::size_t>((x - (x0 & ~1)) / 2)];
+        return (x & 1) != 0 ? static_cast<std::uint8_t>(b >> 4)
+                            : static_cast<std::uint8_t>(b & 0x0F);
+    }
+};
 
 // Full generated collision grid (GetWalkNibble), not the revealed minimap.
 // Packed as in memory: low nibble is even x, high nibble is odd x.
@@ -46,6 +79,27 @@ struct WalkMap {
         return (x & 1) != 0 ? static_cast<std::uint8_t>(b >> 4)
                             : static_cast<std::uint8_t>(b & 0x0F);
     }
+
+    // The grid with a closed door opened, as the game does it when the door
+    // opens (TriggerableBlockage_Open, 0x141E43B60): the door's cells are added
+    // to the grid's, up to 5. Only for a closed door: on an open one it would
+    // count twice.
+    void open(const Door& door) {
+        for (int y = (std::max)(door.y0, 0); y < (std::min)(door.y1, height); ++y) {
+            for (int x = (std::max)(door.x0, 0); x < (std::min)(door.x1, width); ++x) {
+                const int n = door.nibble(x, y);
+                if (n == 0) {
+                    continue;
+                }
+                const auto sum = static_cast<std::uint8_t>((std::min)(nibble(x, y) + n, 5));
+                auto& b = packed[static_cast<std::size_t>(y) *
+                                     static_cast<std::size_t>(bytes_per_row) +
+                                 static_cast<std::size_t>(x / 2)];
+                b = (x & 1) != 0 ? static_cast<std::uint8_t>((b & 0x0F) | (sum << 4))
+                                 : static_cast<std::uint8_t>((b & 0xF0) | sum);
+            }
+        }
+    }
 };
 
 enum class MapPoiKind : std::uint8_t {
@@ -55,12 +109,72 @@ enum class MapPoiKind : std::uint8_t {
     Stash,
     Boss,
     League,  // Essence, Breach, Harvest, Ritual, ...
+    // Any openable container that is no special mechanic: chests, barrels,
+    // crates, pots.
+    Chest,
+    Deepwater,  // coral nests, cursed treasures, Brinerot chests
+    Heist,      // smuggler's caches
+    Essence,    // the Monolith: clicked three times
 };
+inline constexpr std::size_t kMapPoiKinds =
+    static_cast<std::size_t>(MapPoiKind::Essence) + 1;
+
+// What auto-play can click open. The state of these POIs is read live.
+[[nodiscard]] constexpr bool activatable(MapPoiKind kind) {
+    return kind == MapPoiKind::Strongbox || kind == MapPoiKind::Chest ||
+           kind == MapPoiKind::Deepwater || kind == MapPoiKind::Heist ||
+           kind == MapPoiKind::Essence || kind == MapPoiKind::Shrine;
+}
+
+// Each click advances it a step: it is clicked again while it is targetable,
+// where the others are clicked once and then left to run their course.
+[[nodiscard]] constexpr bool reclick(MapPoiKind kind) {
+    return kind == MapPoiKind::Essence;
+}
+
+[[nodiscard]] inline const char* poi_name(MapPoiKind kind) {
+    switch (kind) {
+        case MapPoiKind::Exit:
+            return "exit";
+        case MapPoiKind::Strongbox:
+            return "strongbox";
+        case MapPoiKind::Shrine:
+            return "shrine";
+        case MapPoiKind::Stash:
+            return "stash";
+        case MapPoiKind::Boss:
+            return "boss";
+        case MapPoiKind::League:
+            return "league";
+        case MapPoiKind::Chest:
+            return "chest";
+        case MapPoiKind::Deepwater:
+            return "deepwater chest";
+        case MapPoiKind::Heist:
+            return "heist cache";
+        case MapPoiKind::Essence:
+            return "essence";
+    }
+    return "poi";
+}
 
 struct MapPoi {
     std::int32_t id = 0;
     GridPoint at{};
     MapPoiKind kind = MapPoiKind::Exit;
+    // Activatable kinds, as of the last pass: the client lets you click it, it
+    // has been opened, an encounter holds it shut (see kChestEncounter), and
+    // for an essence how many clicks it has had (kTransitionableState).
+    bool targetable = true;
+    bool opened = false;
+    bool encounter = false;
+    std::uint8_t progress = 0;
+
+    // The state a click can change, to tell whether one took.
+    [[nodiscard]] unsigned state() const {
+        return (targetable ? 1u : 0u) | (opened ? 2u : 0u) | (encounter ? 4u : 0u) |
+               (static_cast<unsigned>(progress) << 3);
+    }
 };
 
 struct MonsterDebuff {
@@ -101,6 +215,8 @@ struct ActivitySnapshot {
     std::vector<Monster> area_monsters;
     // Live POIs plus ones remembered for this area.
     std::vector<MapPoi> pois;
+    // Every door of the area seen so far, closed or opened.
+    std::vector<Door> doors;
     std::shared_ptr<const WalkMap> walk;
     int awake = 0;  // entities in the awake list
 
@@ -121,9 +237,11 @@ struct ActivitySnapshot {
 
 // Reads the player's cell every tick, the monsters and ground items within
 // kScanRange about every 80ms, and on a map pass about once a second the
-// whole area: every awake monster, and the POIs among the awake and sleeping
-// entities. Each entity's kind is read once per area, so static scenery is
-// skipped after that.
+// whole area: every awake monster, and the POIs and doors among the awake and
+// sleeping entities. Each entity's kind is read once per area, so static
+// scenery is skipped after that; a door's cells are read once and whether it
+// is closed on every pass while it is awake. The walk grid is re-read every few
+// seconds, with every door known opened in it.
 class ActivityTracker {
    public:
     void reset();
@@ -134,21 +252,31 @@ class ActivityTracker {
 
    private:
     // What an entity id was found to be, for the entity at `address`. Its
-    // path (POI or not) is read when first seen; its components once it is
-    // seen awake.
+    // path (POI or not) and components are read when first seen.
     struct Kind {
         std::uintptr_t address = 0;
         bool components_read = false;
-        bool scenery = false;  // no Monster or WorldItem: never read again
+        bool scenery = false;  // no Monster, WorldItem or door: never read again
     };
 
     // False when the lists cannot be read at all.
     bool scan(const Game& game, const GameObjectHandle& player,
               std::uintptr_t area, bool map_pass);
+    // One scan, and the debug log lines for what it found.
+    void scan_and_log(const Game& game, const GameObjectHandle& player,
+                      std::uintptr_t area,
+                      std::chrono::steady_clock::time_point now);
     // Classifies an entity, reading only what is not known yet. True when it
     // is scenery.
     bool classify(const Game& game, std::uintptr_t entity, std::int32_t id,
-                  GridPoint at, bool awake);
+                  GridPoint at);
+    // Reads the state of the activatable POIs: all on a map pass, else the
+    // ones within kScanRange.
+    void refresh_clickables(const Game& game, bool map_pass);
+    // Learns the door on first sight; else just whether it is closed. False
+    // when it cannot be read.
+    bool read_door(const Game& game, std::int32_t id, GridPoint at,
+                   std::uintptr_t blockage);
     void refresh_walk(const Game& game, const GameObjectHandle& player,
                       std::uintptr_t area,
                       std::chrono::steady_clock::time_point now);
@@ -157,6 +285,9 @@ class ActivityTracker {
     std::uintptr_t area_ = 0;
     std::unordered_map<std::int32_t, Kind> kinds_;
     std::unordered_map<std::int32_t, MapPoi> pois_;
+    std::unordered_map<std::int32_t, Door> doors_;
+    // A door was found since the walk grid was read.
+    bool doors_found_ = false;
     // Ground item ids already written to the debug log.
     std::unordered_set<std::int32_t> logged_items_;
     std::string logged_incomplete_;

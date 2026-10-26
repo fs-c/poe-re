@@ -9,8 +9,10 @@ only. Nothing is written to the game.
     python tools/poe_mem.py skills
     python tools/poe_mem.py terrain [radius]
     python tools/poe_mem.py monsters [radius]
+    python tools/poe_mem.py doors
     python tools/poe_mem.py entities [radius] [--grep s] [--all]
     python tools/poe_mem.py watch [seconds] [interval_ms] [--out f.csv] [--log [--grep s]]
+    python tools/poe_mem.py poi-watch [seconds] [--radius n] [--grep re] [--bytes n] [--out f.txt]
     python tools/poe_mem.py export-layout <name> [--force]
     python tools/poe_mem.py dump <addr> [bytes]
     python tools/poe_mem.py aobs [--exe path]     (the executable on disk, no game)
@@ -91,6 +93,11 @@ TREE_IS_NIL = OFF["kTreeIsNil"]
 TREE_VALUE = OFF["kTreeHolderPtr"]
 
 LOC_ALLIANCE = OFF["kLocationAlliance"]
+BLOCKAGE_CLOSED = OFF["kBlockageClosed"]
+BLOCKAGE_RECT = OFF["kBlockageRect"]
+BLOCKAGE_OPEN_BEGIN = OFF["kBlockageOpenBegin"]
+BLOCKAGE_OPEN_END = OFF["kBlockageOpenEnd"]
+
 LOC_SIZE = OFF["kLocationSize"]  # int8; terrain passes when nibble >= size + 1
 LOC_GRID = OFF["kLocationGridX"]
 LOC_WORLD = 0x2B8
@@ -835,16 +842,20 @@ def cmd_actions(p: Poe, args) -> None:
                 skill = p.ptr(cur + ACTION_SKILL)
                 key = p.u16(skill + SKILL_KEY) if skill else None
                 sid = p.i16(cur + ACTION_SKILL_ID)
-                print(f"{t:7.2f}s action {cur:#x} skill id {sid & 0xFFFF:#06x} key "
-                      f"{'-' if key is None else f'{key:#06x}'}", flush=True)
+                label = {0x2909: " (move)", 0xC266 - 0x10000: " (interact)"}.get(sid, "")
+                print(f"{t:7.2f}s action {cur:#x} skill id {sid & 0xFFFF:#06x}{label} key "
+                      f"{'-' if key is None else f'{key:#06x}'} at {p.player()['grid']}",
+                      flush=True)
                 words = [p.u64(cur + o) or 0 for o in range(0x100, 0x160, 8)]
                 print("         +0x100.. " + " ".join(f"{w:x}" for w in words), flush=True)
                 target = words[(0x128 - 0x100) // 8]
                 if target >= 0x10000 and p.entity_path(target):
+                    loc = p.location(target)
+                    where = (p.i32(loc + LOC_GRID), p.i32(loc + LOC_GRID + 4)) if loc else None
                     print(f"         target {p.entity_path(target)} id "
-                          f"{p.u32(target + GAME_OBJECT_ID)}", flush=True)
+                          f"{p.u32(target + GAME_OBJECT_ID)} at {where}", flush=True)
             else:
-                print(f"{t:7.2f}s action ended", flush=True)
+                print(f"{t:7.2f}s action ended at {p.player()['grid']}", flush=True)
         if t >= next_count:
             next_count = t + 0.25
             now = (ground(), inventory())
@@ -852,6 +863,151 @@ def cmd_actions(p: Poe, args) -> None:
                 counts = now
                 print(f"{t:7.2f}s ground items {now[0]}  inventories {now[1]}", flush=True)
         time.sleep(0.005)
+
+
+# Components whose bytes change every frame: not worth diffing.
+POI_NOISY_COMPONENTS = {
+    "Animated", "AnimatedRender", "AnimationController", "ClientAnimationController",
+    "Positioned", "Render", "ParticleEffects", "Pathfinding", "Actor", "Buffs", "Stats",
+    "Life", "Timer", "TrailsEffects", "EffectPack", "Beam", "BaseEvents",
+}
+
+
+def cmd_poi_watch(p: Poe, args) -> None:
+    """Strongboxes, shrines, essences, league objects: what they are and what
+    changes in them while you act. Every interactable (Targetable, not a
+    monster) near you, plus anything whose path matches --grep, is listed with
+    its components; then each byte that changes in their components is
+    printed, as are new such entities (spawns) and your Interact target.
+    Stand next to one, start this, click it, wait for the fight/drops."""
+    pattern = re.compile(args.grep, re.I)
+    out = open(args.out, "w", encoding="utf-8") if args.out else None
+
+    def emit(text: str) -> None:
+        print(text, flush=True)
+        if out:
+            out.write(text + "\n")
+
+    def candidates() -> dict[int, dict]:
+        me = p.player()["grid"]
+        found = {}
+        for where, h in p.entities():
+            if not h or (p.u8(h + GAME_OBJECT_FLAGS) or 0) & 1:
+                continue
+            loc = p.location(h)
+            gx, gy = (p.i32(loc + LOC_GRID), p.i32(loc + LOC_GRID + 4)) if loc else (None, None)
+            if gx is None or gy is None:
+                continue
+            d = ((gx - me[0]) ** 2 + (gy - me[1]) ** 2) ** 0.5
+            if d > args.radius:
+                continue
+            path = p.entity_path(h)
+            if "/Effects/" in path or "/Lights/" in path or path.endswith("MiscellaneousObjects/WorldItem"):
+                continue
+            comps = p.components(h)
+            interactable = "Targetable" in comps and not {"Monster", "Player"} & comps.keys()
+            if not (interactable or pattern.search(path)):
+                continue
+            eid = p.u32(h + GAME_OBJECT_ID)
+            watched = {k: v for k, v in comps.items() if v and k not in POI_NOISY_COMPONENTS}
+            found[eid] = {"h": h, "where": where, "d": d, "path": path, "grid": (gx, gy),
+                          "comps": comps,
+                          "mem": {k: p.read(v, args.bytes) for k, v in watched.items()}}
+        return found
+
+    def describe(eid: int, e: dict, t: float, what: str) -> None:
+        emit(f"{t:7.2f}s {what} id {eid} @{e['grid']} d {e['d']:.0f} {e['where']} {e['path']}")
+        emit("          components: " + ", ".join(sorted(e["comps"])))
+        for name, raw in e["mem"].items():
+            if name in ("Targetable", "Transitionable", "Chest", "StateMachine", "InteractionAction"):
+                words = " ".join(f"{raw[i]:02x}" for i in range(0, min(len(raw), 0x60)))
+                emit(f"          {name} +0x00..0x5f: {words}")
+
+    t0 = time.perf_counter()
+    known = candidates()
+    emit(f"watching {args.seconds:.0f}s, radius {args.radius:.0f}: act in game now")
+    for eid, e in sorted(known.items(), key=lambda kv: kv[1]["d"]):
+        describe(eid, e, 0.0, "has")
+    last_action, next_scan = None, 1.0
+    actor = p.component(p.player_handle(), "Actor")
+    while (t := time.perf_counter() - t0) < args.seconds:
+        for eid, e in list(known.items()):
+            h = e["h"]
+            if p.u32(h + GAME_OBJECT_ID) != eid or (p.u8(h + GAME_OBJECT_FLAGS) or 0) & 1:
+                emit(f"{t:7.2f}s gone id {eid} {e['path']}")
+                del known[eid]
+                continue
+            for name, old in e["mem"].items():
+                new = p.read(e["comps"][name], args.bytes)
+                if new is None or new == old:
+                    continue
+                # Heap pointers that moved (a list's element, a freed block) are noise.
+                def pointer(raw: bytes, i: int) -> bool:
+                    q = int.from_bytes(raw[i - i % 8:i - i % 8 + 8], "little")
+                    return 0x10000000000 <= q <= 0x7FFFFFFFFFFF
+                changes = [f"+{i:#x} {old[i]:02x}->{new[i]:02x}" for i in range(len(old))
+                           if old[i] != new[i] and not (pointer(old, i) and pointer(new, i))]
+                if not changes:
+                    e["mem"][name] = new
+                    continue
+                more = f" (+{len(changes) - 16} more)" if len(changes) > 16 else ""
+                emit(f"{t:7.2f}s changed id {eid} {e['path']} {name}: {' '.join(changes[:16])}{more}")
+                e["mem"][name] = new
+        cur = p.ptr(actor + ACTOR_CURRENT_ACTION)
+        if cur != last_action:
+            last_action = cur
+            if cur:
+                skill = p.ptr(cur + ACTION_SKILL)
+                key = p.u16(skill + SKILL_KEY) if skill else None
+                target = p.u64(cur + 0x128) or 0
+                tid = p.u32(target + GAME_OBJECT_ID) if target >= 0x10000 else None
+                emit(f"{t:7.2f}s player action key {'-' if key is None else f'{key:#06x}'}"
+                     f" target id {tid}")
+            else:
+                emit(f"{t:7.2f}s player action ended")
+        if t >= next_scan:
+            next_scan = t + 1.0
+            for eid, e in candidates().items():
+                if eid not in known:
+                    known[eid] = e
+                    describe(eid, e, t, "appeared")
+        time.sleep(0.03)
+    if out:
+        out.close()
+
+
+def cmd_doors(p: Poe, _args) -> None:
+    """Every door (TriggerableBlockage) of the area, as the overlay reads it:
+    state, rect, and the cells opening it makes of the walk grid. 'to open' is
+    how many passage cells are still walls in layer 0 (0 once it is open)."""
+    layer0 = p.layer(0)
+    min_walk = p.player()["size"] + 1
+    for where, h in p.entities():
+        c = p.components(h).get("TriggerableBlockage")
+        if not c:
+            continue
+        closed = p.u8(c + BLOCKAGE_CLOSED)
+        x0, y0, x1, y1 = (p.i32(c + BLOCKAGE_RECT + 4 * i) for i in range(4))
+        ax = x0 & ~1
+        row_bytes = (x1 - ax + 1) // 2
+        layer_bytes = row_bytes * (y1 - y0)
+        begin, end = p.ptr(c + BLOCKAGE_OPEN_BEGIN), p.ptr(c + BLOCKAGE_OPEN_END)
+        data = p.read(begin, end - begin) if end > begin else b""
+        if len(data or b"") != 2 * layer_bytes:
+            print(f"{where} {p.entity_path(h)}: rect {x0},{y0}..{x1},{y1}: "
+                  f"{len(data or b'')} bytes of cells, expected {2 * layer_bytes}")
+            continue
+        passage = open_now = 0
+        for y in range(y0, y1):
+            for x in range(x0, x1):
+                b = data[(y - y0) * row_bytes + (x - ax) // 2]
+                n = b >> 4 if x & 1 else b & 0x0F
+                if n >= min_walk:
+                    passage += 1
+                    open_now += layer0(x, y) < min_walk
+        print(f"{where} id {p.u32(h + GAME_OBJECT_ID)} {'closed' if closed else 'open'} "
+              f"rect {x0},{y0}..{x1},{y1} passage {passage} cells, to open {open_now}  "
+              f"{p.entity_path(h)}")
 
 
 def cmd_monsters(p: Poe, args) -> None:
@@ -962,9 +1118,20 @@ def main() -> None:
     a.add_argument("seconds", type=float, nargs="?", default=60.0)
     a.set_defaults(fn=cmd_actions)
 
+    pw = sub.add_parser("poi-watch")
+    pw.add_argument("seconds", type=float, nargs="?", default=60.0)
+    pw.add_argument("--radius", type=float, default=60.0, help="location cells")
+    pw.add_argument("--grep", default="strongbox|shrine|essence|monolith|breach|legion|mirror|delirium|harvest|ritual|expedition",
+                    help="regex; matching paths are watched even if they are monsters")
+    pw.add_argument("--bytes", type=lambda v: int(v, 0), default=0x200,
+                    help="bytes of each component compared")
+    pw.add_argument("--out", help="also write the output to this file")
+    pw.set_defaults(fn=cmd_poi_watch)
+
     m = sub.add_parser("monsters")
     m.add_argument("radius", type=int, nargs="?", default=200)
     m.set_defaults(fn=cmd_monsters)
+    sub.add_parser("doors").set_defaults(fn=cmd_doors)
     x = sub.add_parser("export-layout")
     x.add_argument("name", help="writes layouts/<name>.json and layouts/<name>.walk")
     x.add_argument("--force", action="store_true", help="replace an existing layout")

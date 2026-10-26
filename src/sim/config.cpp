@@ -39,6 +39,15 @@ FlaskRule default_flask_rule(const FlaskSlotSnapshot& slot) {
     return rule;
 }
 
+std::array<ActivateRule, kMapPoiKinds> default_activate_rules() {
+    std::array<ActivateRule, kMapPoiKinds> rules{};
+    for (const auto kind : {MapPoiKind::Strongbox, MapPoiKind::Deepwater,
+                            MapPoiKind::Heist, MapPoiKind::Essence}) {
+        rules[static_cast<std::size_t>(kind)].stay_s = 60;
+    }
+    return rules;
+}
+
 void sanitize(Config& cfg) {
     drop_keyless(cfg.flasks, &FlaskRule::base);
     for (auto& r : cfg.flasks) {
@@ -75,6 +84,11 @@ void sanitize(Config& cfg) {
     if (a.loot_rules.size() > kMaxRules) {
         a.loot_rules.resize(kMaxRules);
     }
+    for (auto& r : a.activate) {
+        clamp_enum(r.policy, ActivatePolicy::Seek);
+        clamp(r.stay_s, kActivateStay);
+    }
+    clamp(a.activate_range, kActivateRange);
 }
 
 FlaskRule flask_rule(const Config& cfg, const FlaskSlotSnapshot& slot) {

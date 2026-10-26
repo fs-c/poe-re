@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/activity.hpp"
 #include "game/flask.hpp"
 #include "game/item.hpp"
 
@@ -96,6 +97,23 @@ struct LootRule {
     int min_rarity = kRarityRare;
 };
 
+// What auto-play does about the POIs of one activatable kind (MapPoiKind).
+enum class ActivatePolicy : int {
+    Off = 0,
+    OnTheWay,  // clicked when the route passes within activate_range, no fight
+    Seek,      // a stop on the route
+};
+inline constexpr const char* kActivatePolicyNames = "Off\0On the way\0Seek\0";
+
+struct ActivateRule {
+    ActivatePolicy policy = ActivatePolicy::Off;
+    // After a click, stay by the POI, fighting what comes at it, until it is
+    // over or this long has passed. 0: click and move on.
+    int stay_s = 0;
+};
+inline constexpr Limits<int> kActivateStay{0, 120};
+
+inline constexpr Limits<int> kActivateRange{16, 60};
 inline constexpr Limits<int> kExploreRadius{48, 400};
 inline constexpr Limits<float> kManualPause{0.5f, 30.0f};
 inline constexpr Limits<int> kAttackRange{32, 148};
@@ -106,6 +124,9 @@ inline constexpr float kBudgetMax = 60.0f;
 inline constexpr Limits<float> kDanger{0.02f, 1.0f};
 inline constexpr Limits<int> kLootRange{20, 160};
 inline constexpr std::size_t kMaxRules = 48;
+
+// Everything Off, staying by the kinds that let monsters out.
+[[nodiscard]] std::array<ActivateRule, kMapPoiKinds> default_activate_rules();
 
 struct AutoPlayConfig {
     // Exploration: location cells around the player that count as seen, and
@@ -133,6 +154,10 @@ struct AutoPlayConfig {
     bool loot = false;
     int loot_range = 100;
     std::vector<LootRule> loot_rules;
+    // By MapPoiKind; only the activatable kinds are used. On the way ones are
+    // clicked within `activate_range` location cells.
+    std::array<ActivateRule, kMapPoiKinds> activate = default_activate_rules();
+    int activate_range = 24;
 };
 
 // ---- All ---------------------------------------------------------------

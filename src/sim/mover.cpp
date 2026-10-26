@@ -92,6 +92,10 @@ void Mover::observe(GridPoint pos, const SkillsSnapshot& skills,
         }
         if (!travel_live_ && (travel_seen_ || now - travel_at_ >= kCastGrace)) {
             travel_ = false;
+            if (travel_seen_) {
+                cast_free_ = now + std::chrono::milliseconds(
+                                       static_cast<int>(kTravelRecovery * 1000.0f));
+            }
         } else if (travel_live_ && pos != travel_pos_) {
             travel_pos_ = pos;
             travel_moved_ = now;
@@ -134,6 +138,7 @@ void Mover::blink(GridPoint pos, GridPoint aim, const MoveSkills& move,
     clicked_ = false;
     next_blink_ = now + kRecast;
     next_travel_ = (std::max)(next_travel_, now + kBlinkSettle);
+    cast_free_ = now + kBlinkSettle;
     blink_from_ = pos;
     blink_at_ = now;
     blink_far_ = 0.0f;

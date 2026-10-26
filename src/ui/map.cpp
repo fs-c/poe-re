@@ -15,24 +15,6 @@ namespace {
 constexpr float kZoomMin = 0.15f;
 constexpr float kZoomMax = 24.0f;
 
-const char* poi_name(MapPoiKind kind) {
-    switch (kind) {
-        case MapPoiKind::Exit:
-            return "exit";
-        case MapPoiKind::Strongbox:
-            return "strongbox";
-        case MapPoiKind::Shrine:
-            return "shrine";
-        case MapPoiKind::Stash:
-            return "stash";
-        case MapPoiKind::Boss:
-            return "boss";
-        case MapPoiKind::League:
-            return "league";
-    }
-    return "poi";
-}
-
 ImU32 poi_color(MapPoiKind kind) {
     switch (kind) {
         case MapPoiKind::Exit:
@@ -47,6 +29,14 @@ ImU32 poi_color(MapPoiKind kind) {
             return IM_COL32(255, 255, 255, 255);
         case MapPoiKind::League:
             return IM_COL32(120, 170, 255, 255);
+        case MapPoiKind::Chest:
+            return IM_COL32(210, 190, 130, 255);
+        case MapPoiKind::Deepwater:
+            return IM_COL32(60, 190, 200, 255);
+        case MapPoiKind::Heist:
+            return IM_COL32(200, 120, 70, 255);
+        case MapPoiKind::Essence:
+            return IM_COL32(150, 110, 230, 255);
     }
     return IM_COL32(120, 170, 255, 255);
 }
@@ -458,10 +448,13 @@ void draw_body(const sim::FrameSnapshot& snap, const WalkMap& walk_map,
                         order.push_back(at);
                     }
                     last_number = stop.number;
-                    dl->AddCircle(at, r,
-                                  current ? IM_COL32(255, 235, 120, 255)
-                                          : IM_COL32(255, 210, 70, 170),
-                                  12, current ? 2.0f : 1.0f);
+                    // An objective's stop is cyan.
+                    const ImU32 col = stop.objective
+                                          ? (current ? IM_COL32(120, 240, 255, 255)
+                                                     : IM_COL32(80, 210, 240, 190))
+                                          : (current ? IM_COL32(255, 235, 120, 255)
+                                                     : IM_COL32(255, 210, 70, 170));
+                    dl->AddCircle(at, r, col, 12, current ? 2.0f : 1.0f);
                     char label[16];
                     std::snprintf(label, sizeof(label), "%d", stop.number);
                     dl->AddText(ImVec2(at.x + r + 2.0f, at.y - r - 2.0f),
@@ -540,6 +533,18 @@ void draw_body(const sim::FrameSnapshot& snap, const WalkMap& walk_map,
     for (const auto& m : activity.area_monsters) {
         dl->AddCircleFilled(centre(m.at), mark, rarity_color(m.rarity));
     }
+    // Doors: the walk grid has them all open, so the route goes through.
+    const float door_r = (std::max)(mark * 1.2f, 3.0f);
+    for (const auto& door : activity.doors) {
+        const ImVec2 p = centre(door.at);
+        const ImVec2 a(p.x - door_r, p.y - door_r);
+        const ImVec2 b(p.x + door_r, p.y + door_r);
+        if (door.closed) {
+            dl->AddRectFilled(a, b, IM_COL32(230, 170, 60, 255));
+        } else {
+            dl->AddRect(a, b, IM_COL32(230, 170, 60, 110));
+        }
+    }
     const MapPoi* hover = nullptr;
     float hover_d = 14.0f * 14.0f;
     const ImVec2 mouse = ImGui::GetIO().MousePos;
@@ -547,7 +552,9 @@ void draw_body(const sim::FrameSnapshot& snap, const WalkMap& walk_map,
         const bool boss = poi.kind == MapPoiKind::Boss;
         const float r = boss ? (std::max)(mark * 1.35f, 3.5f) : (std::max)(mark, 2.5f);
         const ImVec2 p = centre(poi.at);
-        dl->AddCircleFilled(p, r, poi_color(poi.kind));
+        // An opened chest or finished essence is spent.
+        const bool spent = activatable(poi.kind) && (poi.opened || !poi.targetable);
+        dl->AddCircleFilled(p, r, spent ? IM_COL32(110, 110, 110, 160) : poi_color(poi.kind));
         if (boss) {
             dl->AddCircle(p, r + 1.5f, poi_color(poi.kind), 16, 1.5f);
         }
@@ -621,7 +628,9 @@ void draw_menu(const WalkMap* walk, const sim::FrameSnapshot& snap, MapView& vie
                             snap.activity.area_monsters.size());
     }
     for (const auto kind : {MapPoiKind::Exit, MapPoiKind::Strongbox, MapPoiKind::Shrine,
-                            MapPoiKind::Stash, MapPoiKind::Boss, MapPoiKind::League}) {
+                            MapPoiKind::Stash, MapPoiKind::Boss, MapPoiKind::League,
+                            MapPoiKind::Chest, MapPoiKind::Deepwater, MapPoiKind::Heist,
+                            MapPoiKind::Essence}) {
         if (kind != MapPoiKind::Exit) {
             ImGui::SameLine();
         }

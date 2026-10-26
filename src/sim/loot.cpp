@@ -23,6 +23,11 @@ constexpr auto kSettle = std::chrono::milliseconds(600);
 constexpr auto kAbandonGap = std::chrono::milliseconds(250);
 // Failed pickups in a row that stop looting.
 constexpr int kMaxFailures = 2;
+// A walk that ended further than this from the item (location cells) was cut
+// short, not a failed pickup.
+constexpr float kReach = 10.0f;
+// Walks to one item cut short before it is left alone.
+constexpr int kMaxCutShort = 3;
 // A re-dropped item lands by the one that was clicked.
 constexpr float kRedropNear = 30.0f;
 
@@ -87,7 +92,8 @@ void Looter::judge(const std::vector<GroundItem>& ground, Clock::time_point now)
                 redropped = true;
             }
         }
-        if (still || redropped) {
+        const float away = dist(p.end, p.item.at);
+        if (redropped || (still && away <= kReach)) {
             ++failures_;
             dbg("loot: %s not picked up (%s), %d in a row", p.item.name.c_str(),
                 redropped ? "dropped again, inventory full?" : "still there",
@@ -96,6 +102,9 @@ void Looter::judge(const std::vector<GroundItem>& ground, Clock::time_point now)
                 stopped_ = true;
                 dbg("loot: stopped, restart auto-play to loot again");
             }
+        } else if (still) {
+            dbg("loot: %s walk cut short %.0f cells away, try %d", p.item.name.c_str(),
+                away, ++cut_short_[p.item.id]);
         } else {
             failures_ = 0;
             dbg("loot: picked up %s", p.item.name.c_str());
@@ -146,18 +155,21 @@ std::optional<GroundItem> Looter::tick(const AutoPlayConfig& cfg,
             return std::nullopt;
         }
         // The walk is over; the verdict comes later, the next item now.
+        walking_->end = pos;
         settling_.push_back(std::move(*walking_));
         walking_.reset();
     }
 
-    const auto settling = [&](const GroundItem& item) {
-        return std::any_of(settling_.begin(), settling_.end(),
+    const auto skipped = [&](const GroundItem& item) {
+        const auto it = cut_short_.find(item.id);
+        return (it != cut_short_.end() && it->second >= kMaxCutShort) ||
+               std::any_of(settling_.begin(), settling_.end(),
                            [&](const Pending& p) { return p.item.id == item.id; });
     };
     const GroundItem* best = nullptr;
     float best_dist = static_cast<float>(cfg.loot_range);
     for (const auto& item : ground) {
-        if (!loot_wanted(cfg, item) || settling(item)) {
+        if (!loot_wanted(cfg, item) || skipped(item)) {
             continue;
         }
         const float d = dist(item.at, pos);

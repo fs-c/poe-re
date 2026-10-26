@@ -4,7 +4,9 @@
 #include "game/actions.hpp"
 #include "game/life.hpp"
 #include "game/skills.hpp"
+#include "sim/activate.hpp"
 #include "sim/config.hpp"
+#include "sim/door.hpp"
 #include "sim/explore.hpp"
 #include "sim/loot.hpp"
 #include "sim/mover.hpp"
@@ -44,7 +46,9 @@ enum class PilotMode : std::uint8_t {
     Attack,
     Stay,
     Space,  // stay, keeping further out while taking damage
+    Door,   // opening a closed door on the route
     Loot,
+    Activate,  // clicking a chest or strongbox open, or staying by one
     Route,
 };
 
@@ -85,13 +89,18 @@ struct PilotSnapshot {
 //   attack  the focus is in range and an attack may go out
 //   stay    a Kill focus not hit yet, or one that would be left behind: stand in range of it, in the
 //           time between attacks strafing round it (never delaying one)
+//   door    a closed door the route crosses within reach is opened
 //   loot    a wanted item on the ground within reach is picked up
+//   activate a chest or strongbox close by is clicked open, no Kill focus;
+//           one with a stay is stayed by until it is over (see Activator)
 //   route   on along the route, with the movement skills
 // At danger_space a stay keeps further out, budgets halve, and travel skills
-// are not cast through monsters.
+// are not cast through monsters. Door, loot and activate click Interact: the
+// game walks there, and while it does the others wait.
 //
-// The focus is the wanted monster (rarity rule) in reach: highest rarity,
-// then nearest, kept while it stays wanted. A Kill target is given up once
+// The focus is the wanted monster (rarity rule; Kill for every one near the
+// Seek POI being stayed by) in reach: highest rarity, then nearest, kept while
+// it stays wanted. A Kill target is given up once
 // its budget is spent or its observed rate of dying says it will be; before it
 // is hit, when the damage per second learned from kills says it would take
 // longer than its budget.
@@ -102,6 +111,12 @@ class Pilot {
     // The movement the planner prices legs with.
     [[nodiscard]] MoveModel model(const MoveSkills& move) const {
         return mover_.model(move);
+    }
+
+    // The POIs the route is to go by.
+    [[nodiscard]] std::vector<Objective> objectives(
+        const AutoPlayConfig& cfg, const ActivitySnapshot& activity) const {
+        return activator_.objectives(cfg, activity);
     }
 
     PilotSnapshot tick(const AutoPlayConfig& cfg, const ActivitySnapshot& activity,
@@ -145,6 +160,8 @@ class Pilot {
 
     void track(const ActivitySnapshot& activity, GridPoint pos,
                std::chrono::steady_clock::time_point now);
+    // The rule for it: its rarity's, or Kill near a Seek POI being stayed by.
+    [[nodiscard]] RarityRule rule_for(const AutoPlayConfig& cfg, const Track& t) const;
     void sense_danger(const LifeSnapshot* life,
                       std::chrono::steady_clock::time_point now);
     // Wanted, in reach (a way there within range), not given up; budgets checked (and spent ones given
@@ -170,7 +187,12 @@ class Pilot {
                                GridPoint aim) const;
 
     Mover mover_;
+    DoorOpener doors_;
     Looter looter_;
+    Activator activator_;
+    // Who made the last Interact click: its walk is theirs.
+    enum class Clicker : std::uint8_t { None, Door, Loot, Activate };
+    Clicker clicked_by_ = Clicker::None;
     std::unordered_map<std::int32_t, Track> tracks_;
     std::int32_t focus_ = 0;
     std::int32_t logged_focus_ = 0;

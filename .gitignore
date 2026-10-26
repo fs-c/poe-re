@@ -4,3 +4,4 @@ __pycache__/
 *.log
 layouts/*.route.json
 plans/
+samples/

@@ -65,6 +65,8 @@ void Explorer::reset() {
     skipped_.clear();
     tour_.reset();
     stop_state_.clear();
+    objectives_.clear();
+    planned_.clear();
     tour_id_ = 0;
     tour_reason_.clear();
     stop_ = 0;
@@ -82,7 +84,7 @@ void Explorer::start() {
     replan_reason_ = tour_id_ == 0 ? "started" : "restarted";
     dbg("explore: %s", replan_reason_.c_str());
     tour_.reset();
-    floor_changed_ = false;
+    planned_.clear();
     stop_ = 0;
     stuck_count_ = 0;
     wiggle_until_ = {};
@@ -110,24 +112,19 @@ void Explorer::track_walk(const std::shared_ptr<const WalkMap>& walk) {
     }
     const bool resized = !walk_ || walk_->width != walk->width ||
                          walk_->height != walk->height;
-    const bool changed = resized || walk_->packed != walk->packed;
     walk_ = walk;
-    if (!changed) {
-        return;
-    }
-    cancel_job();
-    nav_.reset();
-    drop_path();
+    // A new area arrives after a reset, with no walk grid. Read again, the
+    // same area differs by a few cells at doors the game has opened, which the
+    // grid had open already: nothing is planned again for that.
     if (!resized) {
-        // Doors opened. The tour stays; legs are planned on the new floor.
-        floor_changed_ = true;
-        dbg("explore: walk grid changed (doors), keeping the tour");
         return;
     }
     // New floor. Nav grid and tour are rebuilt.
+    cancel_job();
+    nav_.reset();
+    drop_path();
     tour_.reset();
     stop_ = 0;
-    floor_changed_ = false;
     replan_reason_ = "new area layout";
     dbg("explore: %s", replan_reason_.c_str());
     coverage_.reset(walk->width, walk->height);
@@ -140,9 +137,11 @@ void Explorer::launch(GridPoint from, std::optional<GridPoint> goal) {
     job_ = std::async(
         std::launch::async,
         [walk = walk_, nav = nav_, coverage = coverage_, from, goal,
-         radius = radius_, model = model_, cancel = job_cancel_]() {
+         radius = radius_, model = model_, objectives = objectives_,
+         cancel = job_cancel_]() {
             JobResult r;
             r.nav = nav;
+            r.objectives = objectives;
             if (!r.nav) {
                 auto built = std::make_shared<NavGrid>(
                     NavGrid::build(walk->width, walk->height, &walk_open,
@@ -159,7 +158,7 @@ void Explorer::launch(GridPoint from, std::optional<GridPoint> goal) {
                 return r;
             }
             r.tour = plan_tour(*r.nav, coverage, from, radius, model,
-                               cancel.get());
+                               objectives, cancel.get());
             if (r.tour && !r.tour->stops.empty()) {
                 r.path = r.tour->legs.front();
             }
@@ -193,6 +192,7 @@ void Explorer::take_job() {
             return;
         }
         tour_ = std::move(r.tour);
+        planned_ = std::move(r.objectives);
         stop_state_.assign(tour_->stops.size(), StopState::Pending);
         stop_ = 0;
         stuck_count_ = 0;
@@ -218,10 +218,45 @@ void Explorer::take_job() {
 }
 
 bool Explorer::stop_done(const TourStop& stop) const {
+    if (stop.objective.id != 0) {
+        return std::find(objectives_.begin(), objectives_.end(), stop.objective) ==
+               objectives_.end();
+    }
     return std::all_of(stop.targets.begin(), stop.targets.end(), [&](int t) {
         return coverage_.covered(t) ||
                skipped_[static_cast<std::size_t>(t)] != 0;
     });
+}
+
+void Explorer::insert_objectives(GridPoint pos) {
+    for (const Objective& o : objectives_) {
+        if (std::find(planned_.begin(), planned_.end(), o) != planned_.end()) {
+            continue;
+        }
+        planned_.push_back(o);
+        auto& stops = tour_->stops;
+        const std::size_t i = cheapest_insertion(stops, stop_, pos, o.at);
+        const GridPoint prev = i == stop_ ? pos : stops[i - 1].at;
+        // Drawn straight until walked: the legs are planned when they come up.
+        stops.insert(stops.begin() + static_cast<std::ptrdiff_t>(i), {o.at, {}, o});
+        tour_->legs.insert(tour_->legs.begin() + static_cast<std::ptrdiff_t>(i),
+                           {prev, o.at});
+        if (i + 1 < stops.size()) {
+            tour_->legs[i + 1] = {o.at, stops[i + 1].at};
+        }
+        stop_state_.insert(stop_state_.begin() + static_cast<std::ptrdiff_t>(i),
+                           StopState::Pending);
+        dbg("explore: objective #%d at %d,%d is stop %zu/%zu", o.id, o.at.x, o.at.y,
+            i + 1, stops.size());
+        if (i == stop_) {
+            // The leg there instead of to the stop that was next.
+            if (job_.valid() && !job_tour_) {
+                cancel_job();
+            }
+            stuck_count_ = 0;
+            drop_path();
+        }
+    }
 }
 
 void Explorer::leave_stop(StopState state) {
@@ -280,9 +315,10 @@ std::optional<GridPoint> Explorer::wiggle(GridPoint pos, Clock::time_point now) 
 }
 
 void Explorer::update(int radius, const ActivitySnapshot& activity,
-                      const MoveModel& model) {
+                      const MoveModel& model, std::vector<Objective> objectives) {
     radius_ = radius;
     model_ = model;
+    objectives_ = std::move(objectives);
     if (!activity.valid || !activity.walk) {
         if (running_) {
             note_ = "walk grid unreadable";
@@ -293,6 +329,9 @@ void Explorer::update(int radius, const ActivitySnapshot& activity,
     const GridPoint pos = activity.pos;
     coverage_.stamp(pos, radius);
     take_job();
+    if (running_ && tour_) {
+        insert_objectives(pos);
+    }
     if (running_) {
         plan(pos);
     }
@@ -314,18 +353,12 @@ void Explorer::plan(GridPoint pos) {
     }
     while (stop_ < tour_->stops.size() && stop_done(tour_->stops[stop_])) {
         stop_state_[stop_] = StopState::Passed;
-        dbg("explore: stop %zu/%zu seen on the way", stop_ + 1,
-            tour_->stops.size());
+        dbg("explore: stop %zu/%zu %s", stop_ + 1, tour_->stops.size(),
+            tour_->stops[stop_].objective.id != 0 ? "no longer wanted"
+                                                   : "seen on the way");
         ++stop_;
         stuck_count_ = 0;
         drop_path();
-    }
-    if (stop_ >= tour_->stops.size() && floor_changed_) {
-        floor_changed_ = false;
-        tour_.reset();
-        replan_reason_ = "floor opened by doors";
-        dbg("explore: %s", replan_reason_.c_str());
-        return;
     }
     if (stop_ >= tour_->stops.size()) {
         done_ = true;
@@ -414,6 +447,18 @@ std::optional<GridPoint> Explorer::follow(GridPoint pos, int cap, bool carried,
     return aim;
 }
 
+std::vector<GridPoint> Explorer::ahead(float reach) const {
+    std::vector<GridPoint> out;
+    float walked = 0.0f;
+    for (std::size_t i = path_i_; i < path_.size() && walked <= reach; ++i) {
+        if (i > path_i_) {
+            walked += dist(path_[i - 1], path_[i]);
+        }
+        out.push_back(path_[i]);
+    }
+    return out;
+}
+
 ExploreSnapshot Explorer::snapshot() const {
     ExploreSnapshot s;
     s.running = running_;
@@ -437,7 +482,8 @@ ExploreSnapshot Explorer::snapshot() const {
                 }
                 ++s.stops_left;
             }
-            ExploreStop stop{tour_->stops[i].at, static_cast<int>(i) + 1, state, {}};
+            ExploreStop stop{tour_->stops[i].at, static_cast<int>(i) + 1, state,
+                             tour_->stops[i].objective.id != 0, {}};
             if (state == StopState::Pending) {
                 const auto& link = tour_->legs[i];
                 const std::size_t stride = (std::max<std::size_t>)(

@@ -125,7 +125,7 @@ Walk explore(const char* name, const Map& map, GridPoint start, int radius,
         coverage = *coverage_out;
     }
     const auto t0 = std::chrono::steady_clock::now();
-    const auto tour = plan_tour(nav, coverage, start, radius, MoveModel{});
+    const auto tour = plan_tour(nav, coverage, start, radius, MoveModel{}, {});
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now() - t0)
                         .count();
@@ -300,7 +300,7 @@ void test_island() {
     const NavGrid nav = nav_of(map);
     Coverage coverage;
     coverage.reset(map.w, map.h);
-    const auto tour = plan_tour(nav, coverage, {800, 800}, 175, MoveModel{});
+    const auto tour = plan_tour(nav, coverage, {800, 800}, 175, MoveModel{}, {});
     check(tour.has_value(), "island: planned");
     if (tour) {
         const int island = coverage.cell_of({70, 1550});
@@ -321,7 +321,7 @@ void test_resume() {
         }
     }
     const NavGrid nav = nav_of(map);
-    const auto tour = plan_tour(nav, coverage, {300, 450}, 175, MoveModel{});
+    const auto tour = plan_tour(nav, coverage, {300, 450}, 175, MoveModel{}, {});
     check(tour.has_value(), "resume: planned");
     if (!tour) {
         return;
@@ -342,7 +342,7 @@ void narrow(const char* name, const Map& map, GridPoint start, GridPoint far) {
     const NavGrid nav = nav_of(map);
     Coverage coverage;
     coverage.reset(map.w, map.h);
-    const auto tour = plan_tour(nav, coverage, start, 64, MoveModel{});
+    const auto tour = plan_tour(nav, coverage, start, 64, MoveModel{}, {});
     const auto at = static_cast<std::size_t>(coverage.cell_of(far));
     check(tour.has_value() && tour->reachable[at] != 0,
           std::string(name) + ": far room reachable");
@@ -377,10 +377,49 @@ void test_thin_wall() {
           "thin wall: no path through");
     Coverage coverage;
     coverage.reset(map.w, map.h);
-    const auto tour = plan_tour(nav, coverage, {100, 150}, 175, MoveModel{});
+    const auto tour = plan_tour(nav, coverage, {100, 150}, 175, MoveModel{}, {});
     const auto far = static_cast<std::size_t>(coverage.cell_of({500, 150}));
     check(tour.has_value() && tour->reachable[far] == 0,
           "thin wall: far half not a target");
+}
+
+void test_objectives() {
+    // An objective that can be walked to gets a stop by it, one behind a wall
+    // none.
+    Map map(600, 300);
+    map.fill(20, 20, 580, 280, true);
+    map.fill(301, 0, 302, 300, false);
+    const NavGrid nav = nav_of(map);
+    Coverage coverage;
+    coverage.reset(map.w, map.h);
+    const auto tour = plan_tour(nav, coverage, {100, 150}, 175, MoveModel{},
+                                {{7, {250, 200}}, {8, {500, 150}}});
+    int seven = 0;
+    int eight = 0;
+    bool by_it = true;
+    if (tour) {
+        for (const auto& stop : tour->stops) {
+            seven += stop.objective.id == 7;
+            eight += stop.objective.id == 8;
+            if (stop.objective.id == 7) {
+                by_it = dist(stop.at, {250, 200}) <= 8.0f && stop.targets.empty();
+            }
+        }
+    }
+    check(tour.has_value() && seven == 1 && by_it, "objectives: a stop by it");
+    check(eight == 0, "objectives: none behind a wall");
+
+    // Put in where it adds the least walking, from the current stop on.
+    std::vector<TourStop> stops(3);
+    stops[0].at = {0, 0};
+    stops[1].at = {100, 0};
+    stops[2].at = {200, 0};
+    check(cheapest_insertion(stops, 0, {-50, 0}, {150, 10}) == 2,
+          "insertion: between the stops it lies between");
+    check(cheapest_insertion(stops, 0, {-50, 0}, {300, 0}) == 3,
+          "insertion: at the end past the last");
+    check(cheapest_insertion(stops, 2, {-50, 0}, {10, 0}) == 2,
+          "insertion: never before the current stop");
 }
 
 // On noise, nodes are connected exactly when their floor is by location-cell
@@ -519,6 +558,7 @@ void test_explore_plan() {
     test_island();
     test_narrow();
     test_thin_wall();
+    test_objectives();
     for (const int percent : {40, 55, 60, 70, 85}) {
         test_exact(percent);
     }

@@ -58,6 +58,12 @@ class Mover {
     // A travel skill it cast is out, or may still come out.
     [[nodiscard]] bool travelling() const { return travel_; }
 
+    // A skill (or an Interact click) cast now is not dropped: no travel skill is
+    // out, or in its recovery, and no blink is landing.
+    [[nodiscard]] bool can_cast(std::chrono::steady_clock::time_point now) const {
+        return !travel_ && now >= cast_free_;
+    }
+
     // Toward `aim`, which is on a straight open line from `pos`.
     void go(GridPoint pos, GridPoint aim, const MoveSkills& move,
             MoveOptions opts, const SkillsSnapshot& skills, const Controls& ctl,
@@ -87,6 +93,8 @@ class Mover {
     std::chrono::steady_clock::time_point next_click_{};
     std::chrono::steady_clock::time_point next_travel_{};
     std::chrono::steady_clock::time_point next_blink_{};
+    // Casts are dropped until then (a travel skill's recovery, a blink landing).
+    std::chrono::steady_clock::time_point cast_free_{};
 
     // The travel cast that is out: when and where from it went out, where it
     // was aimed, whether its action has shown up or its end has been reached,

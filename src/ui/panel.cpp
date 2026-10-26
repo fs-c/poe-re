@@ -279,8 +279,9 @@ void auto_play_debug(const sim::FrameSnapshot& snap) {
                             explore.stops_left, explore.open_left);
         ImGui::TextDisabled("tour %d (%s)", explore.tour, explore.tour_reason.c_str());
         tooltip("The order of the stops is fixed when the tour is planned. It is "
-                "planned again only when auto-play is started or doors open new "
-                "floor. Stops seen on the way are dropped, not reordered.");
+                "planned again only when auto-play is started. Doors count as "
+                "open; they are opened on the way. Stops seen on the way are "
+                "dropped, not reordered.");
         if (explore.leg_left > 0.0f) {
             ImGui::TextDisabled("leg: %.0f cells to go · stuck %d", explore.leg_left,
                                 explore.stuck);
@@ -410,6 +411,45 @@ bool loot_section(const sim::FrameSnapshot& snap, sim::AutoPlayConfig& a) {
     return changed;
 }
 
+bool activate_section(sim::AutoPlayConfig& a) {
+    bool changed = false;
+    ImGui::TextDisabled("On the way: clicked when the route passes close by and "
+                        "no Kill target is being fought. Seek: a stop on the route. "
+                        "Stay: after the click, stayed by until it is open and its "
+                        "monsters are dead (all of them fought, whatever the rarity "
+                        "rules), or for this long at most.");
+    for (std::size_t i = 0; i < a.activate.size(); ++i) {
+        const auto kind = static_cast<MapPoiKind>(i);
+        if (!activatable(kind)) {
+            continue;
+        }
+        auto& rule = a.activate[i];
+        ImGui::PushID(static_cast<int>(i));
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+        int policy = static_cast<int>(rule.policy);
+        if (ImGui::Combo("##policy", &policy, sim::kActivatePolicyNames)) {
+            rule.policy = static_cast<sim::ActivatePolicy>(policy);
+            changed = true;
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
+        changed |= ImGui::SliderInt("##stay", &rule.stay_s, sim::kActivateStay.min,
+                                    sim::kActivateStay.max,
+                                    rule.stay_s == 0 ? "don't stay" : "stay up to %d s");
+        tooltip("How long to stay by it once clicked, fighting what it lets out. "
+                "0 clicks it and moves on.");
+        ImGui::SameLine();
+        ImGui::TextUnformatted(poi_name(kind));
+        ImGui::PopID();
+    }
+    changed |= ImGui::SliderInt("On the way range", &a.activate_range,
+                                sim::kActivateRange.min, sim::kActivateRange.max,
+                                "%d cells");
+    tooltip("How close an On the way one has to be to be clicked. Seek ones are "
+            "clicked from this close too.");
+    return changed;
+}
+
 bool auto_play_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& sim) {
     const auto& explore = snap.explore;
     if (ImGui::Button(explore.running ? "Stop (F9)" : "Explore (F9)")) {
@@ -512,6 +552,9 @@ bool auto_play_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& s
 
     if (ImGui::CollapsingHeader("Looting")) {
         changed |= loot_section(snap, a);
+    }
+    if (ImGui::CollapsingHeader("Chests and strongboxes")) {
+        changed |= activate_section(a);
     }
     ImGui::PopItemWidth();
     return changed;

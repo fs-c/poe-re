@@ -34,6 +34,7 @@ struct ExploreStop {
     GridPoint at{};
     int number = 0;  // position in the tour, from 1
     StopState state = StopState::Pending;
+    bool objective = false;
     // The planned walk from the previous stop (empty for the first).
     std::vector<GridPoint> link;
 };
@@ -55,9 +56,9 @@ struct ExploreSnapshot {
     // in its fixed walking order.
     std::vector<GridPoint> path;
     std::vector<ExploreStop> stops;
-    // The tour is planned once, and again only when the floor changes (doors) or
-    // auto-play is started. `tour` counts the plans; `tour_reason` says why the
-    // last one happened.
+    // The tour is planned once, and again only when auto-play is started or
+    // the area is new. `tour` counts the plans; `tour_reason` says why the last
+    // one happened.
     int tour = 0;
     std::string tour_reason;
     int stop_total = 0;
@@ -72,8 +73,14 @@ struct ExploreSnapshot {
     std::vector<std::uint16_t> owner;
 };
 
-// The route: a tour that sees every reachable part of the area, walked a leg
-// at a time. It plans and tracks progress; the Pilot moves the character.
+// The route: a tour that sees every reachable part of the area and goes by
+// every objective, walked a leg at a time. It plans and tracks progress; the
+// Pilot moves the character.
+//
+// An objective turning up after the tour was planned is put into the rest of
+// it where it adds the least walking. A stop for an objective that is no longer
+// wanted (opened, given up) counts as passed. Each objective gets one stop:
+// once it has been left it is up to the Pilot.
 //
 // Coverage is stamped from the player's position every tick, running or not,
 // so manual play counts. Start plans a tour over whatever is still open from
@@ -100,9 +107,10 @@ class Explorer {
     [[nodiscard]] bool running() const { return running_; }
 
     // Every tick: coverage within `radius` of the player, and planning while
-    // running. `model` prices the next leg planned.
+    // running. `model` prices the next leg planned; `objectives` are the ones
+    // wanted now.
     void update(int radius, const ActivitySnapshot& activity,
-                const MoveModel& model);
+                const MoveModel& model, std::vector<Objective> objectives);
 
     // Following the route from `pos`: the furthest leg point within `cap` on
     // a straight open line, or nothing while planning, after leaving the leg,
@@ -110,6 +118,14 @@ class Explorer {
     // which is never stuck.
     std::optional<GridPoint> follow(GridPoint pos, int cap, bool carried,
                                     std::chrono::steady_clock::time_point now);
+
+    // The Pilot does something else this tick (opening a door): standing
+    // still is not being stuck.
+    void hold() { stuck_since_ = {}; }
+
+    // The rest of the leg from the player's place on it, as far as `reach`
+    // cells of walking. Empty when there is no leg.
+    [[nodiscard]] std::vector<GridPoint> ahead(float reach) const;
 
     // The walk grid's floor, for goals off the route. Null before the first
     // plan.
@@ -122,6 +138,8 @@ class Explorer {
         std::shared_ptr<const NavGrid> nav;
         std::optional<Tour> tour;
         std::vector<GridPoint> path;
+        // The objectives the tour was planned with.
+        std::vector<Objective> objectives;
     };
 
     void track_walk(const std::shared_ptr<const WalkMap>& walk);
@@ -131,6 +149,8 @@ class Explorer {
     void take_job();
     void plan(GridPoint pos);
     [[nodiscard]] bool stop_done(const TourStop& stop) const;
+    // The wanted objectives that have had no stop yet, into the tour.
+    void insert_objectives(GridPoint pos);
     void drop_path();
     // Count a stuck and start wiggling; the stop is skipped after a few.
     void on_stuck(GridPoint pos, std::chrono::steady_clock::time_point now);
@@ -154,14 +174,15 @@ class Explorer {
     std::vector<std::uint8_t> skipped_;
     std::optional<Tour> tour_;
     std::size_t stop_ = 0;
+    std::vector<Objective> objectives_;
+    // Every objective that was given a stop (or was planned with and could
+    // not be walked to), this tour.
+    std::vector<Objective> planned_;
     std::vector<StopState> stop_state_;
     int tour_id_ = 0;
     // Why the tour is being planned, and why it was.
     std::string replan_reason_;
     std::string tour_reason_;
-    // Doors changed the floor since the tour was planned. The tour stays valid
-    // (floor only opens); what the new floor reveals is planned once it ends.
-    bool floor_changed_ = false;
 
     // Current leg, location cells, and the index of the point we are nearest.
     std::vector<GridPoint> path_;

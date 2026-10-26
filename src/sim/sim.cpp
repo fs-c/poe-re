@@ -226,7 +226,8 @@ void Sim::tick(const std::function<void()>& request_pause) {
         skills != nullptr ? movement_skills(*skills, cfg.auto_play.travel_id,
                                             cfg.auto_play.blink_id)
                           : MoveSkills{};
-    explorer_.update(cfg.auto_play.radius, snap.activity, pilot_.model(move));
+    explorer_.update(cfg.auto_play.radius, snap.activity, pilot_.model(move),
+                     pilot_.objectives(cfg.auto_play, snap.activity));
     const PilotHold hold = snap.paused          ? PilotHold::Paused
                            : manual_left_s > 0.0f ? PilotHold::Manual
                                                   : PilotHold::None;

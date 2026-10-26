@@ -19,8 +19,10 @@ namespace {
 constexpr int kStraight = 10;
 constexpr int kDiagonal = 14;
 constexpr int kWallCost = 6 * kNavBlock;
-// Location cells an endpoint may snap to reach open floor.
+// Location cells an endpoint may snap to reach open floor; an objective's
+// stop, to stand by it.
 constexpr int kSnap = 32;
+constexpr int kObjectiveSnap = 8;
 // Larger than any real walking distance, small enough to add without overflow.
 constexpr int kFar = 1 << 28;
 // straighten: path points a stretch may span, seconds per corner, and seconds
@@ -611,7 +613,9 @@ std::vector<int> order_open_path(const std::vector<int>& dist, int n,
 
 std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
                               GridPoint start, int radius,
-                              const MoveModel& model, const Cancel* cancel) {
+                              const MoveModel& model,
+                              const std::vector<Objective>& objectives,
+                              const Cancel* cancel) {
     const auto start_open = nav.nearest_open(start, kSnap);
     if (!start_open || coverage.size() == 0) {
         return std::nullopt;
@@ -723,6 +727,12 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
             need[static_cast<std::size_t>(t)] = 0;
         }
         stops.push_back(std::move(stop));
+    }
+    for (const auto& o : objectives) {
+        const auto open = nav.nearest_open(o.at, kObjectiveSnap);
+        if (open && reach[static_cast<std::size_t>(nav.node_at(*open))] != 0) {
+            stops.push_back({*open, {}, o});
+        }
     }
     if (stops.empty()) {
         return tour;
@@ -845,6 +855,26 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
         at = tour.stops.back().at;
     }
     return tour;
+}
+
+std::size_t cheapest_insertion(const std::vector<TourStop>& stops,
+                               std::size_t from, GridPoint pos, GridPoint at) {
+    std::size_t best = stops.size();
+    float best_cost = 0.0f;
+    GridPoint prev = pos;
+    for (std::size_t i = from; i <= stops.size(); ++i) {
+        const float cost = i < stops.size() ? dist(prev, at) + dist(at, stops[i].at) -
+                                                  dist(prev, stops[i].at)
+                                            : dist(prev, at);
+        if (i == from || cost < best_cost) {
+            best = i;
+            best_cost = cost;
+        }
+        if (i < stops.size()) {
+            prev = stops[i].at;
+        }
+    }
+    return best;
 }
 
 }  // namespace poe::sim

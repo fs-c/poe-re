@@ -9,9 +9,13 @@
 - A Ghidra MCP is available and **PathOfExileSteam.exe** should be loaded
     - If it's not, prompt the user to load it, don't continue otherwise (unless you really don't need it)
     - When a symbol, offset, or type is confirmed, document it in Ghidra (rename, struct, plate comment)
+    - Only some tool groups are loaded by default: `search_tools` finds the rest, `load_tool_group` loads one (`xref` for `get_xrefs_to`, `comment` for `set_plate_comment`). Don't conclude Ghidra can't do something before checking
+    - To find code: walk back from a known string with `get_xrefs_to`, or from a live object's vtable (its first 8 bytes) minus the module base plus `0x140000000`; the slots lead to its methods
+    - `run_script_inline` is off unless Ghidra was started with `GHIDRA_MCP_ALLOW_SCRIPTS=1`. If a script would help (bulk or custom analysis the normal tools can't do), ask the user to enable it and restart Ghidra; don't work around it
 - `tools/poe_mem.py` reads the running game (read-only, offsets and AOBs parsed from `offsets.hpp`): confirm findings live rather than guessing, and extend it when something is missing
     - `poe_mem.py aobs` checks every AOB against the executable on disk, without the game (after a patch)
 - Prefer unique `.text` AOB patterns to known sites over broad heap scans (for performance & robustness)
+- Never ask the user to perform timed live actions ("do X in the next 40 s while I record"). Write a script (or extend `tools/poe_mem.py`) that captures what is needed and give them its command line to run when they see fit; meanwhile work from the code and logs at hand
 - Try to *minimize* code/complexity/surprise
     - Use existing functions when possible, don't shy away from refactoring
     - It's better to fail early than to continue with dubious fallbacks/data

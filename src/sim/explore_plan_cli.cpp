@@ -161,7 +161,7 @@ int main(int argc, char** argv) {
     const auto t1 = Clock::now();
     Coverage coverage;
     coverage.reset(layout.width, layout.height);
-    const auto tour = plan_tour(nav, coverage, origin, radius, model);
+    const auto tour = plan_tour(nav, coverage, origin, radius, model, {});
     const auto t2 = Clock::now();
     if (!tour) {
         std::fprintf(stderr, "no open floor near %d,%d\n", origin.x, origin.y);

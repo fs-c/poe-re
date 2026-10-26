@@ -59,6 +59,14 @@ void fields(F& f, sim::Config& c, View& v) {
         g("Path", r.path);
         g("Rarity", r.min_rarity);
     });
+    for (std::size_t i = 0; i < a.activate.size(); ++i) {
+        char key[32];
+        std::snprintf(key, sizeof(key), "Activate%zuPolicy", i);
+        f(key, a.activate[i].policy);
+        std::snprintf(key, sizeof(key), "Activate%zuStay", i);
+        f(key, a.activate[i].stay_s);
+    }
+    f("ActivateRange", a.activate_range);
     f.list("Flask", c.flasks, [](auto& g, sim::FlaskRule& r) {
         g("Base", r.base);
         g("Mode", r.mode);
