@@ -26,16 +26,17 @@ Clock::time_point t0() {
 }
 
 // Location-cell floor: open but for a wall across x = wall_x (none when
-// negative), with a gap in it from gap_y0 to gap_y1.
+// negative), wall_w wide, with a gap in it from gap_y0 to gap_y1.
 struct Floor {
     int wall_x = -1;
     int gap_y0 = 0;
     int gap_y1 = 0;
+    int wall_w = 1;
 };
 
 bool floor_open(const void* ctx, int x, int y) {
     const auto* f = static_cast<const Floor*>(ctx);
-    return x != f->wall_x || (y >= f->gap_y0 && y < f->gap_y1);
+    return x < f->wall_x || x >= f->wall_x + f->wall_w || (y >= f->gap_y0 && y < f->gap_y1);
 }
 
 std::shared_ptr<const NavGrid> make_nav(int w, int h, const Floor& floor = {}) {
@@ -201,6 +202,34 @@ void test_distance_field() {
     check(on && *on <= 8.0f, "detour: none on the route");
     check(off && std::abs(*off - 18.9f) <= 4.0f, "detour: there and back");
     check(w.detour({100, 60}, 40.0f) < off, "detour: less to get within reach");
+
+    // Steps: never further than a click goes, never a step that stays put.
+    const auto far = w.step_to({190, 20});
+    check(far && std::abs(dist(*far, {20, 20}) - static_cast<float>(kAimCap)) <= 1.5f &&
+              far->y == 20,
+          "step: a far goal on a straight line, kAimCap of the way");
+    const Floor thick{100, 150, 170, 4};
+    const auto pinned_nav = make_nav(200, 200, thick);
+    DistanceField pinned_field;
+    pinned_field.build(pinned_nav, {101, 100}, 400.0f);
+    const World pinned{cfg, act, *pinned_nav, t0(), {101, 100}, pinned_field, ahead, MoveModel{}};
+    const auto out = pinned.step_to({40, 100});
+    check(out && dist(*out, {101, 100}) >= 8.0f, "step: off a wall the player stands in");
+}
+
+void test_stall() {
+    StallWatch s;
+    auto t = t0();
+    const TaskKey chest{TaskKind::Activate, 5, {10, 10}};
+    check(!s.tick(chest, true, {0, 0}, t), "stall: first move");
+    check(!s.tick(chest, true, {1, 0}, t + milliseconds(300)), "stall: not yet");
+    check(s.tick(chest, true, {2, 0}, t + milliseconds(700)), "stall: moves that go nowhere");
+    t += milliseconds(1000);
+    check(!s.tick(chest, true, {0, 0}, t), "stall: watched again");
+    check(!s.tick(chest, true, {10, 0}, t + milliseconds(700)), "stall: not while moving");
+    check(!s.tick(chest, false, {10, 0}, t + milliseconds(1400)) &&
+              !s.tick(chest, true, {10, 0}, t + milliseconds(1500)),
+          "stall: anything but a move starts over");
 }
 
 // ---- Combat ------------------------------------------------------------------
@@ -228,15 +257,9 @@ void test_combat() {
     p.act.pos = p.pos;
     p.act.monsters = {monster(1, {60, 20}, kRarityNormal), monster(2, {70, 20}, kRarityMagic),
                       monster(3, {200, 20}, kRarityRare)};
-    Combat c;
-    const auto propose = [&](bool with_attack) {
-        c.observe(p.act, nullptr, 3.0f, p.memory, p.t, {});
-        World w = p.world();
-        w.attack = with_attack ? &attack : nullptr;
-        std::vector<Task> tasks;
-        const bool fighting = c.propose(w, p.memory, tasks);
-        return std::make_pair(tasks, fighting);
-    };
+    LifeSnapshot life;
+    life.life.max = 1000;
+    life.life.current = 1000;
     const auto find = [](const std::vector<Task>& tasks, std::int32_t id) -> const Task* {
         for (const auto& t : tasks) {
             if (t.key.id == id) {
@@ -245,57 +268,274 @@ void test_combat() {
         }
         return nullptr;
     };
-    auto [tasks, fighting] = propose(true);
-    check(find(tasks, 1) == nullptr, "combat: an ignored one is no task");
-    check(find(tasks, 2) != nullptr && find(tasks, 2)->worth == 3.0f && fighting,
-          "combat: a Kill one, worth its rule");
-    check(find(tasks, 3) == nullptr, "combat: an On the way one out of range is none");
-    p.act.monsters[2].at = {80, 20};
-    std::tie(tasks, fighting) = propose(true);
-    check(find(tasks, 3) != nullptr, "combat: an On the way one in range is one attack");
-    std::tie(tasks, fighting) = propose(false);
-    check(find(tasks, 3) == nullptr, "combat: no attack, no On the way one");
-
-    // The attack goes out; once it has taken longer than it is worth it is given up.
-    std::tie(tasks, fighting) = propose(true);
-    World w = p.world();
-    w.attack = &attack;
-    const Intent hit = c.run(w, *find(tasks, 2), p.memory);
-    check(hit.what == Intent::Do::Cast && hit.skill == &attack, "combat: attacks in range");
-    p.t += milliseconds(3100);
-    std::tie(tasks, fighting) = propose(true);
-    check(find(tasks, 2) != nullptr && find(tasks, 2)->why_not != nullptr,
-          "combat: given up once it took longer than it is worth");
-
-    // Every monster near the POI stayed by is fought.
-    Combat guard;
-    p.act.monsters = {monster(4, {60, 20}, kRarityNormal)};
-    guard.observe(p.act, nullptr, 3.0f, p.memory, p.t, {});
-    World gw = p.world();
-    gw.guard = GridPoint{50, 20};
-    std::vector<Task> guarded;
-    guard.propose(gw, p.memory, guarded);
-    check(find(guarded, 4) != nullptr, "combat: a normal one by the guarded POI");
-
-    // Leaving: from danger_leave until the damage is down to danger_space.
-    Combat hurt;
-    LifeSnapshot life;
-    life.life.max = 1000;
-    life.life.current = 1000;
-    std::vector<Task> leave;
-    const auto tick = [&](int current, Clock::time_point at) {
-        life.life.current = current;
-        hurt.observe(p.act, &life, 3.0f, p.memory, at, {});
-        leave.clear();
-        World lw = p.world();
-        lw.now = at;
-        hurt.propose(lw, p.memory, leave);
-        return !leave.empty() && leave[0].key.kind == TaskKind::Leave;
+    // One tick: observe, then the tasks. `life` as set.
+    const auto tick = [&](Combat& c, bool with_attack = true,
+                          std::optional<GridPoint> guard = std::nullopt) {
+        p.act.pos = p.pos;
+        c.observe(p.cfg, p.act, &life, p.nav.get(), p.memory, p.t, {});
+        World w = p.world();
+        w.attack = with_attack ? &attack : nullptr;
+        w.careful = c.careful();
+        w.guard = guard;
+        std::vector<Task> tasks;
+        const bool fighting = c.propose(w, p.memory, tasks);
+        return std::make_pair(tasks, fighting);
     };
-    check(!tick(1000, p.t), "leave: not while unhurt");
-    check(tick(400, p.t + milliseconds(100)), "leave: at danger_leave");
-    check(tick(400, p.t + milliseconds(1500)), "leave: until the damage is down");
-    check(!tick(400, p.t + milliseconds(2300)), "leave: over once it is");
+    const auto run = [&](Combat& c, const Task& task) {
+        World w = p.world();
+        w.attack = &attack;
+        w.careful = c.careful();
+        return c.run(w, task, p.memory);
+    };
+
+    {
+        Combat c;
+        auto [tasks, fighting] = tick(c);
+        check(find(tasks, 1) == nullptr, "combat: an ignored one is no task");
+        check(find(tasks, 2) != nullptr && find(tasks, 2)->worth == 3.0f && fighting,
+              "combat: a Kill one, worth its rule");
+        check(find(tasks, 3) == nullptr, "combat: an On the way one out of range is none");
+        p.act.monsters[2].at = {80, 20};
+        std::tie(tasks, fighting) = tick(c);
+        check(find(tasks, 3) != nullptr, "combat: an On the way one in range is one attack");
+        std::tie(tasks, fighting) = tick(c, false);
+        check(find(tasks, 3) == nullptr, "combat: no attack, no On the way one");
+
+        // The attack goes out; once it has taken longer than it is worth it is
+        // given up.
+        std::tie(tasks, fighting) = tick(c);
+        const Intent hit = run(c, *find(tasks, 2));
+        check(hit.what == Intent::Do::Cast && hit.skill == &attack, "combat: attacks in range");
+        p.t += milliseconds(3100);
+        std::tie(tasks, fighting) = tick(c);
+        check(find(tasks, 2) != nullptr && find(tasks, 2)->why_not != nullptr,
+              "combat: given up once it took longer than it is worth");
+
+        // Given up, or ignored by the rules: still hit back while it hits.
+        life.life.current = 950;
+        p.t += milliseconds(100);
+        std::tie(tasks, fighting) = tick(c);
+        check(find(tasks, 2) != nullptr && find(tasks, 2)->why_not == nullptr,
+              "self-defence: a given up one that hits");
+        check(find(tasks, 1) != nullptr && find(tasks, 1)->why_not == nullptr,
+              "self-defence: an ignored one in range");
+        p.t += milliseconds(2000);
+        std::tie(tasks, fighting) = tick(c);
+        check(find(tasks, 1) == nullptr, "self-defence: over once nothing hits");
+
+        // By the POI stayed by: every one, the given up one too, without limit.
+        std::tie(tasks, fighting) = tick(c, true, GridPoint{60, 20});
+        check(find(tasks, 1) != nullptr && find(tasks, 1)->why_not == nullptr &&
+                  find(tasks, 2) != nullptr && find(tasks, 2)->why_not == nullptr &&
+                  find(tasks, 2)->worth >= 100.0f,
+              "guard: every monster by it, given up or not, without limit");
+        p.t += milliseconds(30000);
+        std::tie(tasks, fighting) = tick(c, true, GridPoint{60, 20});
+        check(find(tasks, 2) != nullptr && find(tasks, 2)->why_not == nullptr,
+              "guard: never given up");
+    }
+    {
+        // Stances: flee below flee_health until recover_health with nothing
+        // coming in; careful below careful_health.
+        Combat c;
+        life.life.current = 1000;
+        p.act.monsters = {monster(5, {150, 20}, kRarityMagic)};
+        auto [tasks, fighting] = tick(c);
+        check(!c.careful() && (tasks.empty() || tasks[0].key.kind != TaskKind::Leave),
+              "stance: at ease at full health");
+        life.life.current = 690;
+        p.t += milliseconds(1500);
+        std::tie(tasks, fighting) = tick(c);
+        p.t += milliseconds(1500);
+        std::tie(tasks, fighting) = tick(c);
+        check(c.careful() && tasks[0].key.kind != TaskKind::Leave,
+              "stance: careful below careful_health");
+        check(find(tasks, 5) != nullptr && find(tasks, 5)->why_not != nullptr,
+              "careful: no new fight with one out of range");
+        life.life.current = 350;
+        p.t += milliseconds(100);
+        std::tie(tasks, fighting) = tick(c);
+        check(tasks[0].key.kind == TaskKind::Leave && tasks[0].tier == Tier::Safety,
+              "stance: flee below flee_health");
+        life.life.current = 600;
+        p.t += milliseconds(1500);
+        std::tie(tasks, fighting) = tick(c);
+        check(tasks[0].key.kind == TaskKind::Leave, "stance: still fleeing short of recover");
+        life.life.current = 750;
+        p.t += milliseconds(1500);
+        std::tie(tasks, fighting) = tick(c);
+        check(tasks.empty() || tasks[0].key.kind != TaskKind::Leave,
+              "stance: done fleeing back at recover_health");
+
+        // Damage that would empty health within 2s flees at any health.
+        Combat d;
+        life.life.current = 1000;
+        tick(d);
+        life.life.current = 600;
+        p.t += milliseconds(100);
+        std::tie(tasks, fighting) = tick(d);
+        check(tasks[0].key.kind == TaskKind::Leave, "stance: flee from a burst");
+    }
+    {
+        // Gliding: the attack, no move until it shows, then a step away from
+        // it (in range) while it swings and after; the next attack glide_s
+        // after the swing ends.
+        Combat c;
+        p.cfg.glide_s = 0.35f;
+        life.life.current = 1000;
+        p.pos = {100, 100};
+        p.act.monsters = {monster(6, {110, 100}, kRarityMagic)};
+        auto [tasks, fighting] = tick(c);
+        Intent in = run(c, *find(tasks, 6));
+        check(in.what == Intent::Do::Cast, "glide: attacks first");
+        SkillsSnapshot sk;
+        check(c.swinging(sk, p.t) && !c.can_move(), "glide: no move before the attack shows");
+        sk.current_action = 1;
+        sk.using_skill = true;
+        p.t += milliseconds(50);
+        check(c.swinging(sk, p.t) && c.can_move(), "glide: moves once the attack shows");
+        std::tie(tasks, fighting) = tick(c);
+        in = run(c, *find(tasks, 6));
+        check(in.what == Intent::Do::Move && in.at.x < 100 && !in.move.travel,
+              "glide: steps away from it while it swings");
+        sk = SkillsSnapshot{};
+        p.t += milliseconds(250);
+        check(!c.swinging(sk, p.t), "glide: the swing ends with the hit");
+        std::tie(tasks, fighting) = tick(c);
+        in = run(c, *find(tasks, 6));
+        check(in.what == Intent::Do::Move, "glide: on the move right after the hit");
+        p.t += milliseconds(400);
+        std::tie(tasks, fighting) = tick(c);
+        in = run(c, *find(tasks, 6));
+        check(in.what == Intent::Do::Cast, "glide: the next attack glide_s after the hit");
+        p.pos = {20, 20};
+    }
+    {
+        // A crowd is no worry until it shows it is one: at ease among them,
+        // errands by them are no risk. Once hurt, careful (a while after
+        // too), and an errand into them is a risk.
+        Combat c;
+        life.life.current = 1000;
+        p.pos = {100, 100};
+        p.act.monsters = {};
+        for (int i = 0; i < 5; ++i) {
+            p.act.monsters.push_back(monster(10 + i, {108, 96 + 2 * i}, kRarityNormal));
+        }
+        auto [tasks, fighting] = tick(c);
+        check(!c.careful() && (tasks.empty() || tasks[0].key.kind != TaskKind::Leave),
+              "crowd: at ease while they do nothing");
+        Task near = make_task(TaskKind::Activate, 1, 5.0f, 1.0f);
+        near.at = {108, 100};
+        Task far = make_task(TaskKind::Activate, 2, 5.0f, 1.0f);
+        far.at = {100, 180};
+        check(c.errand_risk(p.act, near) == c.errand_risk(p.act, far),
+              "crowd: an errand by them no risk while at ease");
+        life.life.current = 650;
+        p.t += milliseconds(100);
+        tick(c);
+        check(c.careful(), "crowd: careful once hurt");
+        check(c.errand_risk(p.act, near) > c.errand_risk(p.act, far) + 5.0f,
+              "crowd: then an errand into them is a risk");
+        life.life.current = 1000;
+        p.act.monsters = {};
+        p.t += milliseconds(1000);
+        tick(c);
+        check(c.careful(), "crowd: still careful a moment after");
+        p.t += milliseconds(2600);
+        tick(c);
+        check(!c.careful(), "crowd: at ease once it has passed");
+        p.pos = {20, 20};
+    }
+    {
+        // Walking: round a body in the way, not into it.
+        p.act.monsters = {monster(50, {110, 100}, kRarityNormal)};
+        const GridPoint at = sidestep(p.act, *nav, {100, 100}, {180, 100});
+        check(at.y != 100 && at.x > 100, "sidestep: round one in the way");
+        check(sidestep(p.act, *nav, {100, 100}, {100, 180}) == GridPoint{100, 180},
+              "sidestep: straight on when the way is clear");
+    }
+    {
+        // One monster on top of the player, by a wall: no crowd, not pinned;
+        // it glides off instead.
+        const auto walled = make_nav(400, 200, Floor{104, 0, 0, 10});
+        Play q(walled);
+        q.cfg = p.cfg;
+        q.pos = {100, 100};
+        q.act.pos = q.pos;
+        q.act.monsters = {monster(40, {102, 104}, kRarityUnique)};
+        Combat c;
+        c.observe(q.cfg, q.act, &life, q.nav.get(), q.memory, q.t, {});
+        World w = q.world();
+        w.attack = &attack;
+        std::vector<Task> tasks;
+        c.propose(w, q.memory, tasks);
+        check(!tasks.empty() && tasks[0].key.kind != TaskKind::Leave,
+              "pinned: not by one monster, wall or not");
+    }
+    {
+        // Monsters all round: no flight while they do nothing; once they hit,
+        // fleeing (at any health). With no gap it fights its way out; with one
+        // it goes through it.
+        Combat c;
+        life.life.current = 1000;
+        p.pos = {100, 100};
+        p.act.monsters = {};
+        for (int i = 0; i < 8; ++i) {
+            const float a = 6.2831853f * static_cast<float>(i) / 8.0f;
+            p.act.monsters.push_back(
+                monster(30 + i,
+                        {100 + static_cast<int>(std::lround(std::cos(a) * 6.0f)),
+                         100 + static_cast<int>(std::lround(std::sin(a) * 6.0f))},
+                        kRarityNormal));
+        }
+        auto [tasks, fighting] = tick(c);
+        check(tasks.empty() || tasks[0].key.kind != TaskKind::Leave,
+              "pinned: no flight while they do nothing");
+        life.life.current = 900;
+        p.t += milliseconds(100);
+        std::tie(tasks, fighting) = tick(c);
+        check(!tasks.empty() && tasks[0].key.kind == TaskKind::Leave,
+              "pinned: flees once they hit, at any health");
+        Intent in = run(c, tasks[0]);
+        check(in.what == Intent::Do::Cast && in.mode == PilotMode::Leave,
+              "pinned: no gap, fights its way out");
+        // Those to the west gone: out that way.
+        std::vector<Monster> east;
+        for (const auto& m : p.act.monsters) {
+            if (m.at.x >= 100) {
+                east.push_back(m);
+            }
+        }
+        p.act.monsters = east;
+        Combat d;
+        std::tie(tasks, fighting) = tick(d);
+        life.life.current = 300;
+        p.t += milliseconds(100);
+        std::tie(tasks, fighting) = tick(d);
+        in = run(d, tasks[0]);
+        check(in.what == Intent::Do::Move && in.mode == PilotMode::Leave && in.at.x < 100,
+              "flee: through the gap");
+        p.pos = {20, 20};
+    }
+    {
+        // Fleeing goes back the way it came.
+        Combat c;
+        life.life.current = 1000;
+        p.act.monsters = {};
+        for (int x = 20; x <= 200; x += 10) {
+            p.pos = {x, 100};
+            p.t += milliseconds(200);
+            tick(c);
+        }
+        p.act.monsters = {monster(7, {225, 100}, kRarityMagic), monster(8, {215, 120}, kRarityMagic)};
+        life.life.current = 300;
+        p.t += milliseconds(100);
+        auto [tasks, fighting] = tick(c);
+        const Intent in = run(c, tasks[0]);
+        check(in.what == Intent::Do::Move && in.mode == PilotMode::Leave && in.at.x < 200,
+              "flee: back along the trail, away from them");
+        p.pos = {20, 20};
+    }
 }
 
 // ---- Looter ------------------------------------------------------------------
@@ -318,13 +558,16 @@ struct LootRun {
         p.act.ground_items.push_back(scroll);
     }
 
-    // The click, the walk taken to be over, then the judgement.
+    // The click, the walk (ending at `player_at`) taken to be over, then the
+    // judgement.
     bool round(GridPoint player_at) {
         using namespace std::chrono_literals;
         p.pos = {0, 0};
         const bool clicked = clicks(p.step(looter), 7);
         p.t += 160ms;
         p.pos = player_at;
+        p.step(looter);
+        p.t += 160ms;
         p.step(looter);
         p.t += 640ms;
         return clicked;
@@ -348,6 +591,21 @@ void test_looter() {
               "looter: one failure goes on");
         run.round({58, 0});
         check(run.looter.stopped(), "looter: two failures stop it");
+    }
+    {
+        // A walk that does not show as Interact is still on while the player
+        // gets closer.
+        LootRun run;
+        check(clicks(run.p.step(run.looter), 7), "looter walk: clicked");
+        for (int i = 0; i < 30; ++i) {
+            run.p.t += milliseconds(33);
+            run.p.pos.x += 2;
+            run.p.step(run.looter);
+        }
+        check(run.looter.walking(), "looter walk: on while getting closer");
+        run.p.t += milliseconds(200);
+        run.p.step(run.looter);
+        check(!run.looter.walking(), "looter walk: over once it stops");
     }
     {
         // Far off, worth less than the detour: not gone for.
@@ -376,10 +634,43 @@ void test_activate() {
     const auto stay_s = [&](MapPoiKind kind) -> int& {
         return cfg.activate[static_cast<std::size_t>(kind)].stay_s;
     };
-    const auto tick = [&](Activator& a, bool fighting = false, bool busy = false) {
+    // One tick as the Pilot runs it: the Activator's own tasks (a stay), the
+    // route's step (standing in for the tour: to the nearest objective, else
+    // exploring), a fight while `fighting`; what the winner did.
+    const auto tick = [&](Activator& a, bool fighting = false,
+                          bool busy = false) -> std::pair<TaskKey, Intent> {
         p.fighting = fighting;
         p.interacting = busy;
-        return p.step(a);
+        const World w = p.world();
+        std::vector<Task> tasks;
+        a.propose(w, p.memory, tasks);
+        Task route = explore_task();
+        const auto objectives = a.objectives(cfg, p.act, p.memory);
+        const auto nearest = std::min_element(
+            objectives.begin(), objectives.end(), [&](const Objective& x, const Objective& y) {
+                return dist(p.pos, x.at) < dist(p.pos, y.at);
+            });
+        if (nearest != objectives.end()) {
+            if (auto step = a.step(w, *nearest)) {
+                route = std::move(*step);
+                route.worth = 1.0f;
+                route.cost_s = 1.0f;
+            }
+        }
+        tasks.push_back(std::move(route));
+        if (fighting) {
+            tasks.push_back(make_task(TaskKind::Kill, 99, 1.5f, 1.0f));
+        }
+        const auto d = p.arbiter.choose(std::move(tasks), Lock::Free, p.t);
+        const Task& task = d.tasks[static_cast<std::size_t>(d.chosen)];
+        if (task.key.kind == TaskKind::Explore || task.key.kind == TaskKind::Kill) {
+            return {task.key, Intent{}};
+        }
+        return {task.key, a.run(w, task, p.memory)};
+    };
+    // Left: neither stayed by nor clicked.
+    const auto left = [](const std::pair<TaskKey, Intent>& step) {
+        return step.first.kind != TaskKind::Guard && step.second.what != Intent::Do::Interact;
     };
     // The walk there, then ticks until the click has had its time to show;
     // what the last of them did. The state the click changes is set before.
@@ -416,30 +707,38 @@ void test_activate() {
     {
         Activator a;
         p.act.pois = {chest_poi(1, MapPoiKind::Chest, 6)};
-        check(exploring(tick(a)), "activate: nothing while every kind is off");
-        policy(MapPoiKind::Chest) = ActivatePolicy::OnTheWay;
-        // The nearest of the kinds that are on; a spent, unclickable or far one
-        // never.
+        check(exploring(tick(a)) && a.objectives(cfg, p.act, p.memory).empty(),
+              "activate: nothing while every kind is off");
+        policy(MapPoiKind::Chest) = ActivatePolicy::On;
+        // Every one of a kind that is on, unopened and clickable is an
+        // objective, worth what its kind says; the route decides. None is a
+        // task of the Activator's own.
         p.act.pois = {chest_poi(1, MapPoiKind::Chest, 7), chest_poi(2, MapPoiKind::Chest, 4),
                       chest_poi(3, MapPoiKind::Strongbox, 1), chest_poi(4, MapPoiKind::Chest, 2),
                       chest_poi(5, MapPoiKind::Chest, 3), chest_poi(6, MapPoiKind::Chest, 40)};
         p.act.pois[3].opened = true;
         p.act.pois[4].targetable = false;
-        check(exploring(tick(a, true)), "activate: nothing while a monster is fought");
+        const auto objectives = a.objectives(cfg, p.act, p.memory);
+        check(objectives.size() == 3 && objectives[0].worth == 1.0f,
+              "activate: the wanted ones are the route's objectives");
+        std::vector<Task> own;
+        a.propose(p.world(), p.memory, own);
+        check(own.empty(), "activate: no detours of its own");
+        check(!clicks(tick(a, true), 2), "activate: nothing while a monster is fought");
         p.t += milliseconds(400);
         auto step = tick(a);
-        check(clicks(step, 2), "activate: the nearest chest that is on and unopened");
-        check(a.objectives(cfg, p.act, p.memory).empty(),
-              "activate: On the way ones are no objectives");
+        check(clicks(step, 2), "activate: the route's step clicked once there");
 
-        // It opens: not clicked again, the next one is; the far one never.
+        // It opens: not clicked again, the next one is; a far one is the
+        // route's to get to.
         p.act.pois[1].opened = true;
         p.act.pois[1].targetable = false;
         step = settle(a);
         check(clicks(step, 1), "activate: on to the next after an opened one");
         p.act.pois[0].opened = true;
         step = settle(a);
-        check(exploring(step), "activate: not one worth less than the walk");
+        check(step.first.id == 6 && step.second.what == Intent::Do::Route,
+              "activate: a far one, the route leads there");
     }
     {
         // Not through a wall.
@@ -448,7 +747,11 @@ void test_activate() {
         walled.cfg = cfg;
         walled.act.pois = {chest_poi(1, MapPoiKind::Chest, 15)};
         Activator a;
-        check(exploring(walled.step(a)), "activate: not through a wall");
+        const World w = walled.world();
+        const auto objectives = a.objectives(cfg, walled.act, walled.memory);
+        const auto step = a.step(w, objectives.at(0));
+        check(step && a.run(w, *step, walled.memory).what != Intent::Do::Interact,
+              "activate: not through a wall");
     }
     {
         // A click that changes nothing is tried kMaxFailures times, then left.
@@ -509,12 +812,12 @@ void test_activate() {
         check(clicks(tick(a), 1), "area: the same id elsewhere is a new chest");
     }
     {
-        // A Seek strongbox is an objective until clicked; then it is stayed by
+        // A strongbox is an objective until clicked; then it is stayed by
         // (and guarded) through its fight until it is open and nothing has
         // been fought for a while. Nothing else is clicked meanwhile.
         fresh();
         Activator a;
-        policy(MapPoiKind::Strongbox) = ActivatePolicy::Seek;
+        policy(MapPoiKind::Strongbox) = ActivatePolicy::On;
         p.act.pois = {chest_poi(1, MapPoiKind::Strongbox, 6),
                       chest_poi(2, MapPoiKind::Strongbox, 120)};
         auto objectives = a.objectives(cfg, p.act, p.memory);
@@ -542,7 +845,7 @@ void test_activate() {
         // again, not before the fight is over.
         fresh();
         Activator a;
-        policy(MapPoiKind::Deepwater) = ActivatePolicy::Seek;
+        policy(MapPoiKind::Deepwater) = ActivatePolicy::On;
         p.act.pois = {chest_poi(1, MapPoiKind::Deepwater, 6)};
         p.act.pois[0].encounter = true;
         check(clicks(tick(a), 1), "cursed: first click");
@@ -559,7 +862,7 @@ void test_activate() {
         // targetable.
         fresh();
         Activator a;
-        policy(MapPoiKind::Shrine) = ActivatePolicy::OnTheWay;
+        policy(MapPoiKind::Shrine) = ActivatePolicy::On;
         p.act.pois = {chest_poi(1, MapPoiKind::Shrine, 6)};
         check(clicks(tick(a), 1), "shrine: clicked");
         p.act.pois[0].targetable = false;
@@ -570,7 +873,7 @@ void test_activate() {
         // then it is stayed by for the monsters it lets out.
         fresh();
         Activator a;
-        policy(MapPoiKind::Essence) = ActivatePolicy::Seek;
+        policy(MapPoiKind::Essence) = ActivatePolicy::On;
         p.act.pois = {chest_poi(1, MapPoiKind::Essence, 6)};
         p.act.pois[0].progress = 1;
         check(clicks(tick(a), 1), "essence: first click");
@@ -588,7 +891,7 @@ void test_activate() {
         // Staying ends after a while, whatever.
         fresh();
         Activator a;
-        policy(MapPoiKind::Heist) = ActivatePolicy::Seek;
+        policy(MapPoiKind::Heist) = ActivatePolicy::On;
         p.act.pois = {chest_poi(1, MapPoiKind::Heist, 6)};
         p.act.pois[0].encounter = true;
         check(clicks(tick(a), 1), "stay: clicked");
@@ -596,7 +899,7 @@ void test_activate() {
         settle(a);
         check(run(a, 59000, true).first.kind == TaskKind::Guard,
               "stay: stayed by for most of a minute");
-        check(exploring(run(a, 2000, true)) && a.objectives(cfg, p.act, p.memory).empty(),
+        check(left(run(a, 2000, true)) && a.objectives(cfg, p.act, p.memory).empty(),
               "stay: left, and not an objective again");
     }
     {
@@ -639,7 +942,7 @@ void test_activate() {
         p.act.pois[0].encounter = false;
         settle(a);
         check(run(a, 8000, true).first.kind == TaskKind::Guard, "stay 10s: stayed by");
-        check(exploring(run(a, 2000, true)), "stay 10s: left");
+        check(left(run(a, 2000, true)), "stay 10s: left");
         stay_s(MapPoiKind::Heist) = 60;
     }
     {
@@ -662,6 +965,7 @@ void test_activate() {
 void test_decide() {
     test_arbiter();
     test_distance_field();
+    test_stall();
     test_combat();
     test_looter();
     test_activate();

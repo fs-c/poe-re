@@ -11,26 +11,60 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-// Fractions of the attack range. A focus is attacked within kInRange. Staying
-// keeps between the low mark (kStayLo, kStayLoSpaced while taking damage) and
-// kStayHi. A Kill focus that is not ahead holds the Pilot once it is further
-// than kKeepUp. Fighting: a Kill target within kLeash.
+// Fractions of the attack range. A focus is attacked within kInRange. Gliding
+// keeps between the low mark (kStayLo, kStayLoCareful when careful) and
+// kStayHi. Fighting: a Kill target within kLeash.
 constexpr float kInRange = 1.1f;
 constexpr float kLeash = 2.0f;
 constexpr float kStayHi = 0.9f;
-constexpr float kStayLo = 0.3f;
-constexpr float kStayLoSpaced = 0.7f;
-constexpr float kKeepUp = 0.7f;
-// Strafing between attacks: only when the next attack is at least this far
-// off; radians per step.
-constexpr float kStrafeMin = 0.12f;
-constexpr float kStrafeStepMin = 0.15f;
-constexpr float kStrafeStepMax = 0.6f;
-// Leaving: how far away to look for a spot, in how many directions.
+constexpr float kStayLo = 0.5f;
+constexpr float kStayLoCareful = 0.7f;
+// Gliding between attacks: steps this long, in kFleeDirs directions; keeping
+// on the way it went is worth this much crowd.
+constexpr float kGlideStep = 20.0f;
+constexpr float kGlideKeep = 0.3f;
+// Crowding (see crowd): a monster counts 1 at the spot, 0 from kCrowdReach
+// cells. Monsters are no worry until they show they are one (careful):
+// careful lasts kCarefulHold past what made it careful. Then an errand risks
+// kCrowdRisk per crowd at its spot.
+constexpr float kCrowdReach = 30.0f;
+constexpr auto kCarefulHold = std::chrono::milliseconds(2500);
+constexpr float kCrowdRisk = 5.0f;
+// Ways out: straight lines kExit cells long; a monster within kBody cells of
+// one (past the player) is in the way. Pinned: careful, in a crowd
+// (kCrowdPinned), with kPinned of the ways out that are not into walls in
+// someone's way; still pinned while fleeing down to kUnpinned. Walking the
+// route turns up to kSidestepDirs directions either way round a body, on a
+// step at most kSidestep long.
+constexpr float kExit = 16.0f;
+constexpr float kBody = 3.0f;
+constexpr float kPinned = 0.5f;
+constexpr float kUnpinned = 0.25f;
+constexpr float kCrowdPinned = 2.5f;
+constexpr int kSidestepDirs = 4;
+constexpr float kSidestep = 32.0f;
+// Incoming damage is averaged over this long.
+constexpr auto kDangerWindow = std::chrono::milliseconds(1000);
+// Fleeing: when the damage coming in would empty health within kFleeTte
+// seconds; over once nothing has hit for kFleeQuiet (and health is above the
+// flee mark), or health is back with less than kCalm coming in.
+constexpr float kFleeTte = 2.0f;
+constexpr auto kFleeQuiet = std::chrono::seconds(4);
+constexpr float kCalm = 0.01f;
+// Being hit: damage taken within this long.
+constexpr auto kHurt = std::chrono::milliseconds(1500);
+// Where to flee to: trail points within this walk, spots this far out in so
+// many directions. Going back along the trail is worth up to kTrailBonus
+// crowd.
+constexpr float kFleeTrail = 150.0f;
 constexpr float kFleeDist = 60.0f;
 constexpr int kFleeDirs = 16;
-// Incoming damage is averaged over this long.
-constexpr auto kDangerWindow = std::chrono::milliseconds(2000);
+constexpr float kTrailBonus = 1.0f;
+// The trail: a point every kTrailStep cells walked, kTrailLen of them; a jump
+// further than kTrailJump (a new area, a portal) starts it again.
+constexpr float kTrailStep = 8.0f;
+constexpr std::size_t kTrailLen = 80;
+constexpr float kTrailJump = 100.0f;
 // A track not seen for this long is gone; killed when it was hit and was
 // this close (fraction of kScanRange), which is no walking out of range.
 constexpr auto kTrackForget = std::chrono::milliseconds(500);
@@ -48,9 +82,10 @@ constexpr auto kAttackStartGrace = std::chrono::milliseconds(250);
 // that is never destroyed cannot hold the Pilot.
 constexpr auto kAttackHoldMax = std::chrono::milliseconds(2000);
 constexpr float kLearn = 0.3f;
-// Worth of a monster with no limit, of one attack on the way and what it
-// takes, and a kill time guessed before anything is known.
-constexpr float kUnlimited = 1000.0f;
+// Worth of a monster with no limit (never given up; worth a lot, but not so
+// much that an errand right there waits for it), of one attack on the way and
+// what it takes, and a kill time guessed before anything is known.
+constexpr float kUnlimited = 100.0f;
 constexpr float kSwingWorth = 1.0f;
 constexpr float kSwingCost = 0.3f;
 constexpr float kGuessKill = 1.5f;
@@ -86,6 +121,35 @@ bool reachable(const NavGrid& nav, GridPoint pos, GridPoint p) {
     return nav.open(p) && nav.line_open(pos, p);
 }
 
+// The first kExit cells from `from` toward `to` have no monster's body in
+// them (one behind or beside the player is not in the way).
+bool way_clear(const ActivitySnapshot& activity, GridPoint from, GridPoint to) {
+    const float dx = static_cast<float>(to.x - from.x);
+    const float dy = static_cast<float>(to.y - from.y);
+    const float len = std::sqrt(dx * dx + dy * dy);
+    if (len < 1.0f) {
+        return true;
+    }
+    const float ux = dx / len;
+    const float uy = dy / len;
+    const float reach = (std::min)(len, kExit);
+    for (const auto& m : activity.monsters) {
+        const float mx = static_cast<float>(m.at.x - from.x);
+        const float my = static_cast<float>(m.at.y - from.y);
+        const float along = mx * ux + my * uy;
+        if (along > 0.0f && along <= reach + kBody && std::abs(mx * uy - my * ux) <= kBody) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// A unit step in direction i of kFleeDirs, `r` long.
+GridPoint around_at(GridPoint from, int i, float r) {
+    const float a = 6.2831853f * static_cast<float>(i) / kFleeDirs;
+    return offset(from, std::cos(a) * r, std::sin(a) * r);
+}
+
 TaskKey kill_key(std::int32_t id) {
     return {TaskKind::Kill, id, {}};
 }
@@ -96,6 +160,36 @@ Clock::time_point first_hit(const EntityMemory& memory, std::int32_t id) {
 }
 
 }  // namespace
+
+float crowd(const ActivitySnapshot& activity, GridPoint p) {
+    float c = 0.0f;
+    for (const auto& m : activity.monsters) {
+        c += (std::max)(0.0f, 1.0f - dist(p, m.at) / kCrowdReach);
+    }
+    return c;
+}
+
+GridPoint sidestep(const ActivitySnapshot& activity, const NavGrid& nav, GridPoint from,
+                   GridPoint aim) {
+    if (way_clear(activity, from, aim)) {
+        return aim;
+    }
+    const float dx = static_cast<float>(aim.x - from.x);
+    const float dy = static_cast<float>(aim.y - from.y);
+    const float len = std::sqrt(dx * dx + dy * dy);
+    const float step = (std::min)(len, kSidestep);
+    const float at = std::atan2(dy, dx);
+    for (int i = 1; i <= kSidestepDirs; ++i) {
+        for (const int side : {1, -1}) {
+            const float a = at + static_cast<float>(side * i) * 6.2831853f / kFleeDirs;
+            const GridPoint p = offset(from, std::cos(a) * step, std::sin(a) * step);
+            if (reachable(nav, from, p) && way_clear(activity, from, p)) {
+                return p;
+            }
+        }
+    }
+    return aim;
+}
 
 bool crowded(const ActivitySnapshot& activity, GridPoint from, GridPoint to) {
     // Location cells from the stretch that count as in the way.
@@ -108,10 +202,11 @@ bool crowded(const ActivitySnapshot& activity, GridPoint from, GridPoint to) {
     return false;
 }
 
-void Combat::observe(const ActivitySnapshot& activity, const LifeSnapshot* life,
-                     float window_s, EntityMemory& memory, Clock::time_point now,
-                     Clock::duration gap) {
-    window_s_ = window_s;
+void Combat::observe(const AutoPlayConfig& cfg, const ActivitySnapshot& activity,
+                     const LifeSnapshot* life, const NavGrid* nav, EntityMemory& memory,
+                     Clock::time_point now, Clock::duration gap) {
+    window_s_ = cfg.dps_window_s;
+    glide_s_ = cfg.glide_s;
     if (gap > Clock::duration::zero()) {
         for (auto& [id, t] : tracks_) {
             (void)id;
@@ -120,8 +215,36 @@ void Combat::observe(const ActivitySnapshot& activity, const LifeSnapshot* life,
             }
         }
     }
+    if (activity.valid) {
+        if (!trail_.empty() && dist(trail_.back(), activity.pos) > kTrailJump) {
+            trail_.clear();
+        }
+        if (trail_.empty() || dist(trail_.back(), activity.pos) >= kTrailStep) {
+            trail_.push_back(activity.pos);
+            if (trail_.size() > kTrailLen) {
+                trail_.pop_front();
+            }
+        }
+    }
     sense_danger(life, now);
     track(activity, memory, now);
+    crowd_ = activity.valid ? crowd(activity, activity.pos) : 0.0f;
+    enclosed_ = activity.valid && nav != nullptr ? enclosed(activity, *nav, activity.pos) : 0.0f;
+    take_stance(cfg, now);
+}
+
+float Combat::enclosed(const ActivitySnapshot& activity, const NavGrid& nav, GridPoint pos) {
+    int open = 0;
+    int blocked = 0;
+    for (int i = 0; i < kFleeDirs; ++i) {
+        const GridPoint p = around_at(pos, i, kExit);
+        if (!reachable(nav, pos, p)) {
+            continue;
+        }
+        ++open;
+        blocked += way_clear(activity, pos, p) ? 0 : 1;
+    }
+    return open > 0 ? static_cast<float>(blocked) / static_cast<float>(open) : 0.0f;
 }
 
 void Combat::sense_danger(const LifeSnapshot* life, Clock::time_point now) {
@@ -133,6 +256,7 @@ void Combat::sense_danger(const LifeSnapshot* life, Clock::time_point now) {
     // A changed max (gear, reservation) is not damage.
     if (last_ehp_ >= 0 && ehp_max == last_ehp_max_ && ehp < last_ehp_) {
         losses_.emplace_back(now, last_ehp_ - ehp);
+        hurt_at_ = now;
     }
     last_ehp_ = ehp;
     last_ehp_max_ = ehp_max;
@@ -147,6 +271,32 @@ void Combat::sense_danger(const LifeSnapshot* life, Clock::time_point now) {
     danger_ = ehp_max > 0 ? static_cast<float>(lost) / static_cast<float>(ehp_max) /
                                 seconds(kDangerWindow)
                           : 0.0f;
+    health_ = ehp_max > 0 ? (std::min)(1.0f, life->ehp_unreserved_ratio()) : 1.0f;
+}
+
+void Combat::take_stance(const AutoPlayConfig& cfg, Clock::time_point now) {
+    if (health_ < cfg.careful_health || danger_ >= cfg.danger_space) {
+        careful_until_ = now + kCarefulHold;
+    }
+    const bool careful = now < careful_until_;
+    if (careful != careful_) {
+        careful_ = careful;
+        dbg("combat: %s, health %.0f%%, damage %.0f%%/s, crowd %.1f",
+            careful ? "careful" : "at ease", health_ * 100.0f, danger_ * 100.0f, crowd_);
+    }
+    const bool emptying = danger_ > 0.0f && health_ / danger_ < kFleeTte;
+    const bool pinned = careful_ && crowd_ >= kCrowdPinned &&
+                        enclosed_ >= (leaving_ ? kUnpinned : kPinned);
+    if (!leaving_ && (health_ < cfg.flee_health || emptying || pinned)) {
+        leaving_ = true;
+        dbg("combat: fleeing, health %.0f%%, damage %.0f%%/s, ways out blocked %.0f%%",
+            health_ * 100.0f, danger_ * 100.0f, enclosed_ * 100.0f);
+    } else if (leaving_ && !emptying && !pinned &&
+               ((health_ >= cfg.recover_health && danger_ < kCalm) ||
+                (now - hurt_at_ >= kFleeQuiet && health_ >= cfg.flee_health))) {
+        leaving_ = false;
+        dbg("combat: done fleeing, health %.0f%%", health_ * 100.0f);
+    }
 }
 
 void Combat::track(const ActivitySnapshot& activity, EntityMemory& memory,
@@ -205,18 +355,21 @@ void Combat::track(const ActivitySnapshot& activity, EntityMemory& memory,
     }
 }
 
-RarityRule Combat::rule_for(const AutoPlayConfig& cfg, const std::optional<GridPoint>& guard,
-                            const Track& t) const {
-    const RarityRule& r = cfg.targets[t.rarity];
-    if (r.policy != TargetPolicy::Kill && guard && dist(t.at, *guard) <= kGuard) {
-        return {TargetPolicy::Kill, 0.0f};
-    }
-    return r;
+bool Combat::guarded(const std::optional<GridPoint>& guard, const Track& t) {
+    return guard && dist(t.at, *guard) <= kGuard;
 }
 
-float Combat::worth(const RarityRule& rule, bool spaced) {
+RarityRule Combat::rule_for(const AutoPlayConfig& cfg, const std::optional<GridPoint>& guard,
+                            const Track& t) const {
+    if (guarded(guard, t)) {
+        return {TargetPolicy::Kill, 0.0f};
+    }
+    return cfg.targets[t.rarity];
+}
+
+float Combat::worth(const RarityRule& rule, bool careful) {
     const float w = rule.worth > 0.0f ? rule.worth : kUnlimited;
-    return spaced ? w * 0.5f : w;
+    return careful ? w * 0.5f : w;
 }
 
 float Combat::damage_rate(const Track& t, Clock::time_point hit, Clock::time_point now) const {
@@ -246,6 +399,10 @@ float Combat::expected_s(const Track& t, Clock::time_point hit, Clock::time_poin
     return dps_ > 0.0f ? static_cast<float>(t.life) / dps_ : kGuessKill;
 }
 
+bool Combat::hurt(Clock::time_point now) const {
+    return hurt_at_ != Clock::time_point{} && now - hurt_at_ < kHurt;
+}
+
 bool Combat::swinging(const SkillsSnapshot& skills, Clock::time_point now) {
     const bool live = skills.using_skill && skills.current_action != 0;
     if (!live) {
@@ -255,21 +412,26 @@ bool Combat::swinging(const SkillsSnapshot& skills, Clock::time_point now) {
     }
     const bool anim_done = skills.anim_duration > 0.05f &&
                            skills.anim_elapsed + 0.05f >= skills.anim_duration;
+    // Over: the next attack after the glide.
+    const auto over = [&] {
+        waiting_attack_ = false;
+        saw_attack_ = false;
+        next_attack_ = now + std::chrono::duration_cast<Clock::duration>(
+                                 std::chrono::duration<float>(glide_s_));
+    };
     if (waiting_attack_) {
         if (live) {
             saw_attack_ = true;
             const bool held = now - attack_issued_ >= kAttackStartGrace;
             if (held && (anim_done || now - attack_issued_ >= kAttackHoldMax)) {
-                waiting_attack_ = false;
-                saw_attack_ = false;
+                over();
                 ignore_live_ = true;
                 return false;
             }
             return true;
         }
         if (saw_attack_ || now - attack_issued_ >= kAttackStartGrace) {
-            waiting_attack_ = false;
-            saw_attack_ = false;
+            over();
             return false;
         }
         return true;
@@ -277,20 +439,23 @@ bool Combat::swinging(const SkillsSnapshot& skills, Clock::time_point now) {
     return live;
 }
 
-bool Combat::can_attack(const World& w, const Track& t) const {
+bool Combat::in_reach(const World& w, const Track& t) const {
     const float range = static_cast<float>(w.cfg.range);
-    return w.attack != nullptr && w.attack->ready() && w.now >= next_attack_ &&
-           w.can_cast && t.dist <= range * kInRange && w.nav.line_open(w.pos, t.at);
+    return w.attack != nullptr && t.dist <= range * kInRange && w.nav.line_open(w.pos, t.at);
+}
+
+bool Combat::can_attack(const World& w, const Track& t) const {
+    return in_reach(w, t) && w.attack->ready() && !waiting_attack_ && w.now >= next_attack_ &&
+           w.can_cast;
+}
+
+float Combat::errand_risk(const ActivitySnapshot& activity, const Task& t) const {
+    return threat_ * t.cost_s + (careful_ ? kCrowdRisk * crowd(activity, t.at) : 0.0f);
 }
 
 bool Combat::propose(const World& w, EntityMemory& memory, std::vector<Task>& out) {
     const auto& cfg = w.cfg;
     const float range = static_cast<float>(cfg.range);
-    if (danger_ >= cfg.danger_leave) {
-        leaving_ = true;
-    } else if (danger_ < cfg.danger_space) {
-        leaving_ = false;
-    }
     if (leaving_) {
         Task t;
         t.key = {TaskKind::Leave, 0, {}};
@@ -308,9 +473,6 @@ bool Combat::propose(const World& w, EntityMemory& memory, std::vector<Task>& ou
             continue;
         }
         const RarityRule rule = rule_for(cfg, w.guard, t);
-        if (rule.policy == TargetPolicy::Ignore) {
-            continue;
-        }
         Task task;
         task.key = kill_key(id);
         task.at = t.at;
@@ -318,18 +480,43 @@ bool Combat::propose(const World& w, EntityMemory& memory, std::vector<Task>& ou
         std::snprintf(label, sizeof(label), "%s #%d", kRarityNames[t.rarity], id);
         task.label = label;
         Memo& memo = memory[task.key];
-        if (memo.gave_up != nullptr) {
-            task.why_not = memo.gave_up;
+        const bool given_up = memo.gave_up != nullptr && !guarded(w.guard, t);
+        // Whatever the rules say: back at one that is hitting us.
+        const auto self_defence = [&] {
+            if (hurt(w.now) && in_reach(w, t)) {
+                task.label += " (self-defence)";
+                task.worth = kSwingWorth;
+                task.cost_s = kSwingCost;
+                return true;
+            }
+            return false;
+        };
+        if (rule.policy == TargetPolicy::Ignore) {
+            if (self_defence()) {
+                out.push_back(std::move(task));
+            }
+            continue;
+        }
+        if (given_up) {
+            if (!self_defence()) {
+                task.why_not = memo.gave_up;
+            }
             out.push_back(std::move(task));
             continue;
         }
         if (rule.policy == TargetPolicy::OnTheWay) {
-            // Never stopped for: one attack while one can go out.
-            if (can_attack(w, t)) {
+            // Never stopped for: one attack while it is in reach.
+            if (in_reach(w, t)) {
                 task.worth = kSwingWorth;
                 task.cost_s = kSwingCost;
                 out.push_back(std::move(task));
             }
+            continue;
+        }
+        if (careful_ && memo.first == Clock::time_point{} && t.dist > range * kInRange &&
+            !guarded(w.guard, t)) {
+            task.why_not = "careful: not starting a fight";
+            out.push_back(std::move(task));
             continue;
         }
         const auto detour = w.detour(t.at, range * kStayHi);
@@ -338,7 +525,7 @@ bool Combat::propose(const World& w, EntityMemory& memory, std::vector<Task>& ou
             out.push_back(std::move(task));
             continue;
         }
-        task.worth = worth(rule, w.spaced);
+        task.worth = worth(rule, careful_);
         const float elapsed = memo.invested_s(w.now);
         const float left = eta(t, memo.first, w.now);
         if (rule.worth > 0.0f && memo.first != Clock::time_point{} &&
@@ -346,9 +533,11 @@ bool Combat::propose(const World& w, EntityMemory& memory, std::vector<Task>& ou
             memo.gave_up = kGaveUpBudget;
             dbg("combat: #%d gave up: %.1fs since first hit, %.1fs more expected, "
                 "worth %.1f%s, life %d/%d",
-                id, elapsed, left, task.worth, w.spaced ? " (halved)" : "", t.life,
+                id, elapsed, left, task.worth, careful_ ? " (halved)" : "", t.life,
                 t.life_max);
-            task.why_not = kGaveUpBudget;
+            if (!self_defence()) {
+                task.why_not = kGaveUpBudget;
+            }
             out.push_back(std::move(task));
             continue;
         }
@@ -362,106 +551,168 @@ bool Combat::propose(const World& w, EntityMemory& memory, std::vector<Task>& ou
     return fighting;
 }
 
-Intent Combat::leave(const World& w) const {
-    Intent in;
-    in.mode = PilotMode::Leave;
-    float best_score = -1.0f;
-    GridPoint best{};
-    for (const float r : {kFleeDist, kFleeDist * 0.5f}) {
-        for (int i = 0; i < kFleeDirs; ++i) {
-            const float a = 6.2831853f * static_cast<float>(i) / kFleeDirs;
-            const GridPoint p = offset(w.pos, std::cos(a) * r, std::sin(a) * r);
-            if (!reachable(w.nav, w.pos, p)) {
-                continue;
-            }
-            float score = kNever;
-            for (const auto& h : w.activity.monsters) {
-                score = (std::min)(score, dist(p, h.at));
-            }
-            if (score > best_score) {
-                best_score = score;
-                best = p;
-            }
+std::optional<GridPoint> Combat::safest(
+    const World& w, const std::vector<std::pair<GridPoint, float>>& candidates) const {
+    float best_score = 0.0f;
+    std::optional<GridPoint> best;
+    for (const auto& [p, bonus] : candidates) {
+        if (dist(w.pos, p) < kExit || !w.nav.open(p) || !way_clear(w.activity, w.pos, p)) {
+            continue;
         }
-        if (best_score >= 0.0f) {
-            break;
+        const float score = bonus - crowd(w.activity, p);
+        if (!best || score > best_score) {
+            best_score = score;
+            best = p;
         }
     }
-    if (best_score < 0.0f) {
+    return best;
+}
+
+Intent Combat::leave(const World& w, EntityMemory& memory) {
+    Intent in;
+    in.mode = PilotMode::Leave;
+    // Back along the trail (ground already cleared), the older the better, or
+    // a spot all around: whichever is least crowded, through a gap.
+    std::vector<std::pair<GridPoint, float>> candidates;
+    for (std::size_t i = 0; i < trail_.size(); ++i) {
+        const GridPoint p = trail_[trail_.size() - 1 - i];
+        const auto walk = w.around.to(p);
+        if (walk && *walk <= kFleeTrail && w.nav.line_open(w.pos, p)) {
+            candidates.emplace_back(p, kTrailBonus * *walk / kFleeTrail);
+        }
+    }
+    for (const float r : {kFleeDist, kFleeDist * 0.5f}) {
+        for (int i = 0; i < kFleeDirs; ++i) {
+            const GridPoint p = around_at(w.pos, i, r);
+            if (reachable(w.nav, w.pos, p)) {
+                candidates.emplace_back(p, 0.0f);
+            }
+        }
+    }
+    const auto goal = safest(w, candidates);
+    if (!goal) {
+        // No gap: through the nearest one.
+        std::int32_t id = 0;
+        Track* nearest = nullptr;
+        for (auto& [tid, t] : tracks_) {
+            if (w.now - t.seen <= kDropout && (nearest == nullptr || t.dist < nearest->dist)) {
+                id = tid;
+                nearest = &t;
+            }
+        }
+        if (nearest != nullptr && can_attack(w, *nearest)) {
+            in = attack(w, kill_key(id), *nearest, memory);
+            in.mode = PilotMode::Leave;
+            in.note = "fighting the way out";
+            return in;
+        }
+        in.note = "boxed in";
+        return in;
+    }
+    const auto aim = w.step_to(*goal);
+    if (!aim) {
         in.note = "nowhere to go";
         return in;
     }
     in.what = Intent::Do::Move;
-    in.at = best;
-    in.move = {!crowded(w.activity, w.pos, best), true};
+    in.at = *aim;
+    in.move = {!crowded(w.activity, w.pos, *aim), true};
+    in.note = "fleeing";
     return in;
 }
 
-Intent Combat::stay(const World& w, const Track& t) {
-    // In range of it, out of its face, strafing between attacks.
+Intent Combat::glide(const World& w, const Track& t) {
     Intent in;
-    in.mode = w.spaced ? PilotMode::Space : PilotMode::Stay;
+    in.mode = careful_ ? PilotMode::Space : PilotMode::Stay;
     const float range = static_cast<float>(w.cfg.range);
-    const float fx = static_cast<float>(t.at.x - w.pos.x);
-    const float fy = static_cast<float>(t.at.y - w.pos.y);
-    const float d = (std::max)(t.dist, 1.0f);
-    const float ux = -fx / d;
-    const float uy = -fy / d;
+    const float lo = range * (careful_ ? kStayLoCareful : kStayLo);
     const float hi = range * kStayHi;
-    const float lo = range * (w.spaced ? kStayLoSpaced : kStayLo);
-    // Closing in goes round walls; with no straight line to it, it is the
-    // monster itself that is walked to.
-    const auto close_to = [&](GridPoint goal, const char* note) {
-        if (const auto aim = w.step_to(goal)) {
-            in.what = Intent::Do::Move;
-            in.at = *aim;
-            in.move = {!(w.spaced && crowded(w.activity, w.pos, *aim)), true};
-            in.note = note;
-        } else {
-            in.note = "no way there";
+    std::optional<GridPoint> best;
+    float best_score = 0.0f;
+    float best_dx = 0.0f;
+    float best_dy = 0.0f;
+    for (int i = 0; i < kFleeDirs; ++i) {
+        const GridPoint p = around_at(w.pos, i, kGlideStep);
+        if (!reachable(w.nav, w.pos, p) || !way_clear(w.activity, w.pos, p)) {
+            continue;
         }
-        return in;
-    };
-    if (!w.nav.line_open(w.pos, t.at)) {
-        return close_to(t.at, "closing in");
-    }
-    if (d > hi) {
-        return close_to(offset(t.at, ux * hi * 0.85f, uy * hi * 0.85f), "closing in");
-    }
-    if (d < lo) {
-        const float mid = (lo + hi) * 0.5f;
-        return close_to(offset(t.at, ux * mid, uy * mid), "backing off");
-    }
-    float wait = seconds(next_attack_ - w.now);
-    if (w.attack != nullptr) {
-        wait = (std::max)(wait, w.attack->cooldown_remaining);
-    }
-    if (w.attack == nullptr || wait < kStrafeMin) {
-        in.note = w.attack == nullptr ? "no attack skill" : "in range";
-        return in;
-    }
-    const float step =
-        std::clamp(w.model.walk.speed * wait / d, kStrafeStepMin, kStrafeStepMax);
-    const float at = std::atan2(uy, ux);
-    for (const int side : {strafe_side_, -strafe_side_}) {
-        const float a = at + static_cast<float>(side) * step;
-        const GridPoint p = offset(t.at, std::cos(a) * d, std::sin(a) * d);
-        if (reachable(w.nav, w.pos, p)) {
-            strafe_side_ = side;
-            in.what = Intent::Do::Move;
-            in.at = p;
-            in.move = {false, false};
-            in.note = "strafing";
-            return in;
+        // Out of the band, or out of sight of it: as bad as a crowd of one a
+        // step.
+        const float d = dist(p, t.at);
+        const float astray = ((std::max)(0.0f, d - hi) + (std::max)(0.0f, lo - d)) / kGlideStep +
+                             (w.nav.line_open(p, t.at) ? 0.0f : 1.0f);
+        const float a = 6.2831853f * static_cast<float>(i) / kFleeDirs;
+        const float keep = kGlideKeep * (std::cos(a) * glide_dx_ + std::sin(a) * glide_dy_);
+        const float score = keep - crowd(w.activity, p) - astray;
+        if (!best || score > best_score) {
+            best = p;
+            best_score = score;
+            best_dx = std::cos(a);
+            best_dy = std::sin(a);
         }
     }
-    in.note = "in range";
+    if (!best) {
+        in.note = "boxed in";
+        return in;
+    }
+    glide_dx_ = best_dx;
+    glide_dy_ = best_dy;
+    in.what = Intent::Do::Move;
+    in.at = *best;
+    in.move = {false, false};
+    in.note = "gliding";
+    return in;
+}
+
+Intent Combat::close_in(const World& w, const Track& t) const {
+    Intent in;
+    in.mode = careful_ ? PilotMode::Space : PilotMode::Stay;
+    // Inside the band, on the near side; with no straight line to it, the
+    // way round walls to the monster itself.
+    GridPoint goal = t.at;
+    if (w.nav.line_open(w.pos, t.at)) {
+        const float d = (std::max)(t.dist, 1.0f);
+        const float f = static_cast<float>(w.cfg.range) * kStayHi * 0.85f / d;
+        goal = offset(t.at, static_cast<float>(w.pos.x - t.at.x) * f,
+                      static_cast<float>(w.pos.y - t.at.y) * f);
+    }
+    const auto aim = w.step_to(goal);
+    if (!aim) {
+        in.note = "no way there";
+        return in;
+    }
+    in.what = Intent::Do::Move;
+    in.at = *aim;
+    in.move = {!(careful_ && crowded(w.activity, w.pos, *aim)), true};
+    in.note = "closing in";
+    return in;
+}
+
+Intent Combat::attack(const World& w, const TaskKey& key, Track& t, EntityMemory& memory) {
+    waiting_attack_ = true;
+    saw_attack_ = false;
+    ignore_live_ = false;
+    attack_issued_ = w.now;
+    Memo& memo = memory[key];
+    if (memo.first == Clock::time_point{}) {
+        memo.first = w.now;
+        t.life_at_hit = t.life;
+        t.samples.assign(1, {w.now, t.life});
+    }
+    dbg("combat: attack #%d with %s, rarity %d at %.0f cells, life %d/%d", key.id,
+        w.attack->name.c_str(), t.rarity, t.dist, t.life, t.life_max);
+    Intent in;
+    in.mode = PilotMode::Attack;
+    in.what = Intent::Do::Cast;
+    in.skill = w.attack;
+    in.at = t.at;
+    in.note = w.attack->name;
     return in;
 }
 
 Intent Combat::run(const World& w, const Task& task, EntityMemory& memory) {
     if (task.key.kind == TaskKind::Leave) {
-        return leave(w);
+        return leave(w, memory);
     }
     Intent in;
     in.mode = PilotMode::Attack;
@@ -471,39 +722,26 @@ Intent Combat::run(const World& w, const Task& task, EntityMemory& memory) {
         return in;
     }
     Track& t = it->second;
-    Memo& memo = memory[task.key];
     if (can_attack(w, t)) {
-        next_attack_ = w.now + std::chrono::duration_cast<Clock::duration>(
-                                   std::chrono::duration<float>(w.cfg.attack_pause_s));
-        waiting_attack_ = true;
-        saw_attack_ = false;
-        ignore_live_ = false;
-        attack_issued_ = w.now;
-        if (memo.first == Clock::time_point{}) {
-            memo.first = w.now;
-            t.life_at_hit = t.life;
-            t.samples.assign(1, {w.now, t.life});
-        }
-        dbg("combat: attack #%d with %s, rarity %d at %.0f cells, life %d/%d",
-            task.key.id, w.attack->name.c_str(), t.rarity, t.dist, t.life, t.life_max);
-        in.what = Intent::Do::Cast;
-        in.skill = w.attack;
-        in.at = t.at;
-        in.note = w.attack->name;
-        return in;
+        return attack(w, task.key, t, memory);
     }
+    const Memo& memo = memory[task.key];
     const float range = static_cast<float>(w.cfg.range);
-    const bool kill = rule_for(w.cfg, w.guard, t).policy == TargetPolicy::Kill;
+    const bool kill = rule_for(w.cfg, w.guard, t).policy == TargetPolicy::Kill &&
+                      (memo.gave_up == nullptr || guarded(w.guard, t));
+    if (kill && t.dist <= range * kStayHi && w.nav.line_open(w.pos, t.at)) {
+        return glide(w, t);
+    }
     const bool ahead = static_cast<float>(t.at.x - w.pos.x) * w.route_dx +
                            static_cast<float>(t.at.y - w.pos.y) * w.route_dy >
                        0.0f;
-    // One not hit yet is stayed for even when ahead: a travel skill or blink
+    // One not hit yet is closed in on even when ahead: a travel skill or blink
     // along the route would carry past it out of range.
     const bool unhit = memo.first == Clock::time_point{};
-    if (kill && (unhit || (!ahead && t.dist > range * kKeepUp))) {
-        return stay(w, t);
+    if (kill && (unhit || !ahead)) {
+        return close_in(w, t);
     }
-    // Ahead: on along the route, which leads to it.
+    // Ahead, or one attack on the way: on along the route, which leads to it.
     in.what = Intent::Do::Route;
     in.note = "on along the route";
     return in;
@@ -516,7 +754,7 @@ std::vector<TrackView> Combat::tracks(const AutoPlayConfig& cfg,
     for (const auto& [id, t] : tracks_) {
         const Memo* m = memory.find(kill_key(id));
         out.push_back({id, t.at, t.rarity, rule_for(cfg, guard, t).policy,
-                       m != nullptr && m->gave_up != nullptr});
+                       m != nullptr && m->gave_up != nullptr && !guarded(guard, t)});
     }
     return out;
 }

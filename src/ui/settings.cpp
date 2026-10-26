@@ -26,6 +26,7 @@ void fields(F& f, sim::Config& c, View& v) {
     f("MapAlpha", v.map_opacity);
     f("MapCamera", v.map_camera);
     f("WorldOverlay", v.world);
+    f("CellGrid", v.cell_grid);
     f("PauseEnabled", c.pause_at_low_health);
     f("PauseThreshold", c.pause_threshold);
     f("EsCountsAgainstMana", c.es_counts_against_mana);
@@ -37,14 +38,17 @@ void fields(F& f, sim::Config& c, View& v) {
     auto& a = c.auto_play;
     f("ExploreRadius", a.radius);
     f("ManualPause", a.manual_pause_s);
+    f("Record", a.record);
     f("TravelSkill", a.travel_id);
     f("BlinkSkill", a.blink_id);
     f("AttackSkill", a.attack_id);
     f("KeepRange", a.range);
-    f("AttackPause", a.attack_pause_s);
+    f("Glide", a.glide_s);
     f("DpsWindow", a.dps_window_s);
     f("DangerSpace", a.danger_space);
-    f("DangerLeave", a.danger_leave);
+    f("FleeHealth", a.flee_health);
+    f("RecoverHealth", a.recover_health);
+    f("CarefulHealth", a.careful_health);
     for (std::size_t i = 0; i < a.targets.size(); ++i) {
         char key[32];
         std::snprintf(key, sizeof(key), "Rarity%zuPolicy", i);

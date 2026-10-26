@@ -13,14 +13,16 @@
 
 namespace poe::sim {
 
-// Clicks open the POIs (chests, strongboxes, essences, ...) of the kinds that
-// are not Off (ActivatePolicy): an Activate task per POI, worth what its kind
-// says, costing the detour there and back onto the route; none during a fight
-// (a Kill target in reach), since what they let out joins it. Seek POIs are
-// also the route's objectives (stops), so far ones get passed by.
+// Opens the POIs (chests, strongboxes, essences, ...) of the kinds that are
+// On (ActivatePolicy). Whether and when to go to one is the route's: every
+// wanted POI is an objective (worth what its kind says), which the Explorer
+// gives a stop when the walking it adds is worth it. Following the route to
+// that stop is the POI's Activate task (step), carried out here; not during a
+// fight (a Kill target in reach), since what they let out joins it.
 //
-// Carrying one out clicks it (Interact: the game walks there) once the floor
-// by it is within kClickNear on a straight open line, walking closer first. A
+// Carrying one out follows the route there, then clicks it (Interact: the
+// game walks there) once the floor by it is within kClickNear on a straight
+// open line, walking closer first. A
 // click took when the POI's state (targetable, opened, encounter, progress)
 // changed kSettle after the walk ended. A POI that took it is left alone
 // (engaged) until it is not targetable for a moment and is again: a strongbox
@@ -35,18 +37,26 @@ namespace poe::sim {
 // Once a POI of a kind with a stay (ActivateRule::stay_s) has been clicked,
 // a Guard task keeps the player by it (and Combat fights every monster near
 // it, see guarding) until it is spent (opened, or for one without a chest
-// gone untargetable) and nothing has been fought or clicked for kQuiet. One
-// that is not spent is left after kIdle without a fight or a click, and every
-// stay after its stay_s. Meanwhile no other POI is clicked.
+// gone untargetable) and nothing has been fought or clicked for kQuiet; it
+// clicks the POI again whenever it wants that (an essence's next click, a
+// cursed treasure after its fight). One that is not spent is left after kIdle
+// without a fight or a click, and every stay after its stay_s. Meanwhile no
+// other POI is clicked.
 class Activator {
    public:
     void reset() { *this = Activator{}; }
 
-    // The Seek POIs that are still to be clicked: the route's objectives.
+    // The POIs that are still to be clicked: the route's objectives.
     [[nodiscard]] std::vector<Objective> objectives(const AutoPlayConfig& cfg,
                                                     const ActivitySnapshot& activity,
                                                     const EntityMemory& memory) const;
 
+    // The route's step to `objective` (Explorer::objective_step) as its
+    // Activate task, without worth or cost (those of following the route);
+    // nothing when the POI is not in sight.
+    [[nodiscard]] std::optional<Task> step(const World& w, const Objective& objective) const;
+
+    // The Guard task while staying by one.
     void propose(const World& w, EntityMemory& memory, std::vector<Task>& out);
     Intent run(const World& w, const Task& task, EntityMemory& memory);
 
@@ -72,6 +82,11 @@ class Activator {
                EntityMemory& memory);
     // A stay that is over ends; else its Guard task.
     void keep_stay(const World& w, EntityMemory& memory, std::vector<Task>& out);
+    // A click on it is out, its effect not judged yet.
+    [[nodiscard]] bool clicking(const MapPoi& poi) const;
+    // Going to it and clicking it; the walk there is the route's
+    // (`via_route`) until it is within kClickNear.
+    Intent open(const World& w, const MapPoi& poi, bool via_route, EntityMemory& memory);
 
     std::optional<Pending> pending_;
     std::optional<Stay> stay_;

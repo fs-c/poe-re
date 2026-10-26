@@ -25,6 +25,7 @@ enum class PilotHold {
     None,
     Manual,  // the player is in control
     Paused,  // the game is paused (escape menu)
+    Watch,   // the player plays on their own: decide, but do nothing
 };
 
 struct PilotSnapshot {
@@ -34,6 +35,15 @@ struct PilotSnapshot {
     GridPoint aim{};
     std::optional<FocusView> focus;
     float danger = 0.0f;  // incoming, fraction per second
+    float health = 1.0f;  // left, fraction
+    bool careful = false;  // Combat's careful stance
+    // At the player: the crowd (sim::crowd) and the share of the ways out
+    // monsters block.
+    float crowd = 0.0f;
+    float enclosed = 0.0f;
+    // The actor's current action (its SkillId, 0 for none) and UsingAbility.
+    std::int16_t action = 0;
+    bool using_skill = false;
     float dps = 0.0f;     // learned from kills, 0 until one
     MoveModel model;
     // The attack range in location cells, and which skills could go out now.
@@ -43,22 +53,32 @@ struct PilotSnapshot {
     bool travel_ready = false;
     bool travelling = false;  // a travel skill is carrying the player
     std::vector<TrackView> tracks;
-    // Every task on offer this tick, scored, and the one chosen.
+    // Every task on offer this tick, scored, and the one chosen; what carrying
+    // it out handed the game (Wait for nothing), and where.
     DecisionTrace decision;
+    Intent::Do did = Intent::Do::Wait;
+    GridPoint did_at{};
+    // Risk per second of an errand (loot, chests) now: Combat::threat.
+    float threat = 0.0f;
 };
 
 // Plays. Each tick (see sim/decide.hpp):
 //   1. the World: where decisions are made from (the player, or where the
 //      travel skill that is out lands), walking distances from there and from
 //      the route ahead, damage taken
-//   2. proposals: Combat (leave, kill), Looter, Activator (activate, guard),
-//      and exploring, always on offer at a rate of 1; loot and chests risk
-//      what Combat's threat says while doing them
+//   2. proposals: Combat (leave, kill), Looter, Activator (guard), and
+//      following the route, always on offer at a rate of 1; when the route's
+//      stop is a chest (an objective, Explorer::objective_step), following it
+//      is that chest's Activate task, carried out by the Activator. Loot risks
+//      what Combat's threat says while doing it, and the crowd where it is
 //   3. the Arbiter picks one, given the lock of the action in flight: a swing
-//      is never cut; while a travel skill is out the Mover finishes it toward
-//      the winner; an Interact walk is cut only by a wide margin
+//      is never cut, but the winner's moves go out during it (the game holds
+//      them until the hit lands: that is gliding); while a travel skill is
+//      out the Mover finishes it toward the winner; an Interact walk is cut
+//      only by a wide margin
 //   4. its part carries it out as an Intent: moves through the Mover, casts
-//      and clicks through Controls. Following the route opens closed doors on
+//      and clicks through Controls. A task whose moves get the player nowhere
+//      (StallWatch) is left alone kStallBan, and given up after kMaxStalls. Following the route opens closed doors on
 //      it (the walk grid has them open) before walking through.
 // The debug log gets a "decide:" line (JSON) whenever the chosen task changes.
 class Pilot {
@@ -103,6 +123,7 @@ class Pilot {
     Activator activator_;
     Arbiter arbiter_;
     EntityMemory memory_;
+    StallWatch stalls_;
     DistanceField around_;
     DistanceField ahead_;
     // The task carried out last tick.

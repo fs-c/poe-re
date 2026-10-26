@@ -16,6 +16,12 @@ constexpr float kCutMargin = 2.0f;
 constexpr auto kCommit = std::chrono::milliseconds(300);
 // No task is quicker than this: a rate stays finite.
 constexpr float kMinCost = 0.2f;
+// A move toward a point closer than this short of the goal does not move the
+// player (the click lands where it stands).
+constexpr float kMinStep = 8.0f;
+// Moves that keep the player within kStallMove cells for kStall are stalled.
+constexpr float kStallMove = 3.0f;
+constexpr auto kStall = std::chrono::milliseconds(600);
 
 }  // namespace
 
@@ -57,6 +63,8 @@ const char* pilot_mode_name(PilotMode mode) {
             return "game paused";
         case PilotMode::Manual:
             return "manual control";
+        case PilotMode::Watching:
+            return "watching";
         case PilotMode::Waiting:
             return "waiting";
         case PilotMode::Leave:
@@ -161,6 +169,9 @@ void EntityMemory::shift(Clock::duration gap) {
         if (m.first != Clock::time_point{}) {
             m.first += gap;
         }
+        if (m.stalled_until != Clock::time_point{}) {
+            m.stalled_until += gap;
+        }
     }
 }
 
@@ -192,17 +203,52 @@ std::optional<float> World::detour(GridPoint p, float within) const {
 }
 
 std::optional<GridPoint> World::step_to(GridPoint goal) const {
+    const float cap = static_cast<float>(kAimCap);
     if (nav.line_open(pos, goal)) {
-        return goal;
+        // A click further out than kAimCap is dropped: that far along the line.
+        const float d = dist(pos, goal);
+        if (d <= cap) {
+            return goal;
+        }
+        const float f = cap / d;
+        return GridPoint{pos.x + static_cast<int>(std::lround((goal.x - pos.x) * f)),
+                         pos.y + static_cast<int>(std::lround((goal.y - pos.y) * f))};
     }
     const auto path = around.path(goal);
     for (std::size_t i = path.size(); i-- > 0;) {
-        if (dist(path[i], pos) <= static_cast<float>(kAimCap) &&
-            nav.line_open(pos, path[i])) {
+        const bool step = dist(path[i], pos) >= kMinStep || i + 1 == path.size();
+        if (dist(path[i], pos) <= cap && nav.line_open(pos, path[i]) && step) {
+            return path[i];
+        }
+    }
+    // No straight line gets anywhere: the player stands where the walk grid
+    // has wall (against one, its cells a notch short). The furthest point of
+    // the way within reach; the game walks round what is in between.
+    for (std::size_t i = path.size(); i-- > 0;) {
+        if (dist(path[i], pos) <= cap &&
+            (dist(path[i], pos) >= kMinStep || i + 1 == path.size())) {
             return path[i];
         }
     }
     return std::nullopt;
+}
+
+bool StallWatch::tick(const TaskKey& key, bool moving, GridPoint pos, Clock::time_point now) {
+    if (!moving) {
+        key_.reset();
+        return false;
+    }
+    if (!key_ || !(*key_ == key) || dist(pos, from_) > kStallMove) {
+        key_ = key;
+        from_ = pos;
+        since_ = now;
+        return false;
+    }
+    if (now - since_ < kStall) {
+        return false;
+    }
+    key_.reset();
+    return true;
 }
 
 }  // namespace poe::sim

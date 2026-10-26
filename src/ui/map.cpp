@@ -490,6 +490,21 @@ void draw_body(const sim::FrameSnapshot& snap, const WalkMap& walk_map,
     }
 
     const ImVec2 me = centre(activity.pos);
+    if (opts.cell_grid && activity.valid && view.zoom >= 4.0f) {
+        const float x0 = static_cast<float>(activity.pos.x - kCellGridHalf);
+        const float y0 = static_cast<float>(activity.pos.y - kCellGridHalf);
+        const float n = static_cast<float>(2 * kCellGridHalf + 1);
+        const ImU32 color = IM_COL32(255, 255, 255, 110);
+        for (int i = 0; i <= 2 * kCellGridHalf + 1; ++i) {
+            const float f = static_cast<float>(i);
+            dl->AddLine(to_screen(x0 + f, y0), to_screen(x0 + f, y0 + n), color);
+            dl->AddLine(to_screen(x0, y0 + f), to_screen(x0 + n, y0 + f), color);
+        }
+        const float px = static_cast<float>(activity.pos.x);
+        const float py = static_cast<float>(activity.pos.y);
+        dl->AddQuadFilled(to_screen(px, py), to_screen(px + 1, py), to_screen(px + 1, py + 1),
+                          to_screen(px, py + 1), IM_COL32(255, 255, 255, 60));
+    }
     if (activity.valid) {
         if (pilot.has_aim) {
             const ImU32 color = aim_color(pilot.mode);

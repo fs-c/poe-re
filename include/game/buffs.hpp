@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace poe {
@@ -37,5 +38,9 @@ struct BuffsSnapshot {
 
 std::optional<BuffsSnapshot> read_buffs(const Game& game,
                                         const GameObjectHandle& handle);
+
+// A buff with BuffDefinitions Id `id` is on the Buffs component `buffs`;
+// nothing when its list cannot be read.
+std::optional<bool> has_buff(const Game& game, std::uintptr_t buffs, std::string_view id);
 
 }  // namespace poe

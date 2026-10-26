@@ -263,9 +263,12 @@ void Explorer::insert_objectives(GridPoint pos) {
         if (std::find(planned_.begin(), planned_.end(), o) != planned_.end()) {
             continue;
         }
-        planned_.push_back(o);
         auto& stops = tour_->stops;
-        const std::size_t i = cheapest_insertion(stops, stop_, pos, o.at);
+        const auto [i, cells] = cheapest_insertion(stops, stop_, pos, o.at);
+        if (model_.time(cells) > o.worth) {
+            continue;  // not worth it from here; a later tour may differ
+        }
+        planned_.push_back(o);
         const GridPoint prev = i == stop_ ? pos : stops[i - 1].at;
         // Drawn straight until walked: the legs are planned when they come up.
         stops.insert(stops.begin() + static_cast<std::ptrdiff_t>(i), {o.at, {}, o});
@@ -276,8 +279,8 @@ void Explorer::insert_objectives(GridPoint pos) {
         }
         stop_state_.insert(stop_state_.begin() + static_cast<std::ptrdiff_t>(i),
                            StopState::Pending);
-        dbg("explore: objective #%d at %d,%d is stop %zu/%zu", o.id, o.at.x, o.at.y,
-            i + 1, stops.size());
+        dbg("explore: objective #%d at %d,%d (worth %.0f, adds %.1fs) is stop %zu/%zu", o.id,
+            o.at.x, o.at.y, o.worth, model_.time(cells), i + 1, stops.size());
         want_tour("an objective turned up");
         if (i == stop_) {
             // The leg there instead of to the stop that was next.
@@ -455,6 +458,37 @@ std::optional<GridPoint> Explorer::rejoin(GridPoint pos, int cap,
     return std::nullopt;
 }
 
+std::pair<std::size_t, long long> Explorer::nearest_on_leg(GridPoint pos) const {
+    // Progress: the nearest leg point a little way ahead.
+    const std::size_t end = (std::min)(path_.size(), path_i_ + kPathWindow);
+    std::size_t nearest = path_i_;
+    long long nearest_d = LLONG_MAX;
+    for (std::size_t i = path_i_; i < end; ++i) {
+        const long long d = dist_sq(pos, path_[i]);
+        if (d < nearest_d) {
+            nearest_d = d;
+            nearest = i;
+        }
+    }
+    return {nearest, nearest_d};
+}
+
+void Explorer::watch(GridPoint pos) {
+    if (!running_ || path_.empty()) {
+        return;
+    }
+    const auto [nearest, nearest_d] = nearest_on_leg(pos);
+    if (nearest_d > sq(kOffPath)) {
+        // Gone elsewhere: the leg is planned again from where they are.
+        drop_path();
+        return;
+    }
+    path_i_ = nearest;
+    if (dist_sq(pos, path_.back()) <= sq(kArrive)) {
+        leave_stop(StopState::Reached);
+    }
+}
+
 std::optional<GridPoint> Explorer::follow(GridPoint pos, int cap, bool carried,
                                           const DistanceField& around,
                                           Clock::time_point now) {
@@ -471,17 +505,7 @@ std::optional<GridPoint> Explorer::follow(GridPoint pos, int cap, bool carried,
     if (path_.empty()) {
         return std::nullopt;
     }
-    // Progress: the nearest leg point a little way ahead.
-    const std::size_t end = (std::min)(path_.size(), path_i_ + kPathWindow);
-    std::size_t nearest = path_i_;
-    long long nearest_d = LLONG_MAX;
-    for (std::size_t i = path_i_; i < end; ++i) {
-        const long long d = dist_sq(pos, path_[i]);
-        if (d < nearest_d) {
-            nearest_d = d;
-            nearest = i;
-        }
-    }
+    const auto [nearest, nearest_d] = nearest_on_leg(pos);
     std::optional<GridPoint> aim;
     const bool off = nearest_d > sq(kOffPath);
     if (off) {
@@ -496,6 +520,12 @@ std::optional<GridPoint> Explorer::follow(GridPoint pos, int cap, bool carried,
     } else {
         path_i_ = nearest;
         if (dist_sq(pos, path_.back()) <= sq(kArrive)) {
+            if (tour_->stops[stop_].objective.id != 0) {
+                // By the objective: it is the Pilot's until it is done.
+                note_ = "at the objective";
+                stuck_since_ = {};
+                return std::nullopt;
+            }
             // Standing on the stop. What it was meant to see and has not is
             // out of reach of the plan; do not walk back for it.
             leave_stop(StopState::Reached);
@@ -535,6 +565,17 @@ std::optional<GridPoint> Explorer::follow(GridPoint pos, int cap, bool carried,
         note_ += buf;
     }
     return aim;
+}
+
+std::optional<Objective> Explorer::objective_step() const {
+    if (!running_ || !tour_ || stop_ >= tour_->stops.size()) {
+        return std::nullopt;
+    }
+    const TourStop& stop = tour_->stops[stop_];
+    if (stop.objective.id == 0 || stop_done(stop)) {
+        return std::nullopt;
+    }
+    return stop.objective;
 }
 
 std::vector<GridPoint> Explorer::ahead(float reach) const {

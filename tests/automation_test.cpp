@@ -299,15 +299,17 @@ void test_config_and_loot() {
     cfg.near_range = 1000;
     cfg.flasks.push_back({"", FlaskMode::KeepUp});
     cfg.skills.push_back({"Shout", static_cast<SkillMode>(99)});
-    cfg.auto_play.danger_space = 0.5f;
-    cfg.auto_play.danger_leave = 0.1f;
+    cfg.auto_play.flee_health = 0.5f;
+    cfg.auto_play.recover_health = 0.3f;
+    cfg.auto_play.careful_health = 0.2f;
     sanitize(cfg);
     check(cfg.near_range == kNearRange.max, "sanitize: clamps");
     check(cfg.flasks.empty(), "sanitize: drops rules without a key");
     check(cfg.skills.size() == 1 && cfg.skills[0].mode == SkillMode::Off,
           "sanitize: unknown mode is off");
-    check(cfg.auto_play.danger_leave >= cfg.auto_play.danger_space,
-          "sanitize: leave at or above space");
+    check(cfg.auto_play.recover_health >= cfg.auto_play.flee_health &&
+              cfg.auto_play.careful_health >= cfg.auto_play.flee_health,
+          "sanitize: recover and careful at or above flee");
 
     check(glob_match("*chaos orb*", "Chaos Orb"), "glob: case-insensitive");
     check(glob_match("Ex?lted*", "Exalted Orb"), "glob: ?");

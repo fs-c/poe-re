@@ -872,9 +872,35 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
         return std::nullopt;
     }
 
-    const auto order = order_open_path(dmat, k, cancel);
+    auto order = order_open_path(dmat, k, cancel);
     if (cancelled(cancel)) {
         return std::nullopt;
+    }
+    // Objectives not worth the time their stop adds, the worst first.
+    for (;;) {
+        std::size_t worst = 0;
+        double worst_over = 0.0;
+        for (std::size_t i = 1; i < order.size(); ++i) {
+            const Objective& o = stops[static_cast<std::size_t>(order[i] - 1)].objective;
+            if (o.id == 0) {
+                continue;
+            }
+            const auto d = [&](int a, int b) {
+                return static_cast<double>(dmat[static_cast<std::size_t>(a) * k + b]);
+            };
+            const double added_ms =
+                d(order[i - 1], order[i]) +
+                (i + 1 < order.size() ? d(order[i], order[i + 1]) - d(order[i - 1], order[i + 1])
+                                      : 0.0);
+            if (const double over = added_ms / 1000.0 - o.worth; over > worst_over) {
+                worst_over = over;
+                worst = i;
+            }
+        }
+        if (worst == 0) {
+            break;
+        }
+        order.erase(order.begin() + static_cast<std::ptrdiff_t>(worst));
     }
     tour.stops.reserve(stops.size());
     tour.legs.reserve(stops.size());
@@ -958,18 +984,16 @@ std::vector<GridPoint> DistanceField::path(GridPoint p) const {
     return out;
 }
 
-std::size_t cheapest_insertion(const std::vector<TourStop>& stops,
-                               std::size_t from, GridPoint pos, GridPoint at) {
-    std::size_t best = stops.size();
-    float best_cost = 0.0f;
+Insertion cheapest_insertion(const std::vector<TourStop>& stops, std::size_t from,
+                             GridPoint pos, GridPoint at) {
+    Insertion best;
     GridPoint prev = pos;
     for (std::size_t i = from; i <= stops.size(); ++i) {
         const float cost = i < stops.size() ? dist(prev, at) + dist(at, stops[i].at) -
                                                   dist(prev, stops[i].at)
                                             : dist(prev, at);
-        if (i == from || cost < best_cost) {
-            best = i;
-            best_cost = cost;
+        if (i == from || cost < best.cells) {
+            best = {i, cost};
         }
         if (i < stops.size()) {
             prev = stops[i].at;

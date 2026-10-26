@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace poe::sim {
@@ -73,13 +74,14 @@ struct ExploreSnapshot {
 };
 
 // The route: a tour that sees every reachable part of the area and goes by
-// every objective, walked a leg at a time. It plans and tracks progress; the
-// Pilot moves the character.
+// every objective worth the walking its stop adds, walked a leg at a time. It
+// plans and tracks progress; the Pilot moves the character.
 //
 // An objective turning up after the tour was planned is put into the rest of
-// it where it adds the least walking. A stop for an objective that is no longer
-// wanted (opened, given up) counts as passed. Each objective gets one stop:
-// once it has been left it is up to the Pilot.
+// it where it adds the least walking, if that is worth it. The route does not
+// leave an objective's stop on arriving: the stop is the Pilot's step
+// (objective_step) until the objective is no longer wanted (opened, given
+// up), and then counts as passed. Each objective gets at most one stop a tour.
 //
 // The whole tour is planned again, at most every kReplanEvery, when an
 // objective turned up or the route was left for a while (a detour), so its
@@ -109,7 +111,6 @@ class Explorer {
     void start();
     void stop();
     [[nodiscard]] bool running() const { return running_; }
-
     // Every tick: coverage within `radius` of the player, and planning while
     // running. `model` prices the next leg planned; `objectives` are the ones
     // wanted now.
@@ -129,9 +130,18 @@ class Explorer {
     // still is not being stuck.
     void hold() { stuck_since_ = {}; }
 
+    // The player walks on their own while the Pilot only watches: progress
+    // along the leg as they go, a new leg from wherever they have gone. Never
+    // stuck, never a detour.
+    void watch(GridPoint pos);
+
     // The rest of the leg from the player's place on it, as far as `reach`
     // cells of walking. Empty when there is no leg.
     [[nodiscard]] std::vector<GridPoint> ahead(float reach) const;
+
+    // The objective the current stop is for, while it is still wanted:
+    // following the route now means going to it and doing it.
+    [[nodiscard]] std::optional<Objective> objective_step() const;
 
     // The walk grid's floor, for goals off the route. Null before the first
     // plan.
@@ -140,6 +150,8 @@ class Explorer {
     [[nodiscard]] ExploreSnapshot snapshot() const;
 
    private:
+    // The leg point nearest `pos` a little way ahead, and its squared distance.
+    [[nodiscard]] std::pair<std::size_t, long long> nearest_on_leg(GridPoint pos) const;
     struct JobResult {
         std::shared_ptr<const NavGrid> nav;
         std::optional<Tour> tour;

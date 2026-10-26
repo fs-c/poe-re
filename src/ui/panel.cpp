@@ -481,11 +481,12 @@ bool loot_section(const sim::FrameSnapshot& snap, sim::AutoPlayConfig& a) {
 
 bool activate_section(sim::AutoPlayConfig& a) {
     bool changed = false;
-    ImGui::TextDisabled("Clicked when worth the walk there and back (in seconds "
-                        "of exploring), never during a fight. Seek: also a stop on "
-                        "the route. Stay: after the click, stayed by until it is "
-                        "open and its monsters are dead (all of them fought, "
-                        "whatever the rarity rules), or for this long at most.");
+    ImGui::TextDisabled("On: a stop on the route when the walking it adds is less "
+                        "than its worth (in seconds of exploring); clicked there, "
+                        "never during a fight. Stay: after the click, stayed by "
+                        "until it is open and its monsters are dead (all of them "
+                        "fought, whatever the rarity rules), or for this long at "
+                        "most.");
     for (std::size_t i = 0; i < a.activate.size(); ++i) {
         const auto kind = static_cast<MapPoiKind>(i);
         if (!activatable(kind)) {
@@ -529,12 +530,21 @@ bool auto_play_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& s
         ImGui::SameLine();
         ImGui::TextDisabled("%s", explore.note.c_str());
     }
+    auto& a = cfg.auto_play;
+    bool changed = ImGui::Checkbox("Record runs", &a.record);
+    tooltip("Writes every tick (position, health, action, the monsters, items and "
+            "chests around, your keys and clicks, every task scored, what was "
+            "chosen and the route, the debug log) to recordings/ beside the DLL, "
+            "for tools/trace.py. Without auto-play it watches you play: decides "
+            "what it would do, and does nothing. A few MB a minute.");
+    if (!snap.recording.empty()) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", snap.recording.c_str());
+    }
     if (ImGui::CollapsingHeader("Debug")) {
         auto_play_debug(snap);
     }
 
-    auto& a = cfg.auto_play;
-    bool changed = false;
     const SkillsSnapshot* skills = snap.skills ? &*snap.skills : nullptr;
     ImGui::PushItemWidth(-ImGui::GetFontSize() * 7.0f);
     ImGui::SeparatorText("Exploration");
@@ -564,11 +574,11 @@ bool auto_play_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& s
     changed |= ImGui::SliderInt("Range", &a.range, sim::kAttackRange.min,
                                 sim::kAttackRange.max, "%d cells");
     tooltip("Attacks go out within this; staying by a target keeps inside it.");
-    changed |= ImGui::SliderFloat("Attack pause", &a.attack_pause_s,
-                                  sim::kAttackPause.min, sim::kAttackPause.max,
+    changed |= ImGui::SliderFloat("Glide", &a.glide_s, sim::kGlide.min, sim::kGlide.max,
                                   "%.2f s", ImGuiSliderFlags_Logarithmic);
-    tooltip("Least time between attacks. Raise it when the attack only triggers "
-            "other skills. Staying by a target strafes in the time between.");
+    tooltip("After each attack's hit, how long it moves (away from the crowd, in "
+            "range of the target) before the next attack goes out. The move cuts "
+            "the attack's backswing, so a short glide costs little damage.");
     changed |= ImGui::SliderFloat("DPS window", &a.dps_window_s, sim::kDpsWindow.min,
                                   sim::kDpsWindow.max, "%.1f s",
                                   ImGuiSliderFlags_Logarithmic);
@@ -610,13 +620,22 @@ bool auto_play_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& s
         ImGui::EndTable();
     }
 
-    ImGui::SeparatorText("Danger (health lost per second)");
-    changed |= percent_slider("Keep away", &a.danger_space, sim::kDanger, "%.0f%%/s");
-    tooltip("Of health max, over 2s. From here stays keep further out, worths "
-            "halve, and travel skills are not cast through monsters. Leaving "
-            "stops here too.");
-    changed |= percent_slider("Flee", &a.danger_leave, sim::kDanger, "%.0f%%/s");
-    tooltip("From here auto-play stops attacking and gets away from the monsters.");
+    ImGui::SeparatorText("Danger");
+    changed |= percent_slider("Flee below", &a.flee_health, sim::kHealth, "%.0f%% health");
+    tooltip("Stops attacking and gets away from the monsters, back the way it came, "
+            "also when the damage coming in would empty health within 2s.");
+    changed |= percent_slider("Until back at", &a.recover_health, sim::kHealth,
+                              "%.0f%% health");
+    tooltip("Fleeing ends here once nothing is hitting, or after 4s without a hit "
+            "above the flee mark.");
+    changed |= percent_slider("Careful below", &a.careful_health, sim::kHealth,
+                              "%.0f%% health");
+    tooltip("Fights hit and run: steps back from anything close before attacking "
+            "again, keeps to the far end of its range, starts no new fights, "
+            "worths halve, travel skills are not cast through monsters.");
+    changed |= percent_slider("Careful from", &a.danger_space, sim::kDanger,
+                              "%.0f%%/s damage");
+    tooltip("Of health max per second, over the last second: careful from here too.");
 
     if (ImGui::CollapsingHeader("Looting")) {
         changed |= loot_section(snap, a);
@@ -656,6 +675,10 @@ bool settings_tab(sim::Config& cfg, View& view) {
     tooltip("Rings on the ground (attack range, how far monsters are seen), marks "
             "on tracked monsters (red kill, orange on the way, grey given up) and "
             "the route ahead.");
+    view_changed |= ImGui::Checkbox("Show cell grid", &view.cell_grid);
+    tooltip("Outlines the location cells around the player (the unit all distances "
+            "here are in; 23 to a terrain tile), in the game world and, when zoomed "
+            "in far enough, on the map. The player's own cell is filled.");
     if (view_changed) {
         mark_settings_dirty();
     }

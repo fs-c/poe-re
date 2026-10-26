@@ -75,14 +75,16 @@ void sanitize(Config& cfg) {
     clamp(a.radius, kExploreRadius);
     clamp(a.manual_pause_s, kManualPause);
     clamp(a.range, kAttackRange);
-    clamp(a.attack_pause_s, kAttackPause);
+    clamp(a.glide_s, kGlide);
     clamp(a.dps_window_s, kDpsWindow);
     for (auto& t : a.targets) {
         clamp_enum(t.policy, TargetPolicy::Kill);
         clamp(t.worth, kWorth);
     }
     clamp(a.danger_space, kDanger);
-    a.danger_leave = std::clamp(a.danger_leave, a.danger_space, kDanger.max);
+    clamp(a.flee_health, kHealth);
+    a.recover_health = std::clamp(a.recover_health, a.flee_health, kHealth.max);
+    a.careful_health = std::clamp(a.careful_health, a.flee_health, kHealth.max);
     for (auto& r : a.loot_rules) {
         r.min_rarity = std::clamp(r.min_rarity, 0, 3);
         clamp(r.worth, kWorth);
@@ -91,7 +93,8 @@ void sanitize(Config& cfg) {
         a.loot_rules.resize(kMaxRules);
     }
     for (auto& r : a.activate) {
-        clamp_enum(r.policy, ActivatePolicy::Seek);
+        // Files from before On replaced On the way (1) and Seek (2).
+        r.policy = static_cast<int>(r.policy) > 0 ? ActivatePolicy::On : ActivatePolicy::Off;
         clamp(r.worth, kWorth);
         clamp(r.stay_s, kActivateStay);
     }

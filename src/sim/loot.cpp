@@ -11,9 +11,11 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-// Quiet time after the click before the Interact action is taken to be over:
-// it only shows up in the skill state a tick or two after the click.
+// Quiet time (no Interact action, no getting closer) after which the walk is
+// taken to be over: the action only shows up a tick or two after the click.
+// Closer is by more than kCloser location cells a tick.
 constexpr auto kStart = std::chrono::milliseconds(150);
+constexpr float kCloser = 0.5f;
 // Time after the last moment of walking to the item before the pickup is
 // judged: the ground list refreshes every 80ms and the server confirms a pickup
 // a little after the action ends. The next item is not waited for it.
@@ -190,7 +192,10 @@ Intent Looter::run(const World& w, const Task& task, EntityMemory& memory) {
         return in;
     }
     if (walking_ && walking_->item.id == it->id) {
-        if (w.interacting) {
+        const float away = dist(w.pos, it->at);
+        const bool closer = away < walking_->away - kCloser;
+        walking_->away = away;
+        if (w.interacting || closer) {
             walking_->last = w.now;
             in.note = "walking to " + it->name;
             return in;
@@ -220,6 +225,7 @@ Intent Looter::run(const World& w, const Task& task, EntityMemory& memory) {
     Pending p;
     p.item = *it;
     p.last = w.now;
+    p.away = dist(w.pos, it->at);
     for (const auto& item : ground) {
         p.before.insert(item.id);
     }

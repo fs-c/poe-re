@@ -9,6 +9,7 @@
 #include "sim/flask_auto.hpp"
 #include "sim/low_life_pause.hpp"
 #include "sim/pilot.hpp"
+#include "sim/recorder.hpp"
 #include "sim/skill_auto.hpp"
 #include "sim/snapshot.hpp"
 
@@ -48,6 +49,9 @@ class Sim {
     // Human input that reaches the game: auto-play waits until there has been
     // none for AutoPlayConfig::manual_pause_s.
     void note_manual_input();
+    // Any input that reached the window, kept for the recording while one is
+    // being written.
+    void note_input(InputEvent e);
     // Run on the next tick.
     void use_flask(int slot);
     void use_skill(SkillUse use);
@@ -81,12 +85,20 @@ class Sim {
     ActivityTracker activity_;
     Explorer explorer_;
     Pilot pilot_;
+    Recorder recorder_;
     std::uintptr_t session_ = 0;
 
     mutable std::mutex mu_;
     Config cfg_;
     std::shared_ptr<const FrameSnapshot> snap_ = std::make_shared<FrameSnapshot>();
     bool toggle_auto_play_ = false;
+    std::vector<InputEvent> inputs_;
+    std::atomic<bool> recording_{false};
+    // Auto-play is on. The Explorer also runs, without it, while recording: the
+    // Pilot then decides without acting (PilotHold::Watch).
+    bool auto_play_ = false;
+    // The Explorer was started for watching in this area.
+    bool watched_ = false;
     std::vector<int> queued_flasks_;
     std::vector<SkillUse> queued_skills_;
     // steady_clock ticks of the last human input, 0 for none.

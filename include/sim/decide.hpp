@@ -54,8 +54,9 @@ enum class Tier : std::uint8_t {
 enum class Lock : std::uint8_t {
     Free,    // nothing on: any winner takes over
     Costly,  // cutting it throws work away (an Interact walk): a wider margin
-    Atomic,  // the game would drop new input (a swing, a travel skill out):
-             // the decision is made, and acted on when it is over
+    Atomic,  // it cannot be cut (a swing, a travel skill out): the decision is
+             // made; a swing lets moves through (the game holds them until
+             // its hit lands), a travel skill is finished toward the winner
 };
 [[nodiscard]] const char* lock_name(Lock lock);
 
@@ -78,7 +79,8 @@ enum class PilotMode : std::uint8_t {
     Off,      // auto-play is not running
     Paused,   // the game is paused
     Manual,   // the player is in control
-    Waiting,  // it cannot act yet (see the note)
+    Watching,  // the player plays; it decides what it would do, and does not do it
+    Waiting,// it cannot act yet (see the note)
     Leave,
     Attack,
     Stay,
@@ -146,6 +148,10 @@ struct Memo {
     bool engaged = false;
     const char* gave_up = nullptr;
     std::chrono::steady_clock::time_point first{};  // zero when never
+    // Times moving toward it got the player nowhere, and until when it is
+    // left alone for the last one.
+    int stalls = 0;
+    std::chrono::steady_clock::time_point stalled_until{};
 
     // Seconds since it was first acted on, 0 when never.
     [[nodiscard]] float invested_s(std::chrono::steady_clock::time_point now) const;
@@ -180,9 +186,9 @@ struct World {
     const DistanceField& around;
     const DistanceField& ahead;
     MoveModel model;
-    // Incoming damage, fraction of health per second; at danger_space or more.
+    // Incoming damage, fraction of health per second; Combat's careful stance.
     float danger = 0.0f;
-    bool spaced = false;
+    bool careful = false;
     // A cast (an attack, an Interact click) now is not dropped.
     bool can_cast = false;
     // The Interact action is live: the game walks the player to something.
@@ -200,10 +206,28 @@ struct World {
     // `p` and back onto the route. Nothing when there is no way there.
     [[nodiscard]] std::optional<float> detour(GridPoint p, float within = 0.0f) const;
     [[nodiscard]] float time_s(float cells) const { return model.time(cells); }
-    // Where to walk now to get to `goal`: itself on a straight open line from
-    // `pos`, else the furthest point of the way there (around) on one within
+    // Where to walk now to get to `goal`: on a straight open line from `pos`,
+    // itself or kAimCap of the way (a click further out is dropped); else
+    // the furthest point of the way there (around) on one within kAimCap,
+    // not one a step away short of the goal; standing where no line gets
+    // anywhere (against a wall), the furthest point of the way within
     // kAimCap. Nothing when there is no way.
     [[nodiscard]] std::optional<GridPoint> step_to(GridPoint goal) const;
+};
+
+// Moves that get the player nowhere. Ticked with the task carried out each
+// tick: one whose Move intents keep the player within kStallMove cells for
+// kStall has stalled (the Pilot leaves it alone a while).
+class StallWatch {
+   public:
+    // True on the tick `key` is found stalled. `moving`: its intent was a Move.
+    bool tick(const TaskKey& key, bool moving, GridPoint pos,
+              std::chrono::steady_clock::time_point now);
+
+   private:
+    std::optional<TaskKey> key_;
+    GridPoint from_{};
+    std::chrono::steady_clock::time_point since_{};
 };
 
 }  // namespace poe::sim

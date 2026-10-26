@@ -17,7 +17,11 @@ struct View {
     bool world = true;  // auto-play drawn into the game scene
     float map_opacity = 0.6f;
     bool map_camera = false;  // the map turns with the game camera
+    bool cell_grid = false;   // location cells outlined around the player, to see their size
 };
+
+// The cell grid is this many cells to each side of the player's cell.
+inline constexpr int kCellGridHalf = 5;
 
 // The main window: flasks, skills, auto-play, settings, debug.
 void draw_panel(const sim::FrameSnapshot& snap, sim::Sim& sim, View& view);
@@ -27,7 +31,7 @@ void draw_panel(const sim::FrameSnapshot& snap, sim::Sim& sim, View& view);
 void draw_map(const sim::FrameSnapshot& snap, View& view);
 
 // Auto-play state on the ground of the game scene, behind the other windows.
-void draw_world(const sim::FrameSnapshot& snap,
+void draw_world(const sim::FrameSnapshot& snap, const View& view,
                 const std::optional<sim::Sim::LiveView>& live);
 
 // Loads and saves the Sim's config and the View in the ImGui ini

@@ -15,6 +15,8 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 constexpr std::size_t kMaxQueued = 8;
+// Input events held between two ticks.
+constexpr std::size_t kMaxInputs = 4096;
 
 }  // namespace
 
@@ -36,6 +38,8 @@ void Sim::reset() {
     activity_.reset();
     explorer_.reset();
     pilot_.reset();
+    auto_play_ = false;
+    watched_ = false;
 }
 
 void Sim::publish(FrameSnapshot snap) {
@@ -70,6 +74,16 @@ void Sim::note_manual_input() {
     if (!paused_.load(std::memory_order_relaxed)) {
         manual_at_.store(Clock::now().time_since_epoch().count(),
                          std::memory_order_relaxed);
+    }
+}
+
+void Sim::note_input(InputEvent e) {
+    if (!recording_.load(std::memory_order_relaxed)) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(mu_);
+    if (inputs_.size() < kMaxInputs) {
+        inputs_.push_back(e);
     }
 }
 
@@ -140,11 +154,14 @@ void Sim::tick(const std::function<void()>& request_pause) {
     }
     Config cfg;
     bool toggle = false;
+    std::vector<InputEvent> inputs;
     {
         std::lock_guard<std::mutex> lock(mu_);
         cfg = cfg_;
         toggle = std::exchange(toggle_auto_play_, false);
+        inputs.swap(inputs_);
     }
+    recording_.store(cfg.auto_play.record, std::memory_order_relaxed);
     if (player->life) {
         player->life->es_counts_against_mana = cfg.es_counts_against_mana;
     }
@@ -208,15 +225,29 @@ void Sim::tick(const std::function<void()>& request_pause) {
     // neither fights nor moves while the game is paused or the player is in
     // control; planning carries on.
     if (toggle) {
-        if (explorer_.running()) {
-            explorer_.stop();
-        } else {
+        auto_play_ = !auto_play_;
+        if (auto_play_) {
             explorer_.start();
+        }
+    }
+    // While recording without auto-play, the Explorer and the Pilot still run
+    // (the Pilot decides, does not act), so the recording has what auto-play
+    // would have done beside what the player did.
+    const bool watching = !auto_play_ && cfg.auto_play.record;
+    if (watching) {
+        // Once: it ends itself when the area is explored or has no floor.
+        if (!std::exchange(watched_, true)) {
+            explorer_.start();
+        }
+    } else {
+        watched_ = false;
+        if (!auto_play_ && explorer_.running()) {
+            explorer_.stop();
         }
     }
     float manual_left_s = 0.0f;
     if (const auto at = manual_at_.load(std::memory_order_relaxed);
-        at != 0 && explorer_.running()) {
+        at != 0 && auto_play_) {
         const std::chrono::duration<float> idle =
             now - Clock::time_point(Clock::duration(at));
         manual_left_s = (std::max)(0.0f, cfg.auto_play.manual_pause_s - idle.count());
@@ -228,13 +259,18 @@ void Sim::tick(const std::function<void()>& request_pause) {
                           : MoveSkills{};
     explorer_.update(cfg.auto_play.radius, snap.activity, pilot_.model(move),
                      pilot_.objectives(cfg.auto_play, snap.activity), now);
+    // The Explorer ends auto-play when the area is explored.
+    auto_play_ = auto_play_ && explorer_.running();
     const PilotHold hold = snap.paused          ? PilotHold::Paused
+                           : watching           ? PilotHold::Watch
                            : manual_left_s > 0.0f ? PilotHold::Manual
                                                   : PilotHold::None;
     snap.pilot = pilot_.tick(cfg.auto_play, snap.activity, skills, life, move,
                              explorer_, ctl, now, hold);
     snap.explore = explorer_.snapshot();
+    snap.explore.running = auto_play_;
     snap.explore.manual_left_s = snap.paused ? 0.0f : manual_left_s;
+    recorder_.tick(cfg.auto_play, snap, now, inputs);
     publish(std::move(snap));
 }
 

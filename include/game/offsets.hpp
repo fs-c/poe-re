@@ -299,6 +299,11 @@ inline constexpr std::uint32_t kTransitionableState = 0x120;
 // or +0x5A is set. Boss invulnerability phases clear +0x50.
 inline constexpr std::uint32_t kTargetableIsTargetable = 0x50;
 inline constexpr std::uint32_t kTargetableHiddenFromPlayer = 0x5A;
+// Monsters there but not in play yet carry this buff while both Targetable
+// flags say attackable: Legion monsters frozen before the encounter (with
+// frozen_in_time), ones that emerge from the ground (CorpseWheelEmerge).
+// Hits on them do nothing. Seen live with `poe_mem.py monster-watch`.
+inline constexpr std::string_view kBuffIdHiddenMonster = "hidden_monster";
 
 // ObjectMagicProperties (GetObjectMagicProperties 0x14013d980).
 // Rarity int32: 0 Normal, 1 Magic, 2 Rare, 3 Unique.

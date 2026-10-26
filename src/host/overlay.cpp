@@ -27,6 +27,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iterator>
+#include <optional>
 #include <thread>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hwnd,
@@ -298,6 +299,80 @@ bool is_manual_input(UINT msg, WPARAM wparam) {
     }
 }
 
+// The recording's view of a message: key presses (not their auto-repeats),
+// mouse buttons, the mouse moving and the wheel.
+std::optional<sim::InputEvent> input_event(UINT msg, WPARAM wparam, LPARAM lparam,
+                                           bool ui) {
+    using Kind = sim::InputEvent::Kind;
+    sim::InputEvent e;
+    e.at = std::chrono::steady_clock::now();
+    e.ui = ui;
+    switch (msg) {
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN:
+            if ((lparam & (1 << 30)) != 0) {
+                return std::nullopt;
+            }
+            e.kind = Kind::Key;
+            e.code = static_cast<int>(wparam);
+            return e;
+        case WM_KEYUP:
+        case WM_SYSKEYUP:
+            e.kind = Kind::KeyUp;
+            e.code = static_cast<int>(wparam);
+            return e;
+        case WM_MOUSEMOVE:
+            e.kind = Kind::Move;
+            break;
+        case WM_LBUTTONDOWN:
+        case WM_LBUTTONDBLCLK:
+        case WM_RBUTTONDOWN:
+        case WM_RBUTTONDBLCLK:
+        case WM_MBUTTONDOWN:
+        case WM_XBUTTONDOWN:
+            e.kind = Kind::Down;
+            break;
+        case WM_LBUTTONUP:
+        case WM_RBUTTONUP:
+        case WM_MBUTTONUP:
+        case WM_XBUTTONUP:
+            e.kind = Kind::Up;
+            break;
+        case WM_MOUSEWHEEL:
+            // Screen coordinates, which the recording has no use for.
+            e.kind = Kind::Wheel;
+            e.code = GET_WHEEL_DELTA_WPARAM(wparam) / WHEEL_DELTA;
+            return e;
+        default:
+            return std::nullopt;
+    }
+    e.x = static_cast<short>(LOWORD(lparam));
+    e.y = static_cast<short>(HIWORD(lparam));
+    switch (msg) {
+        case WM_LBUTTONDOWN:
+        case WM_LBUTTONDBLCLK:
+        case WM_LBUTTONUP:
+            e.code = 1;
+            break;
+        case WM_RBUTTONDOWN:
+        case WM_RBUTTONDBLCLK:
+        case WM_RBUTTONUP:
+            e.code = 2;
+            break;
+        case WM_MBUTTONDOWN:
+        case WM_MBUTTONUP:
+            e.code = 3;
+            break;
+        case WM_XBUTTONDOWN:
+        case WM_XBUTTONUP:
+            e.code = 3 + GET_XBUTTON_WPARAM(wparam);
+            break;
+        default:
+            break;
+    }
+    return e;
+}
+
 bool is_mouse_msg(UINT msg) {
     return msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST;
 }
@@ -326,6 +401,10 @@ LRESULT CALLBACK overlay_wndproc(HWND hwnd,
     const bool dragging = g_ui_mouse.load();
     if (!over_ui && !dragging && is_manual_input(msg, wparam)) {
         g_sim.note_manual_input();
+    }
+    const bool typing = !mouse && g_imgui && ImGui::GetIO().WantTextInput;
+    if (const auto e = input_event(msg, wparam, lparam, over_ui || dragging || typing)) {
+        g_sim.note_input(*e);
     }
     // A click outside an open popup still has to reach ImGui so the popup
     // closes, and it also has to reach the game.
@@ -1027,8 +1106,8 @@ void draw_overlay(IDXGISwapChain* swap) {
     }
 
     const auto snap = g_sim.snapshot();
-    if (g_view.world) {
-        poe::ui::draw_world(*snap, g_sim.live_view());
+    if (g_view.world || g_view.cell_grid) {
+        poe::ui::draw_world(*snap, g_view, g_sim.live_view());
     }
     if (g_view.panel) {
         poe::ui::draw_panel(*snap, g_sim, g_view);

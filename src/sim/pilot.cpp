@@ -24,6 +24,16 @@ constexpr float kAroundMove = 6.0f;
 constexpr float kAheadMove = 16.0f;
 // Exploring: worth a point a second, by definition.
 constexpr float kExploreRate = 1.0f;
+// A task whose moves stalled is left alone this long, and given up after
+// kMaxStalls. Exploring has the Explorer's own stuck handling; fleeing is
+// never left alone.
+constexpr auto kStallBan = std::chrono::seconds(4);
+constexpr int kMaxStalls = 3;
+constexpr const char* kStalled = "moving there got nowhere";
+
+bool stall_watched(TaskKind kind) {
+    return kind != TaskKind::Explore && kind != TaskKind::Leave;
+}
 
 PilotMode mode_of(TaskKind kind) {
     switch (kind) {
@@ -151,12 +161,21 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
     const auto gap = last_tick_ == Clock::time_point{} ? Clock::duration::zero()
                                                        : now - last_tick_;
     last_tick_ = now;
-    const auto lost = hold != PilotHold::None || !route.running() || gap > kTickGap
+    const bool idle = hold == PilotHold::Manual || hold == PilotHold::Paused;
+    const auto lost = idle || !route.running() || gap > kTickGap
                           ? gap
                           : Clock::duration::zero();
     memory_.shift(lost);
-    combat_.observe(activity, life, cfg.dps_window_s, memory_, now, lost);
+    combat_.observe(cfg, activity, life, route.nav().get(), memory_, now, lost);
     s.danger = combat_.danger();
+    s.health = combat_.health();
+    s.careful = combat_.careful();
+    s.crowd = combat_.crowd_here();
+    s.enclosed = combat_.enclosed_here();
+    if (skills != nullptr) {
+        s.action = skills->current_action != 0 ? skills->current_skill_id : 0;
+        s.using_skill = skills->using_skill;
+    }
     s.dps = combat_.dps();
     s.model = mover_.model(move);
     if (!route.running()) {
@@ -169,7 +188,7 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
         s.mode = PilotMode::Off;
         return s;
     }
-    if (hold != PilotHold::None) {
+    if (idle) {
         s.mode = hold == PilotHold::Paused ? PilotMode::Paused : PilotMode::Manual;
         return s;
     }
@@ -185,22 +204,26 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
         return s;
     }
 
-    // The action in flight. A swing is not cut; nor (until we know which
-    // can be) is a travel skill: decisions are made from where it lands.
+    // The action in flight. A swing is not cut (no other cast goes out; a
+    // move waits for its hit); nor (until we know which can be) is a travel
+    // skill: decisions are made from where it lands.
     const bool interacting = skills->current_action != 0 &&
                              skills->current_skill_id == off::kSkillIdInteract;
     const bool travelling = mover_.travelling();
-    const bool swinging = !travelling && !interacting && combat_.swinging(*skills, now);
-    const Lock lock = travelling || swinging ? Lock::Atomic
-                      : interacting          ? Lock::Costly
-                                             : Lock::Free;
+    const bool swinging = combat_.swinging(*skills, now) && !travelling && !interacting;
+    const Lock lock = travelling || swinging              ? Lock::Atomic
+                      : interacting || looter_.walking() ? Lock::Costly
+                                                          : Lock::Free;
     const GridPoint here = activity.pos;
     const GridPoint pos = travelling ? mover_.lands_at() : here;
+    if (hold == PilotHold::Watch) {
+        route.watch(here);
+    }
     refresh_fields(route, pos);
 
     World w{cfg, activity, *route.nav(), now, pos, around_, ahead_, s.model};
     w.danger = combat_.danger();
-    w.spaced = w.danger >= cfg.danger_space;
+    w.careful = combat_.careful();
     w.can_cast = mover_.can_cast(now);
     w.interacting = interacting;
     w.attack = skills->find(cfg.attack_id);
@@ -218,20 +241,41 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
     w.fighting = combat_.propose(w, memory_, tasks);
     looter_.propose(w, memory_, tasks);
     activator_.propose(w, memory_, tasks);
+    // Following the route; when its stop is an objective, that is going to
+    // the POI and opening it, the Activator's.
     Task explore;
     explore.key = {TaskKind::Explore, 0, {}};
     explore.at = ahead_.empty() ? pos : ahead_.origin();
     explore.label = "the route";
+    if (const auto objective = route.objective_step()) {
+        if (auto step = activator_.step(w, *objective)) {
+            explore = std::move(*step);
+        }
+    }
     explore.worth = kExploreRate;
     explore.cost_s = 1.0f;
     tasks.push_back(std::move(explore));
-    // Errands off the fight put what is coming in at stake.
     for (auto& t : tasks) {
-        if (t.key.kind == TaskKind::Loot || t.key.kind == TaskKind::Activate) {
-            t.risk = combat_.threat() * t.cost_s;
+        const Memo* m = stall_watched(t.key.kind) ? memory_.find(t.key) : nullptr;
+        if (t.why_not == nullptr && m != nullptr && m->stalled_until > now) {
+            t.why_not = kStalled;
+        }
+    }
+    // Errands off the fight put what is coming in at stake, and the crowd
+    // where they are.
+    s.threat = combat_.threat();
+    for (auto& t : tasks) {
+        if (t.key.kind == TaskKind::Loot) {
+            t.risk = combat_.errand_risk(activity, t);
         }
     }
     s.decision = arbiter_.choose(std::move(tasks), lock, now);
+    if (hold == PilotHold::Watch) {
+        // The route follows the player instead (Explorer::watch).
+        s.mode = PilotMode::Watching;
+        s.note = s.decision.why;
+        return s;
+    }
     if (s.decision.chosen < 0) {
         s.mode = PilotMode::Waiting;
         s.note = s.decision.why;
@@ -243,12 +287,13 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
     }
     acting_ = task.key;
 
-    if (swinging) {
+    if (swinging && !combat_.can_move()) {
         s.mode = PilotMode::Attack;
         s.note = "swinging";
         return s;
     }
     Intent in;
+    bool routed = false;
     if (travelling) {
         // The Mover finishes the travel skill toward the winner, which acts
         // once it has landed.
@@ -264,7 +309,18 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
     } else {
         in = run(w, task);
         if (in.what == Intent::Do::Route) {
+            routed = true;
             in = follow_route(w, route, here);
+        }
+        if (swinging) {
+            // Moving on as the hit lands; nothing else goes out.
+            if (in.what == Intent::Do::Move) {
+                in.move = {false, false};
+            } else {
+                in = Intent{};
+                in.mode = PilotMode::Attack;
+                in.note = "swinging";
+            }
         }
     }
     if (task.key.kind != TaskKind::Explore && in.mode != PilotMode::Route &&
@@ -293,8 +349,24 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
             mover_.interrupted();
             break;
     }
+    // The route has its own stuck handling.
+    if (stalls_.tick(task.key,
+                     in.what == Intent::Do::Move && !travelling && !routed &&
+                         stall_watched(task.key.kind),
+                     here, now)) {
+        Memo& m = memory_[task.key];
+        m.stalled_until = now + kStallBan;
+        if (++m.stalls >= kMaxStalls) {
+            m.gave_up = kStalled;
+        }
+        dbg("pilot: %s %s stalled at %d,%d (%d)%s", task_kind_name(task.key.kind),
+            task.label.c_str(), here.x, here.y, m.stalls,
+            m.gave_up == kStalled ? ", given up" : "");
+    }
     s.mode = in.mode;
     s.note = std::move(in.note);
+    s.did = in.what;
+    s.did_at = in.at;
     return s;
 }
 
@@ -343,9 +415,10 @@ Intent Pilot::follow_route(const World& w, Explorer& route, GridPoint here) {
         in.note = "waiting for the route";
         return in;
     }
+    // Round monsters in the way rather than into them.
     in.what = Intent::Do::Move;
-    in.at = *aim;
-    in.move = {!(w.spaced && crowded(w.activity, here, *aim)), true};
+    in.at = sidestep(w.activity, w.nav, here, *aim);
+    in.move = {!(w.careful && crowded(w.activity, here, in.at)), true};
     return in;
 }
 

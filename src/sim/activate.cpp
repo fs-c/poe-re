@@ -25,10 +25,8 @@ constexpr float kReach = 10.0f;
 // Location cells from the POI that the floor to walk to may be.
 constexpr int kFloorNear = 4;
 // Location cells from the floor by it that it is clicked within; the game's
-// Interact walks the rest.
+// Interact walks the rest. Further, the route leads there.
 constexpr float kClickNear = 24.0f;
-// Seconds a click takes once there.
-constexpr float kClick = 0.3f;
 // Staying by a POI: nothing fought or clicked for kQuiet once it is spent ends
 // it, and for kIdle when it is not (it was not told to open, or its state is
 // not one we read); it ends after the kind's stay_s whatever.
@@ -79,11 +77,31 @@ std::vector<Objective> Activator::objectives(const AutoPlayConfig& cfg,
                                              const EntityMemory& memory) const {
     std::vector<Objective> out;
     for (const auto& poi : activity.pois) {
-        if (policy(cfg, poi.kind) == ActivatePolicy::Seek && wanted(cfg, poi, memory)) {
-            out.push_back({poi.id, poi.at});
+        if (wanted(cfg, poi, memory)) {
+            out.push_back({poi.id, poi.at, cfg.activate[static_cast<std::size_t>(poi.kind)].worth});
         }
     }
     return out;
+}
+
+std::optional<Task> Activator::step(const World& w, const Objective& objective) const {
+    const auto it = std::find_if(w.activity.pois.begin(), w.activity.pois.end(),
+                                 [&](const MapPoi& p) {
+                                     return p.id == objective.id && p.at == objective.at;
+                                 });
+    if (it == w.activity.pois.end()) {
+        return std::nullopt;
+    }
+    Task t;
+    t.key = poi_key(TaskKind::Activate, *it);
+    t.at = it->at;
+    t.label = std::string(poi_name(it->kind)) + " #" + std::to_string(it->id);
+    if (w.fighting) {
+        t.why_not = "a fight is on";
+    } else if (stay_ && !(stay_->poi.id == it->id && stay_->poi.at == it->at)) {
+        t.why_not = "staying by another";
+    }
+    return t;
 }
 
 std::optional<GridPoint> Activator::guarding() const {
@@ -205,40 +223,6 @@ void Activator::propose(const World& w, EntityMemory& memory, std::vector<Task>&
     if (stay_) {
         keep_stay(w, memory, out);
     }
-
-    for (const auto& poi : w.activity.pois) {
-        if (policy(cfg, poi.kind) == ActivatePolicy::Off || !poi.targetable || poi.opened) {
-            continue;
-        }
-        Task t;
-        t.key = poi_key(TaskKind::Activate, poi);
-        const Memo* m = memory.find(t.key);
-        if (m != nullptr && m->engaged) {
-            continue;  // running its course
-        }
-        t.at = poi.at;
-        t.label = std::string(poi_name(poi.kind)) + " #" + std::to_string(poi.id);
-        t.worth = cfg.activate[static_cast<std::size_t>(poi.kind)].worth;
-        const auto floor = w.nav.nearest_open(poi.at, kFloorNear);
-        const auto detour = floor ? w.detour(*floor) : std::nullopt;
-        if (given_up_[static_cast<std::size_t>(poi.kind)] >= kMaxGivenUp) {
-            t.why_not = "clicks on its kind do not take";
-        } else if (m != nullptr && m->gave_up != nullptr) {
-            t.why_not = m->gave_up;
-        } else if (w.fighting) {
-            t.why_not = "a fight is on";
-        } else if (stay_ && !(stay_->poi.id == poi.id && stay_->poi.at == poi.at)) {
-            t.why_not = "staying by another";
-        } else if (!detour) {
-            if (dist(w.pos, poi.at) > static_cast<float>(kScanRange)) {
-                continue;  // the route's business, if it is sought
-            }
-            t.why_not = "no way there";
-        } else {
-            t.cost_s = w.time_s(*detour) + kClick;
-        }
-        out.push_back(std::move(t));
-    }
 }
 
 Intent Activator::run(const World& w, const Task& task, EntityMemory& memory) {
@@ -247,6 +231,16 @@ Intent Activator::run(const World& w, const Task& task, EntityMemory& memory) {
     if (task.key.kind == TaskKind::Guard) {
         if (!stay_) {
             return in;
+        }
+        const auto it = std::find_if(w.activity.pois.begin(), w.activity.pois.end(),
+                                     [&](const MapPoi& p) {
+                                         return p.id == stay_->poi.id && p.at == stay_->poi.at;
+                                     });
+        // Staying by it is also clicking it whenever it wants a click (again),
+        // once its fight is over.
+        if (it != w.activity.pois.end() &&
+            (clicking(*it) || (!w.fighting && wanted(w.cfg, *it, memory)))) {
+            return open(w, *it, false, memory);
         }
         const char* name = poi_name(stay_->poi.kind);
         if (dist(w.pos, stay_->poi.at) > kGuardNear) {
@@ -260,17 +254,23 @@ Intent Activator::run(const World& w, const Task& task, EntityMemory& memory) {
         in.note = std::string("staying by ") + name;
         return in;
     }
-    const MapPoi* poi = nullptr;
     for (const auto& p : w.activity.pois) {
         if (poi_key(TaskKind::Activate, p) == task.key) {
-            poi = &p;
+            return open(w, p, true, memory);
         }
     }
-    if (poi == nullptr) {
-        return in;
-    }
-    const char* name = poi_name(poi->kind);
-    if (pending_ && pending_->poi.id == poi->id && pending_->poi.at == poi->at) {
+    return in;
+}
+
+bool Activator::clicking(const MapPoi& poi) const {
+    return pending_ && pending_->poi.id == poi.id && pending_->poi.at == poi.at;
+}
+
+Intent Activator::open(const World& w, const MapPoi& poi, bool via_route, EntityMemory& memory) {
+    Intent in;
+    in.mode = PilotMode::Activate;
+    const char* name = poi_name(poi.kind);
+    if (clicking(poi)) {
         if (w.interacting) {
             pending_->last = w.now;
             in.note = std::string("walking to ") + name;
@@ -279,8 +279,13 @@ Intent Activator::run(const World& w, const Task& task, EntityMemory& memory) {
         }
         return in;
     }
-    const auto floor = w.nav.nearest_open(poi->at, kFloorNear);
+    const auto floor = w.nav.nearest_open(poi.at, kFloorNear);
     if (!floor) {
+        return in;
+    }
+    if (via_route && dist(w.pos, *floor) > kClickNear) {
+        in.what = Intent::Do::Route;
+        in.note = std::string("on the route to ") + name;
         return in;
     }
     if (dist(w.pos, *floor) > kClickNear || !w.nav.line_open(w.pos, *floor)) {
@@ -294,20 +299,20 @@ Intent Activator::run(const World& w, const Task& task, EntityMemory& memory) {
     if (!w.can_cast) {
         return in;
     }
-    dbg("activate: clicking %s #%d at %.0f cells", name, poi->id, dist(w.pos, poi->at));
-    pending_ = Pending{*poi, w.now};
+    dbg("activate: clicking %s #%d at %.0f cells", name, poi.id, dist(w.pos, poi.at));
+    pending_ = Pending{poi, w.now};
     stirred_ = w.now;
-    Memo& m = memory[task.key];
+    Memo& m = memory[poi_key(TaskKind::Activate, poi)];
     if (m.first == Clock::time_point{}) {
         m.first = w.now;
     }
-    if (!stay_ && stay_max(w.cfg, poi->kind).count() > 0) {
-        stay_ = Stay{*poi, w.now};
-        dbg("activate: staying by %s #%d at %d,%d", name, poi->id, poi->at.x, poi->at.y);
+    if (!stay_ && stay_max(w.cfg, poi.kind).count() > 0) {
+        stay_ = Stay{poi, w.now};
+        dbg("activate: staying by %s #%d at %d,%d", name, poi.id, poi.at.x, poi.at.y);
     }
     in.what = Intent::Do::Interact;
-    in.entity = poi->id;
-    in.at = poi->at;
+    in.entity = poi.id;
+    in.at = poi.at;
     in.note = std::string("clicking ") + name;
     return in;
 }

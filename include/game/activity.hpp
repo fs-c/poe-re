@@ -185,7 +185,8 @@ struct MonsterDebuff {
 };
 
 // A live, hostile, attackable monster. A boss in an invulnerable phase is not
-// attackable and is not listed.
+// attackable and is not listed, nor is one not in play yet (hidden_monster:
+// frozen Legion monsters, ones still to emerge).
 struct Monster {
     std::int32_t id = 0;
     GridPoint at{};

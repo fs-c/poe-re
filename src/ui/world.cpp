@@ -8,7 +8,7 @@
 
 namespace poe::ui {
 
-void draw_world(const sim::FrameSnapshot& snap,
+void draw_world(const sim::FrameSnapshot& snap, const View& view,
                 const std::optional<sim::Sim::LiveView>& live) {
     if (!live || !snap.activity.valid) {
         return;
@@ -40,6 +40,39 @@ void draw_world(const sim::FrameSnapshot& snap,
             have_prev = ok;
         }
     };
+
+    if (view.cell_grid) {
+        const GridPoint c = snap.activity.pos;
+        const float lo_x = static_cast<float>(c.x - kCellGridHalf) * kCellWorld;
+        const float lo_y = static_cast<float>(c.y - kCellGridHalf) * kCellWorld;
+        const float span = static_cast<float>(2 * kCellGridHalf + 1) * kCellWorld;
+        const auto line = [&](float ax, float ay, float bx, float by, ImU32 color) {
+            ImVec2 a{};
+            ImVec2 b{};
+            if (ground(ax, ay, &a) && ground(bx, by, &b)) {
+                dl->AddLine(a, b, color, 1.0f);
+            }
+        };
+        const ImU32 color = IM_COL32(255, 255, 255, 110);
+        for (int i = 0; i <= 2 * kCellGridHalf + 1; ++i) {
+            const float f = static_cast<float>(i) * kCellWorld;
+            line(lo_x + f, lo_y, lo_x + f, lo_y + span, color);
+            line(lo_x, lo_y + f, lo_x + span, lo_y + f, color);
+        }
+        // The player's own cell.
+        ImVec2 q[4];
+        const float cx = static_cast<float>(c.x) * kCellWorld;
+        const float cy = static_cast<float>(c.y) * kCellWorld;
+        if (ground(cx, cy, &q[0]) && ground(cx + kCellWorld, cy, &q[1]) &&
+            ground(cx + kCellWorld, cy + kCellWorld, &q[2]) &&
+            ground(cx, cy + kCellWorld, &q[3])) {
+            dl->AddQuadFilled(q[0], q[1], q[2], q[3], IM_COL32(255, 255, 255, 60));
+        }
+    }
+
+    if (!view.world) {
+        return;
+    }
 
     const auto& pilot = snap.pilot;
     const float px = live->x;

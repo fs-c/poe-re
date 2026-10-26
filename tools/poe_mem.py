@@ -118,6 +118,10 @@ POOL_CURRENT = OFF["kPoolCurrent"]
 OMP_RARITY = OFF["kObjectMagicRarity"]
 TARGETABLE_ON = OFF["kTargetableIsTargetable"]
 TARGETABLE_HIDDEN = OFF["kTargetableHiddenFromPlayer"]
+BUFFS_BEGIN = OFF["kBuffsListBegin"]
+BUFFS_END = OFF["kBuffsListEnd"]
+BUFF_DEFINITION = OFF["kBuffDefinition"]
+BUFF_DEF_NAME = OFF["kBuffDefNamePtr"]
 
 ACTOR_SKILL_MANAGER = OFF["kActorSkillManager"]
 MANAGER_COOLDOWNS = OFF["kSkillManagerCooldownsBegin"]
@@ -496,6 +500,18 @@ class Poe(Proc):
             out.append(self.ptr(node + 0x28))
             stack.append(self.ptr(node))
             stack.append(self.ptr(node + 0x10))
+        return out
+
+    def buff_names(self, buffs: int) -> list[str]:
+        """BuffDefinitions ids of the buffs on a Buffs component."""
+        begin, end = self.ptr(buffs + BUFFS_BEGIN), self.ptr(buffs + BUFFS_END)
+        if not begin or end < begin or end - begin > 8 * 128:
+            return []
+        out = []
+        for i in range(begin, end, 8):
+            definition = self.ptr(self.ptr(i) + BUFF_DEFINITION)
+            name = self.ptr(definition + BUFF_DEF_NAME) if definition else 0
+            out.append(self.dat_string(name) if name else "?")
         return out
 
     def pool(self, life: int, base: int) -> tuple[int, int]:
@@ -976,6 +992,146 @@ def cmd_poi_watch(p: Poe, args) -> None:
         out.close()
 
 
+# A monster's components compared byte for byte by monster-watch.
+MONSTER_WATCHED_COMPONENTS = ("Monster", "Targetable", "Transitionable", "StateMachine")
+
+
+def cmd_monster_watch(p: Poe, args) -> None:
+    """Monsters that are there but cannot be hit yet (not spawned in, frozen,
+    invulnerable phases): what tells them apart. Every live monster near you
+    is listed when it appears, with its buffs and whether the overlay counts
+    it as an attackable hostile ("listed"); then what changes in it: alliance,
+    Targetable/Monster/Transitionable/StateMachine bytes, buffs, its action,
+    when it first moves, its life. Play normally; ambushers, Legion and boss
+    phases are what this is for."""
+    out = open(args.out, "w", encoding="utf-8") if args.out else None
+    me_alliance = p.player()["alliance"]
+
+    def emit(text: str) -> None:
+        print(text, flush=True)
+        if out:
+            out.write(text + "\n")
+
+    def sample(h: int, comps: dict[str, int]) -> dict:
+        loc = p.location(h)
+        life = comps["Life"]
+        tgt = comps.get("Targetable", 0)
+        actor = comps.get("Actor", 0)
+        cur = p.ptr(actor + ACTOR_CURRENT_ACTION) if actor else 0
+        alliance = p.u16(loc + LOC_ALLIANCE) or 0
+        on = p.u8(tgt + TARGETABLE_ON) if tgt else None
+        hidden = p.u8(tgt + TARGETABLE_HIDDEN) if tgt else None
+        hp = p.pool(life, LIFE_POOL_LIFE)
+        return {
+            "grid": (p.i32(loc + LOC_GRID), p.i32(loc + LOC_GRID + 4)),
+            "life": hp[0] + p.pool(life, LIFE_POOL_ES)[0],
+            "alliance": alliance,
+            "listed": bool(((alliance ^ me_alliance) & 0x7FFF) and hp[0] > 0 and on and not hidden),
+            "buffs": sorted(p.buff_names(comps["Buffs"])) if "Buffs" in comps else [],
+            "action": p.i16(cur + ACTION_SKILL_ID) if cur else None,
+            "mem": {k: p.read(comps[k], args.bytes) for k in MONSTER_WATCHED_COMPONENTS
+                    if comps.get(k)},
+        }
+
+    def scan(known: dict[int, dict]) -> dict[int, dict]:
+        px, py = p.player()["grid"]
+        found = {}
+        for h in p.awake_handles():
+            loc = p.location(h)
+            if not loc or (p.u8(h + GAME_OBJECT_FLAGS) or 0) & 1:
+                continue
+            gx, gy = p.i32(loc + LOC_GRID), p.i32(loc + LOC_GRID + 4)
+            if gx is None or (gx - px) ** 2 + (gy - py) ** 2 > args.radius ** 2:
+                continue
+            eid = p.u32(h + GAME_OBJECT_ID)
+            if eid in known:
+                continue
+            comps = p.components(h)
+            if "Monster" not in comps or "Life" not in comps:
+                continue
+            if p.pool(comps["Life"], LIFE_POOL_LIFE)[0] <= 0:
+                continue
+            path = p.entity_path(h)
+            found[eid] = {"h": h, "path": path, "comps": comps,
+                          "rarity": p.i32(comps["ObjectMagicProperties"] + OMP_RARITY)
+                          if "ObjectMagicProperties" in comps else None,
+                          "s": sample(h, comps), "moved": False}
+        return found
+
+    def describe(eid: int, m: dict, t: float, what: str) -> None:
+        s = m["s"]
+        emit(f"{t:7.2f}s {what} id {eid} {m['path']} rarity {m['rarity']} @{s['grid']} "
+             f"life {s['life']} alliance {s['alliance']:#x} listed {s['listed']} "
+             f"action {s['action']} buffs {s['buffs']}")
+        emit("          components: " + ", ".join(sorted(m["comps"])))
+        for name, raw in s["mem"].items():
+            emit(f"          {name} +0x00..0x7f: " + " ".join(f"{b:02x}" for b in raw[:0x80]))
+
+    def pointer(raw: bytes, i: int) -> bool:
+        q = int.from_bytes(raw[i - i % 8:i - i % 8 + 8], "little")
+        return 0x10000000000 <= q <= 0x7FFFFFFFFFFF
+
+    t0 = time.perf_counter()
+    known: dict[int, dict] = {}
+    emit(f"watching {args.seconds:.0f}s, radius {args.radius:.0f}: play now")
+    actor = p.component(p.player_handle(), "Actor")
+    last_action, next_scan = None, 0.0
+    while (t := time.perf_counter() - t0) < args.seconds:
+        if t >= next_scan:
+            next_scan = t + 0.5
+            for eid, m in scan(known).items():
+                known[eid] = m
+                describe(eid, m, t, "appeared")
+        for eid, m in list(known.items()):
+            h = m["h"]
+            if p.u32(h + GAME_OBJECT_ID) != eid or (p.u8(h + GAME_OBJECT_FLAGS) or 0) & 1:
+                emit(f"{t:7.2f}s gone id {eid}")
+                del known[eid]
+                continue
+            old, new = m["s"], sample(h, m["comps"])
+            tag = f"{t:7.2f}s id {eid}"
+            if new["life"] <= 0:
+                emit(f"{tag} died")
+                del known[eid]
+                continue
+            if not m["moved"] and old["grid"] != new["grid"] and None not in new["grid"]:
+                dx, dy = new["grid"][0] - old["grid"][0], new["grid"][1] - old["grid"][1]
+                if dx * dx + dy * dy > 4:
+                    m["moved"] = True
+                    emit(f"{tag} first moved {old['grid']} -> {new['grid']}")
+            if new["life"] != old["life"]:
+                emit(f"{tag} life {old['life']} -> {new['life']}")
+            for key in ("alliance", "listed", "action"):
+                if new[key] != old[key]:
+                    emit(f"{tag} {key} {old[key]} -> {new[key]}")
+            if new["buffs"] != old["buffs"]:
+                gained = sorted(set(new["buffs"]) - set(old["buffs"]))
+                lost = sorted(set(old["buffs"]) - set(new["buffs"]))
+                emit(f"{tag} buffs +{gained} -{lost}")
+            for name, raw in new["mem"].items():
+                was = old["mem"].get(name)
+                if raw is None or was is None or raw == was:
+                    continue
+                changes = [f"+{i:#x} {was[i]:02x}->{raw[i]:02x}" for i in range(len(raw))
+                           if was[i] != raw[i] and not (pointer(was, i) and pointer(raw, i))]
+                if changes:
+                    more = f" (+{len(changes) - 16} more)" if len(changes) > 16 else ""
+                    emit(f"{tag} {name}: {' '.join(changes[:16])}{more}")
+            if not m["moved"]:
+                new["grid"] = old["grid"]  # first move is measured from where it appeared
+            m["s"] = new
+        cur = p.ptr(actor + ACTOR_CURRENT_ACTION)
+        if cur != last_action:
+            last_action = cur
+            if cur:
+                target = p.u64(cur + 0x128) or 0
+                tid = p.u32(target + GAME_OBJECT_ID) if target >= 0x10000 else None
+                emit(f"{t:7.2f}s player action {p.i16(cur + ACTION_SKILL_ID)} target id {tid}")
+        time.sleep(0.05)
+    if out:
+        out.close()
+
+
 def cmd_doors(p: Poe, _args) -> None:
     """Every door (TriggerableBlockage) of the area, as the overlay reads it:
     state, rect, and the cells opening it makes of the walk grid. 'to open' is
@@ -1127,6 +1283,14 @@ def main() -> None:
                     help="bytes of each component compared")
     pw.add_argument("--out", help="also write the output to this file")
     pw.set_defaults(fn=cmd_poi_watch)
+
+    mw = sub.add_parser("monster-watch")
+    mw.add_argument("seconds", type=float, nargs="?", default=600.0)
+    mw.add_argument("--radius", type=float, default=150.0, help="location cells")
+    mw.add_argument("--bytes", type=lambda v: int(v, 0), default=0x100,
+                    help="bytes of each watched component compared")
+    mw.add_argument("--out", help="also write the output to this file")
+    mw.set_defaults(fn=cmd_monster_watch)
 
     m = sub.add_parser("monsters")
     m.add_argument("radius", type=int, nargs="?", default=200)

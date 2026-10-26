@@ -3,6 +3,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 
@@ -10,6 +11,10 @@ namespace poe {
 
 // DebugView Include filter: *[poe-re]*
 inline constexpr char kDbgTag[] = "[poe-re]";
+
+// Also handed every line (without the tag) while set: the auto-play Recorder.
+// Any thread.
+inline std::atomic<void (*)(const char* line)> g_dbg_sink{nullptr};
 
 inline void dbg(const char* fmt, ...) {
     char buf[512];
@@ -27,6 +32,9 @@ inline void dbg(const char* fmt, ...) {
     }
     OutputDebugStringA(buf);
     OutputDebugStringA("\n");
+    if (const auto sink = g_dbg_sink.load(std::memory_order_acquire)) {
+        sink(buf + n);
+    }
 }
 
 }  // namespace poe

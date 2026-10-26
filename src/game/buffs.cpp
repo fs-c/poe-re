@@ -101,6 +101,23 @@ std::optional<BuffSnapshot> read_buff(const Game& game, std::uintptr_t addr) {
     return snap;
 }
 
+// The Buff* list of a Buffs component into `ptrs`; its length, nothing when
+// it cannot be read.
+std::optional<std::size_t> buff_list(const Game& game, std::uintptr_t buffs,
+                                     std::uintptr_t (&ptrs)[kMaxBuffs]) {
+    const auto begin = game.read<std::uintptr_t>(buffs + off::kBuffsListBegin);
+    const auto end = game.read<std::uintptr_t>(buffs + off::kBuffsListEnd);
+    if (!begin || !end || *end < *begin || (*end - *begin) % 8 != 0 ||
+        (*end - *begin) / 8 > kMaxBuffs) {
+        return std::nullopt;
+    }
+    const auto count = static_cast<std::size_t>((*end - *begin) / 8);
+    if (count > 0 && !game.read(*begin, ptrs, count * 8)) {
+        return std::nullopt;
+    }
+    return count;
+}
+
 }  // namespace
 
 std::optional<BuffsSnapshot> read_buffs(const Game& game,
@@ -109,25 +126,36 @@ std::optional<BuffsSnapshot> read_buffs(const Game& game,
     if (buffs == 0) {
         return std::nullopt;
     }
-    const auto begin = game.read<std::uintptr_t>(buffs + off::kBuffsListBegin);
-    const auto end = game.read<std::uintptr_t>(buffs + off::kBuffsListEnd);
-    if (!begin || !end || *end < *begin || (*end - *begin) % 8 != 0 ||
-        (*end - *begin) / 8 > kMaxBuffs) {
-        return std::nullopt;
-    }
-    const auto count = static_cast<std::size_t>((*end - *begin) / 8);
     std::uintptr_t ptrs[kMaxBuffs];
-    if (count > 0 && !game.read(*begin, ptrs, count * 8)) {
+    const auto count = buff_list(game, buffs, ptrs);
+    if (!count) {
         return std::nullopt;
     }
     BuffsSnapshot snap;
-    snap.buffs.reserve(count);
-    for (std::size_t i = 0; i < count; ++i) {
+    snap.buffs.reserve(*count);
+    for (std::size_t i = 0; i < *count; ++i) {
         if (auto buff = read_buff(game, ptrs[i])) {
             snap.buffs.push_back(std::move(*buff));
         }
     }
     return snap;
+}
+
+std::optional<bool> has_buff(const Game& game, std::uintptr_t buffs, std::string_view id) {
+    std::uintptr_t ptrs[kMaxBuffs];
+    const auto count = buff_list(game, buffs, ptrs);
+    if (!count) {
+        return std::nullopt;
+    }
+    for (std::size_t i = 0; i < *count; ++i) {
+        const auto definition = plausible_ptr(ptrs[i])
+                                    ? game.read<std::uintptr_t>(ptrs[i] + off::kBuffDefinition)
+                                    : std::nullopt;
+        if (definition && *definition != 0 && definition_name(game, *definition) == id) {
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace poe

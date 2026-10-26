@@ -378,7 +378,10 @@ bool ActivityTracker::scan(const Game& game, const GameObjectHandle& player,
             ((*hostile ^ *player_alliance) & 0x7FFF) == 0 ||
             game.read<std::int32_t>(life + off::kLifePoolLife + off::kPoolCurrent)
                     .value_or(0) <= 0 ||
-            !attackable(game, comps.get(Component::Targetable))) {
+            !attackable(game, comps.get(Component::Targetable)) ||
+            (comps.get(Component::Buffs) != 0 &&
+             has_buff(game, comps.get(Component::Buffs), off::kBuffIdHiddenMonster)
+                 .value_or(true))) {
             return;
         }
         Monster m;

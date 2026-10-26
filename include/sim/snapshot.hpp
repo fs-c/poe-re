@@ -32,6 +32,8 @@ struct FrameSnapshot {
     std::vector<SkillStatus> skill_status;
     bool paused = false;
     std::string action_note;
+    // The auto-play recording being written (Recorder), empty when none.
+    std::string recording;
 };
 
 }  // namespace poe::sim

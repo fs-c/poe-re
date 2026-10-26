@@ -57,6 +57,7 @@ set(POE_SIM_PURE_SOURCES
     src/sim/config.cpp
     src/sim/decide.cpp
     src/sim/door.cpp
+    src/sim/explore.cpp
     src/sim/explore_plan.cpp
     src/sim/flask_auto.cpp
     src/sim/keep_up.cpp
@@ -77,9 +78,9 @@ set(POE_INPROC_SOURCES
     src/game/skills.cpp
     src/game/actions.cpp
     ${POE_SIM_PURE_SOURCES}
-    src/sim/explore.cpp
     src/sim/mover.cpp
     src/sim/pilot.cpp
+    src/sim/recorder.cpp
     src/sim/sim.cpp
     src/ui/panel.cpp
     src/ui/map.cpp

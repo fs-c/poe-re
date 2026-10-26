@@ -164,13 +164,17 @@ class Coverage {
     std::vector<std::uint8_t> cells_;
 };
 
-// A place the tour has to go to whatever it sees on the way (a strongbox to
-// open). Ids are only unique within an area, so `at` is part of who it is.
+// A place the tour goes to for its own sake (a chest to open), when that is
+// worth the walking: `worth` seconds of exploring. Ids are only unique within
+// an area, so `at` is part of who it is.
 struct Objective {
     std::int32_t id = 0;
     GridPoint at{};
+    float worth = 0.0f;
 
-    friend bool operator==(const Objective&, const Objective&) = default;
+    friend bool operator==(const Objective& a, const Objective& b) {
+        return a.id == b.id && a.at == b.at;
+    }
 };
 
 // A place to stand (a node's point), and the cover cells it was chosen to
@@ -191,10 +195,12 @@ struct Tour {
 };
 
 // Stops that together see every reachable cover cell not yet covered, and one
-// by each reachable objective, in a quick walking order from `start`. The
-// cover stops are a greedy set cover; the order is nearest-neighbour improved
-// by 2-opt and Or-opt over the time to move between stops under `model`.
-// Empty when there is no open floor near `start` or when cancelled.
+// by each reachable objective worth its stop, in a quick walking order from
+// `start`. The cover stops are a greedy set cover; the order is
+// nearest-neighbour improved by 2-opt and Or-opt over the time to move between
+// stops under `model`. Then the objective whose stop adds the most time over
+// its worth is left out, again until each left pays for itself. Empty when
+// there is no open floor near `start` or when cancelled.
 std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
                               GridPoint start, int radius,
                               const MoveModel& model,
@@ -202,9 +208,14 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
                               const Cancel* cancel = nullptr);
 
 // Where in `stops` from index `from` on (`pos` before it) an objective at `at`
-// adds the least straight-line walking: the index to insert it at.
-std::size_t cheapest_insertion(const std::vector<TourStop>& stops,
-                               std::size_t from, GridPoint pos, GridPoint at);
+// adds the least straight-line walking: the index to insert it at, and the
+// location cells it adds.
+struct Insertion {
+    std::size_t index = 0;
+    float cells = 0.0f;
+};
+Insertion cheapest_insertion(const std::vector<TourStop>& stops, std::size_t from,
+                             GridPoint pos, GridPoint at);
 
 // Open-path ordering of `dist` (n x n, row-major, symmetric) starting at
 // node 0. Exposed for the test.

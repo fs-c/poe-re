@@ -104,14 +104,14 @@ struct LootRule {
     float worth = 10.0f;
 };
 
-// What auto-play does about the POIs of one activatable kind (MapPoiKind).
-// Either way one is clicked when it is worth the detour, never during a fight.
+// What auto-play does about the POIs of one activatable kind (MapPoiKind):
+// On, each is a stop on the route when the walking it adds is worth it
+// (Explorer), and is clicked there, never during a fight (Activator).
 enum class ActivatePolicy : int {
     Off = 0,
-    OnTheWay,  // when the route passes by
-    Seek,      // also a stop on the route
+    On,
 };
-inline constexpr const char* kActivatePolicyNames = "Off\0On the way\0Seek\0";
+inline constexpr const char* kActivatePolicyNames = "Off\0On\0";
 
 struct ActivateRule {
     ActivatePolicy policy = ActivatePolicy::Off;
@@ -125,10 +125,12 @@ inline constexpr Limits<int> kActivateStay{0, 120};
 inline constexpr Limits<int> kExploreRadius{48, 400};
 inline constexpr Limits<float> kManualPause{0.5f, 30.0f};
 inline constexpr Limits<int> kAttackRange{32, 148};
-inline constexpr Limits<float> kAttackPause{0.1f, 10.0f};
+inline constexpr Limits<float> kGlide{0.1f, 2.0f};
 inline constexpr Limits<float> kDpsWindow{0.5f, 15.0f};
 // Incoming damage, as a fraction of health max per second.
 inline constexpr Limits<float> kDanger{0.02f, 1.0f};
+// Of health max.
+inline constexpr Limits<float> kHealth{0.1f, 0.95f};
 inline constexpr std::size_t kMaxRules = 48;
 
 // Everything Off; worth by kind, staying by the kinds that let monsters out.
@@ -139,24 +141,31 @@ struct AutoPlayConfig {
     // how long it waits after the player's own input.
     int radius = 175;
     float manual_pause_s = 1.0f;
+    // Write the run down for tools/trace.py (Recorder): auto-play's or the
+    // player's own, with auto-play deciding on the side.
+    bool record = false;
     // ActiveSkills ids of the movement skills it uses; empty walks.
     std::string travel_id;
     std::string blink_id;
-    // Combat. Attacks go out within `range`; the pause is the least time
-    // between attacks (a trigger skill can be fired faster than is useful);
-    // kill times are estimated over the DPS window.
+    // Combat. Attacks go out within `range`; after each one it moves for
+    // `glide_s` before the next (Combat); kill times are estimated over the
+    // DPS window.
     std::string attack_id;
     int range = 76;
-    float attack_pause_s = 0.4f;
+    float glide_s = 0.35f;
     float dps_window_s = 3.0f;
     // By rarity: Normal, Magic, Rare, Unique.
     std::array<RarityRule, 4> targets{{{TargetPolicy::Ignore, 0.0f},
                                        {TargetPolicy::Kill, 3.0f},
                                        {TargetPolicy::Kill, 8.0f},
                                        {TargetPolicy::Kill, 0.0f}}};
-    // Keep more distance from this much incoming damage, leave at this.
+    // Health left: flee below flee_health until back at recover_health; be
+    // careful below careful_health, or from danger_space incoming damage (of
+    // health max per second). See Combat.
+    float flee_health = 0.4f;
+    float recover_health = 0.7f;
+    float careful_health = 0.7f;
     float danger_space = 0.08f;
-    float danger_leave = 0.25f;
     bool loot = false;
     std::vector<LootRule> loot_rules;
     // By MapPoiKind; only the activatable kinds are used.
