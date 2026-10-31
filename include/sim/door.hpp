@@ -12,31 +12,37 @@
 
 namespace poe::sim {
 
-// The walk grid has every door open (see Door), so the route goes straight
-// through them; this opens the closed ones on the way.
+// The walk grid has every door open (see Door), so moves (the route's, to
+// loot, to chests, in a fight) go straight through them; this opens the
+// closed ones on the way.
 //
-// The first closed door the route crosses within reach is clicked (Interact:
-// the character walks there and opens it). Nothing else is done while that
-// walk is on or the door has just been clicked. A door still closed
-// kRetry after a click is clicked again, kMaxClicks times, then left alone
-// for good: the route will find it shut and give up its stop.
+// The first closed door a move's way crosses is clicked once the player is
+// near it (Interact: the character walks the rest and opens it). Nothing else
+// is done while that walk is on or the door has just been clicked. A door
+// still closed kRetry after a click is clicked again; it is left alone for
+// good after kMaxFailures clicks that did not take with the player at it, or
+// kMaxCutShort walks there cut short: moves through it then stall (the route
+// gives up its stop, other tasks are left alone). A click left because
+// another task took the player away counts as neither.
 class DoorOpener {
    public:
     void reset() { *this = DoorOpener{}; }
 
-    // The door to click now, if any. `ahead`: the rest of the leg from the
-    // player (Explorer::ahead). `busy`: the Interact action is live (walking
-    // to the door).
+    // The door to click now, if any. `ahead`: the way the player at `pos`
+    // is about to walk. `busy`: the Interact action is live
+    // (walking to the door).
     std::optional<Door> tick(const ActivitySnapshot& activity,
-                             const std::vector<GridPoint>& ahead, bool busy,
+                             const std::vector<GridPoint>& ahead, GridPoint pos, bool busy,
                              std::chrono::steady_clock::time_point now);
 
-    // Not empty while a door is being opened: the Pilot holds the route.
+    // Not empty while a door is being opened: the move waits.
     [[nodiscard]] const std::string& note() const { return note_; }
 
    private:
     struct Tries {
-        int clicks = 0;
+        bool clicked = false;  // a click waits for its outcome
+        int failures = 0;
+        int cut_short = 0;
         std::chrono::steady_clock::time_point last{};
     };
 

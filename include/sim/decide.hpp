@@ -85,7 +85,7 @@ enum class PilotMode : std::uint8_t {
     Attack,
     Stay,
     Space,  // stay, keeping further out while taking damage
-    Door,   // opening a closed door on the route
+    Door,   // opening a closed door on the way
     Loot,
     Activate,  // clicking a chest or strongbox open, or staying by one
     Route,

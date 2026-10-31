@@ -10,9 +10,18 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-// Time after a click before the door is clicked again.
+// Time after a click (or the walk it started) before the door is clicked again.
 constexpr auto kRetry = std::chrono::milliseconds(1500);
-constexpr int kMaxClicks = 3;
+// Location cells from the door it is clicked within; the route walks there
+// first, the game's Interact the rest.
+constexpr float kClickNear = 24.0f;
+// A click that had its time with the player further than this from the door
+// (location cells) was cut short, which says nothing about the door. Doors
+// are wide, the player stops at its middle or a side.
+constexpr float kReach = 15.0f;
+// Clicks that did not take, and walks cut short, before a door is left alone.
+constexpr int kMaxFailures = 3;
+constexpr int kMaxCutShort = 3;
 
 }  // namespace
 
@@ -45,21 +54,21 @@ const Door* door_ahead(const ActivitySnapshot& activity,
 }
 
 std::optional<Door> DoorOpener::tick(const ActivitySnapshot& activity,
-                                     const std::vector<GridPoint>& ahead,
+                                     const std::vector<GridPoint>& ahead, GridPoint pos,
                                      bool busy, Clock::time_point now) {
     note_.clear();
-    // Given up: clicked as often as allowed, and the last click had its time.
     const auto given_up = [&](const Door& door) {
         const auto it = tries_.find(door.id);
-        return it != tries_.end() && it->second.clicks >= kMaxClicks &&
-               now - it->second.last >= kRetry;
+        return it != tries_.end() && (it->second.failures >= kMaxFailures ||
+                                      it->second.cut_short >= kMaxCutShort);
     };
     const Door* door = door_ahead(activity, ahead, given_up);
     if (door == nullptr) {
         return std::nullopt;
     }
     Tries& t = tries_[door->id];
-    if (t.clicks > 0) {
+    const float away = dist(pos, door->at);
+    if (t.clicked) {
         // Clicked: the walk there, then the door's time to open.
         if (busy) {
             t.last = now;
@@ -68,15 +77,31 @@ std::optional<Door> DoorOpener::tick(const ActivitySnapshot& activity,
             note_ = busy ? "walking to a door" : "opening a door";
             return std::nullopt;
         }
+        // Still shut. Only a click with the player at the door says it did
+        // not take; further away the walk there was cut short, and beyond
+        // clicking distance something else (a fight, loot) took the player away.
+        t.clicked = false;
+        if (away <= kReach) {
+            ++t.failures;
+            dbg("door: #%d did not open (%d in a row)", door->id, t.failures);
+        } else if (away <= kClickNear) {
+            ++t.cut_short;
+            dbg("door: #%d walk cut short %.0f cells away (%d)", door->id, away,
+                t.cut_short);
+        }
+        if (given_up(*door)) {
+            dbg("door: leaving #%d shut", door->id);
+            return std::nullopt;
+        }
     }
-    if (busy) {
-        // Walking to another door: this one waits.
+    if (busy || away > kClickNear) {
+        // Walking to another door, or the route walks closer to this one.
         return std::nullopt;
     }
-    ++t.clicks;
+    t.clicked = true;
     t.last = now;
-    dbg("door: opening #%d at %d,%d (try %d)", door->id, door->at.x, door->at.y,
-        t.clicks);
+    dbg("door: opening #%d at %d,%d from %.0f cells (try %d)", door->id, door->at.x,
+        door->at.y, away, t.failures + t.cut_short + 1);
     note_ = "opening a door";
     return *door;
 }

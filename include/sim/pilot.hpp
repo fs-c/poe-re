@@ -78,8 +78,9 @@ struct PilotSnapshot {
 //      only by a wide margin
 //   4. its part carries it out as an Intent: moves through the Mover, casts
 //      and clicks through Controls. A task whose moves get the player nowhere
-//      (StallWatch) is left alone kStallBan, and given up after kMaxStalls. Following the route opens closed doors on
-//      it (the walk grid has them open) before walking through.
+//      (StallWatch) is left alone kStallBan, and given up after kMaxStalls. A move
+//      whose way crosses a closed door (the walk grid has them open) opens
+//      it first, whichever part moves.
 // The debug log gets a "decide:" line (JSON) whenever the chosen task changes.
 class Pilot {
    public:
@@ -110,9 +111,11 @@ class Pilot {
     // their origin has moved on.
     void refresh_fields(const Explorer& route, GridPoint pos);
     Intent run(const World& w, const Task& task);
-    // Following the route from `here`: a closed door on it is clicked open,
-    // else on toward the next leg point.
+    // Following the route from `here`: on toward the next leg point.
     Intent follow_route(const World& w, Explorer& route, GridPoint here);
+    // A move from `here` whose straight line crosses a closed door (the walk
+    // grid has them open) opens the door instead, whichever part it is for.
+    void open_doors(const World& w, GridPoint here, Intent& in);
     // Debug log: a change of mode, of the chosen task.
     void log_changes(const PilotSnapshot& s);
 

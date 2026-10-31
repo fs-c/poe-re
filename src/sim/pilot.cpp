@@ -321,10 +321,11 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
                 in.mode = PilotMode::Attack;
                 in.note = "swinging";
             }
+        } else {
+            open_doors(w, here, in);
         }
     }
-    if (task.key.kind != TaskKind::Explore && in.mode != PilotMode::Route &&
-        in.mode != PilotMode::Door) {
+    if (in.mode != PilotMode::Route) {
         // Doing something else: standing still is not being stuck.
         route.hold();
     }
@@ -388,25 +389,26 @@ Intent Pilot::run(const World& w, const Task& task) {
     return in;
 }
 
+void Pilot::open_doors(const World& w, GridPoint here, Intent& in) {
+    if (in.what != Intent::Do::Move || !w.can_cast) {
+        return;
+    }
+    const auto door = doors_.tick(w.activity, {here, in.at}, here, w.interacting, w.now);
+    if (!door && doors_.note().empty()) {
+        return;
+    }
+    in = Intent{};
+    in.mode = PilotMode::Door;
+    in.note = doors_.note();
+    if (door) {
+        in.what = Intent::Do::Interact;
+        in.entity = door->id;
+        in.at = door->at;
+    }
+}
+
 Intent Pilot::follow_route(const World& w, Explorer& route, GridPoint here) {
     Intent in;
-    // The walk grid has the doors open; they are opened before the route (or
-    // a movement skill) gets to one.
-    if (w.can_cast) {
-        const auto door = doors_.tick(w.activity, route.ahead(static_cast<float>(kAimCap)),
-                                      w.interacting, w.now);
-        if (door || !doors_.note().empty()) {
-            route.hold();
-            in.mode = PilotMode::Door;
-            in.note = doors_.note();
-            if (door) {
-                in.what = Intent::Do::Interact;
-                in.entity = door->id;
-                in.at = door->at;
-            }
-            return in;
-        }
-    }
     // Taking damage, travel skills keep out of the monsters, where they would
     // stop anyway.
     in.mode = PilotMode::Route;
