@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <string_view>
 
@@ -18,6 +19,8 @@ constexpr int kMaxAwake = 4096;
 constexpr int kMaxSleep = 16384;
 constexpr std::size_t kMaxMonsters = 256;
 constexpr std::size_t kMaxGroundItems = 256;
+// Ground items remembered for the area; the furthest are forgotten first.
+constexpr std::size_t kMaxItems = 2048;
 constexpr std::size_t kMaxPois = 4096;
 // Location cells: the widest rect a door is believed to rewrite.
 constexpr int kMaxDoorSize = 256;
@@ -272,8 +275,9 @@ bool ActivityTracker::read_door(const Game& game, std::int32_t id, GridPoint at,
     return true;
 }
 
-bool ActivityTracker::classify(const Game& game, std::uintptr_t entity,
-                               std::int32_t id, GridPoint at) {
+const ActivityTracker::Kind* ActivityTracker::classify(const Game& game,
+                                                       std::uintptr_t entity,
+                                                       std::int32_t id, GridPoint at) {
     const auto add_poi = [&](MapPoiKind kind) {
         if (pois_.size() < kMaxPois || pois_.contains(id)) {
             pois_[id] = {id, at, kind};
@@ -285,6 +289,7 @@ bool ActivityTracker::classify(const Game& game, std::uintptr_t entity,
         it = kinds_.insert_or_assign(id, Kind{entity}).first;
         pois_.erase(id);
         doors_.erase(id);
+        items_.erase(id);
         if (const auto path = read_entity_path(game, entity)) {
             if (const auto kind = classify_path(*path)) {
                 add_poi(*kind);
@@ -296,20 +301,23 @@ bool ActivityTracker::classify(const Game& game, std::uintptr_t entity,
     }
     Kind& kind = it->second;
     if (!kind.components_read) {
+        const auto handle = read_handle(game, entity);
+        if (!handle) {
+            return nullptr;
+        }
         kind.components_read = true;
-        if (const auto handle = read_handle(game, entity)) {
-            const auto comps = read_components(game, *handle);
-            const auto blockage = comps.get(Component::TriggerableBlockage);
-            // A door that cannot be read is left alone.
-            kind.scenery = comps.get(Component::Monster) == 0 &&
-                           comps.get(Component::WorldItem) == 0 &&
-                           (blockage == 0 || !read_door(game, id, at, blockage));
-            if (!pois_.contains(id) && comps.get(Component::AreaTransition) != 0) {
-                add_poi(MapPoiKind::Exit);
-            }
+        kind.handle = *handle;
+        kind.comps = read_components(game, *handle);
+        const auto blockage = kind.comps.get(Component::TriggerableBlockage);
+        // A door that cannot be read is left alone.
+        kind.scenery = kind.comps.get(Component::Monster) == 0 &&
+                       kind.comps.get(Component::WorldItem) == 0 &&
+                       (blockage == 0 || !read_door(game, id, at, blockage));
+        if (!pois_.contains(id) && kind.comps.get(Component::AreaTransition) != 0) {
+            add_poi(MapPoiKind::Exit);
         }
     }
-    return kind.scenery;
+    return &kind;
 }
 
 bool ActivityTracker::scan(const Game& game, const GameObjectHandle& player,
@@ -332,6 +340,7 @@ bool ActivityTracker::scan(const Game& game, const GameObjectHandle& player,
     }
     snap.awake = static_cast<int>(*size);
     std::vector<Monster> area_monsters;
+    std::unordered_set<std::int32_t> seen_items;
     const long long scan_sq = static_cast<long long>(kScanRange) * kScanRange;
     int visited = 0;
     walk_std_map(game, *head, kMaxAwake, [&](const StdMapNode& node) {
@@ -349,24 +358,22 @@ bool ActivityTracker::scan(const Game& game, const GameObjectHandle& player,
             return;
         }
         const auto id = entity_id(game, entity);
-        if (id == 0 || classify(game, entity, id, *at)) {
+        const Kind* kind = id != 0 ? classify(game, entity, id, *at) : nullptr;
+        if (kind == nullptr || kind->scenery) {
             return;
         }
-        const auto handle = read_handle(game, entity);
-        if (!handle) {
-            return;
-        }
-        const auto comps = read_components(game, *handle);
+        const auto& comps = kind->comps;
         if (const auto blockage = comps.get(Component::TriggerableBlockage)) {
             read_door(game, id, *at, blockage);
             return;
         }
         if (const auto world_item = comps.get(Component::WorldItem)) {
-            if (in_scan && snap.ground_items.size() < kMaxGroundItems) {
+            if (in_scan && seen_items.size() < kMaxGroundItems) {
                 if (auto item = read_ground_item(game, world_item)) {
                     item->id = id;
                     item->at = *at;
-                    snap.ground_items.push_back(std::move(*item));
+                    seen_items.insert(id);
+                    items_[id] = std::move(*item);
                 }
             }
             return;
@@ -397,7 +404,7 @@ bool ActivityTracker::scan(const Game& game, const GameObjectHandle& player,
         m.life = life_pool(game, life, off::kPoolCurrent);
         m.life_max = life_pool(game, life, off::kPoolMax);
         if (m.rarity >= kRarityRare && snap.in_near_range(m)) {
-            read_debuffs(game, *handle, m);
+            read_debuffs(game, kind->handle, m);
         }
         snap.monsters.push_back(std::move(m));
     });
@@ -405,6 +412,31 @@ bool ActivityTracker::scan(const Game& game, const GameObjectHandle& player,
     if (visited < snap.awake) {
         snap.incomplete = "entity walk stopped at " + std::to_string(visited) +
                           " of " + std::to_string(snap.awake);
+    }
+    // Items: in range as read now; further out as last seen, while their
+    // entity lives (checked on a map pass). One in range not read on a
+    // complete pass is gone.
+    for (auto it = items_.begin(); it != items_.end();) {
+        const auto& [id, item] = *it;
+        bool gone = false;
+        if (!seen_items.contains(id)) {
+            if (dist_sq(item.at, snap.pos) <= scan_sq) {
+                gone = snap.incomplete.empty();
+            } else if (map_pass) {
+                const auto kind = kinds_.find(id);
+                gone = kind == kinds_.end() || entity_id(game, kind->second.address) != id;
+            }
+        }
+        it = gone ? items_.erase(it) : std::next(it);
+    }
+    while (items_.size() > kMaxItems) {
+        items_.erase(std::max_element(items_.begin(), items_.end(), [&](const auto& a,
+                                                                        const auto& b) {
+            return dist_sq(a.second.at, snap.pos) < dist_sq(b.second.at, snap.pos);
+        }));
+    }
+    for (const auto& [id, item] : items_) {
+        snap.ground_items.push_back(item);
     }
     const auto publish_doors = [&] {
         snap.doors.clear();
@@ -468,11 +500,10 @@ void ActivityTracker::refresh_clickables(const Game& game, bool map_pass) {
             continue;
         }
         ++it;
-        const auto handle = read_handle(game, kind->second.address);
-        if (!handle) {
+        if (!kind->second.components_read) {
             continue;
         }
-        const auto comps = read_components(game, *handle);
+        const auto& comps = kind->second.comps;
         const auto read_u8 = [&](Component type, std::uint32_t offset) {
             const auto base = comps.get(type);
             return base != 0 ? game.read<std::uint8_t>(base + offset) : std::nullopt;

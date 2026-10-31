@@ -210,6 +210,8 @@ struct ActivitySnapshot {
     int near_range = 0;
     // Within kScanRange, read every pass (about every 80ms).
     std::vector<Monster> monsters;
+    // Within kScanRange as read this pass, plus the ones seen in this area
+    // further out that are still there.
     std::vector<GroundItem> ground_items;
     // Every monster in the area, position and rarity, as of the last map pass
     // (about once a second).
@@ -253,11 +255,15 @@ class ActivityTracker {
 
    private:
     // What an entity id was found to be, for the entity at `address`. Its
-    // path (POI or not) and components are read when first seen.
+    // path (POI or not), handle and components are read when first seen: an
+    // entity's components do not change while it lives.
     struct Kind {
         std::uintptr_t address = 0;
+        // The handle and components below are read (until then, retried).
         bool components_read = false;
         bool scenery = false;  // no Monster, WorldItem or door: never read again
+        GameObjectHandle handle{};
+        ComponentSet comps{};
     };
 
     // False when the lists cannot be read at all.
@@ -267,10 +273,10 @@ class ActivityTracker {
     void scan_and_log(const Game& game, const GameObjectHandle& player,
                       std::uintptr_t area,
                       std::chrono::steady_clock::time_point now);
-    // Classifies an entity, reading only what is not known yet. True when it
-    // is scenery.
-    bool classify(const Game& game, std::uintptr_t entity, std::int32_t id,
-                  GridPoint at);
+    // Classifies an entity, reading only what is not known yet. Null while
+    // its components cannot be read.
+    const Kind* classify(const Game& game, std::uintptr_t entity, std::int32_t id,
+                         GridPoint at);
     // Reads the state of the activatable POIs: all on a map pass, else the
     // ones within kScanRange.
     void refresh_clickables(const Game& game, bool map_pass);
@@ -286,6 +292,8 @@ class ActivityTracker {
     std::uintptr_t area_ = 0;
     std::unordered_map<std::int32_t, Kind> kinds_;
     std::unordered_map<std::int32_t, MapPoi> pois_;
+    // Every ground item seen in this area that is still there, as last read.
+    std::unordered_map<std::int32_t, GroundItem> items_;
     std::unordered_map<std::int32_t, Door> doors_;
     // A door was found since the walk grid was read.
     bool doors_found_ = false;
