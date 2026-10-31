@@ -16,6 +16,19 @@
 
 namespace poe::sim {
 
+// Milliseconds one tick spent, by part. The game waits for the tick, so a
+// slow one is a frame dip.
+struct TickTimes {
+    float player = 0.0f;    // player, buffs, flasks, skills and their automation
+    float activity = 0.0f;  // monsters, items, POIs, doors, walk grid
+    float explore = 0.0f;
+    float pilot = 0.0f;
+    float publish = 0.0f;  // the route's snapshot and the recording
+    float total = 0.0f;
+    // The slowest total lately.
+    float peak = 0.0f;
+};
+
 // What one tick read and decided, for the HUD.
 struct FrameSnapshot {
     std::string status = "waiting for the game";
@@ -34,6 +47,7 @@ struct FrameSnapshot {
     std::string action_note;
     // The auto-play recording being written (Recorder), empty when none.
     std::string recording;
+    TickTimes times;
 };
 
 }  // namespace poe::sim

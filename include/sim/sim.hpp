@@ -14,6 +14,7 @@
 #include "sim/snapshot.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -110,6 +111,10 @@ class Sim {
     std::atomic<std::int64_t> manual_at_{0};
     // The escape menu is open: input then belongs to the menu, not the game.
     std::atomic<bool> paused_{false};
+    // TickTimes::peak, since when, and when a slow tick was last logged.
+    float peak_ms_ = 0.0f;
+    std::chrono::steady_clock::time_point peak_at_{};
+    std::chrono::steady_clock::time_point slow_logged_{};
 };
 
 }  // namespace poe::sim

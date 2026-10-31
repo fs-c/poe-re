@@ -1127,6 +1127,26 @@ void draw_overlay(IDXGISwapChain* swap) {
     }
 }
 
+// Present waits for the overlay: a slow draw is a frame dip. Logged at most
+// once a second.
+void draw_overlay_timed(IDXGISwapChain* swap) {
+    constexpr double kSlowDrawMs = 3.0;
+    static LARGE_INTEGER logged_at{};
+    LARGE_INTEGER freq{};
+    LARGE_INTEGER from{};
+    LARGE_INTEGER to{};
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&from);
+    draw_overlay(swap);
+    QueryPerformanceCounter(&to);
+    const double took = 1000.0 * static_cast<double>(to.QuadPart - from.QuadPart) /
+                        static_cast<double>(freq.QuadPart);
+    if (took >= kSlowDrawMs && to.QuadPart - logged_at.QuadPart >= freq.QuadPart) {
+        logged_at = to;
+        dbg("perf: overlay draw %.1f ms", took);
+    }
+}
+
 void draw_overlay_seh(IDXGISwapChain* swap, UINT flags) {
     if (g_unloading.load() || (flags & DXGI_PRESENT_TEST) != 0 || !g_cs_ready) {
         return;
@@ -1139,7 +1159,7 @@ void draw_overlay_seh(IDXGISwapChain* swap, UINT flags) {
         return;
     }
     __try {
-        draw_overlay(swap);
+        draw_overlay_timed(swap);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         dbg("overlay raised 0x%08lX", GetExceptionCode());
         __try {

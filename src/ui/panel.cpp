@@ -694,6 +694,11 @@ void debug_tab(const sim::FrameSnapshot& snap, sim::Sim& sim) {
     }
     ImGui::SameLine();
     ImGui::TextDisabled("%s", snap.action_note.c_str());
+    const auto& t = snap.times;
+    ImGui::TextDisabled("tick %.1f ms (peak %.1f) · player %.1f · activity %.1f · "
+                        "explore %.1f · pilot %.1f · publish %.1f",
+                        t.total, t.peak, t.player, t.activity, t.explore, t.pilot,
+                        t.publish);
 
     if (ImGui::CollapsingHeader("Player", ImGuiTreeNodeFlags_DefaultOpen)) {
         if (snap.player && snap.player->life) {

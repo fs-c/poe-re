@@ -17,6 +17,15 @@ using Clock = std::chrono::steady_clock;
 constexpr std::size_t kMaxQueued = 8;
 // Input events held between two ticks.
 constexpr std::size_t kMaxInputs = 4096;
+// A tick slower than this is logged (at most every kSlowLogEvery) with its
+// parts; the panel shows the slowest of the last kPeakHold.
+constexpr float kSlowTickMs = 4.0f;
+constexpr auto kSlowLogEvery = std::chrono::seconds(1);
+constexpr auto kPeakHold = std::chrono::seconds(2);
+
+float ms(Clock::time_point from, Clock::time_point to) {
+    return std::chrono::duration<float, std::milli>(to - from).count();
+}
 
 }  // namespace
 
@@ -144,6 +153,7 @@ void Sim::run_queued(const Controls& ctl) {
 }
 
 void Sim::tick(const std::function<void()>& request_pause) {
+    const auto started = Clock::now();
     FrameSnapshot snap;
     if (!ready()) {
         snap.status = "scanning the game";
@@ -198,8 +208,10 @@ void Sim::tick(const std::function<void()>& request_pause) {
     }
 
     snap.buffs = read_buffs(game_, player->handle);
+    const auto activity_from = Clock::now();
     snap.activity =
         activity_.update(game_, player->handle, player->session, cfg.near_range, now);
+    snap.times.activity = ms(activity_from, Clock::now());
     if (snap.buffs) {
         snap.flasks = read_flask_bar(game_, player->session, *snap.buffs);
     }
