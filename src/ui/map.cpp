@@ -461,12 +461,8 @@ void draw_body(const sim::FrameSnapshot& snap, sim::Sim& sim, const WalkMap& wal
                         order.push_back(at);
                     }
                     last_number = stop.number;
-                    // An objective's stop is cyan.
-                    const ImU32 col = stop.objective
-                                          ? (current ? IM_COL32(120, 240, 255, 255)
-                                                     : IM_COL32(80, 210, 240, 190))
-                                          : (current ? IM_COL32(255, 235, 120, 255)
-                                                     : IM_COL32(255, 210, 70, 170));
+                    const ImU32 col = current ? IM_COL32(255, 235, 120, 255)
+                                              : IM_COL32(255, 210, 70, 170);
                     dl->AddCircle(at, r, col, 12, current ? 2.0f : 1.0f);
                     char label[16];
                     std::snprintf(label, sizeof(label), "%d", stop.number);

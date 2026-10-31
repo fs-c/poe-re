@@ -35,7 +35,6 @@ struct ExploreStop {
     GridPoint at{};
     int number = 0;  // position in the tour, from 1
     StopState state = StopState::Pending;
-    bool objective = false;
     // The planned walk from the previous stop (empty for the first).
     std::vector<GridPoint> link;
 };
@@ -75,24 +74,18 @@ struct ExploreSnapshot {
     std::optional<GridPoint> destination;
 };
 
-// The route: a tour that sees every reachable part of the area and goes by
-// every objective worth the walking its stop adds, walked a leg at a time. It
-// plans and tracks progress; the Pilot moves the character.
+// The route: a tour that sees every reachable part of the area, walked a leg
+// at a time. It plans and tracks progress; the Pilot moves the character.
+// What lies off it (loot, chests) is priced as a detour by the parts that
+// want it, not stopped at.
 //
-// An objective turning up after the tour was planned is put into the rest of
-// it where it adds the least walking, if that is worth it. The route does not
-// leave an objective's stop on arriving: the stop is the Pilot's step
-// (objective_step) until the objective is no longer wanted (opened, given
-// up), and then counts as passed. Each objective gets at most one stop a tour.
+// The whole tour is planned again, at most every kReplanEvery, after the
+// route was left for a while (a detour), so its order suits where the player
+// is now. The old tour is followed meanwhile.
 //
-// The whole tour is planned again, at most every kReplanEvery, when an
-// objective turned up or the route was left for a while (a detour), so its
-// order suits where the player is now. The old tour is followed meanwhile.
-//
-// Going to a destination (go_to) instead, the tour is a trip there: a stop
-// by each objective worth the walking it adds on the way, then the
-// destination, which is stayed at like an objective's stop: following the
-// route there walks back to it, until start, stop or another go_to.
+// Going to a destination (go_to) instead, the tour is a trip there: one stop,
+// which is never left: following the route there walks back to it, until
+// start, stop or another go_to.
 //
 // Coverage is stamped from the player's position every tick, running or not,
 // so manual play counts. Start plans a tour over whatever is still open from
@@ -122,10 +115,8 @@ class Explorer {
     void stop();
     [[nodiscard]] bool running() const { return running_; }
     // Every tick: coverage within `radius` of the player, and planning while
-    // running. `model` prices the next leg planned; `objectives` are the ones
-    // wanted now.
+    // running. `model` prices the next leg planned.
     void update(int radius, const ActivitySnapshot& activity, const MoveModel& model,
-                std::vector<Objective> objectives,
                 std::chrono::steady_clock::time_point now);
 
     // Following the route from `pos`: the furthest leg point within `cap` on
@@ -149,10 +140,6 @@ class Explorer {
     // cells of walking. Empty when there is no leg.
     [[nodiscard]] std::vector<GridPoint> ahead(float reach) const;
 
-    // The objective the current stop is for, while it is still wanted:
-    // following the route now means going to it and doing it.
-    [[nodiscard]] std::optional<Objective> objective_step() const;
-
     // The walk grid's floor, for goals off the route. Null before the first
     // plan.
     [[nodiscard]] const std::shared_ptr<const NavGrid>& nav() const { return nav_; }
@@ -166,8 +153,6 @@ class Explorer {
         std::shared_ptr<const NavGrid> nav;
         std::optional<Tour> tour;
         std::vector<GridPoint> path;
-        // The objectives the tour was planned with.
-        std::vector<Objective> objectives;
     };
 
     void begin(std::optional<GridPoint> destination);
@@ -178,8 +163,6 @@ class Explorer {
     void take_job();
     void plan(GridPoint pos, std::chrono::steady_clock::time_point now);
     [[nodiscard]] bool stop_done(const TourStop& stop) const;
-    // The wanted objectives that have had no stop yet, into the tour.
-    void insert_objectives(GridPoint pos);
     void drop_path();
     // The tour is to be planned again, for `reason`.
     void want_tour(const char* reason);
@@ -209,10 +192,6 @@ class Explorer {
     std::vector<std::uint8_t> skipped_;
     std::optional<Tour> tour_;
     std::size_t stop_ = 0;
-    std::vector<Objective> objectives_;
-    // Every objective that was given a stop (or was planned with and could
-    // not be walked to), this tour.
-    std::vector<Objective> planned_;
     std::vector<StopState> stop_state_;
     int tour_id_ = 0;
     // Why the tour is being planned, and why it was.

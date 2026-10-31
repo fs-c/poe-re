@@ -336,7 +336,7 @@ void Recorder::write_tour(const ExploreSnapshot& explore) {
         put(line, s.at.y);
         line += ',';
         put(line, stop_state_name(s.state));
-        line += s.objective ? ",1]" : ",0]";
+        line += ']';
     }
     line += "]}";
     write_line(line);

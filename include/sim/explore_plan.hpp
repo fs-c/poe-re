@@ -164,26 +164,11 @@ class Coverage {
     std::vector<std::uint8_t> cells_;
 };
 
-// A place the tour goes to for its own sake (a chest to open), when that is
-// worth the walking: `worth` seconds of exploring. Ids are only unique within
-// an area, so `at` is part of who it is.
-struct Objective {
-    std::int32_t id = 0;
-    GridPoint at{};
-    float worth = 0.0f;
-
-    friend bool operator==(const Objective& a, const Objective& b) {
-        return a.id == b.id && a.at == b.at;
-    }
-};
-
 // A place to stand (a node's point), and the cover cells it was chosen to
-// see; or the floor by an objective (id not 0), which sees nothing; or, with
-// neither, the end of a trip (plan_tour's `end`).
+// see; none for the end of a trip (plan_tour's `end`).
 struct TourStop {
     GridPoint at{};
     std::vector<int> targets;
-    Objective objective;
 };
 
 struct Tour {
@@ -195,33 +180,19 @@ struct Tour {
     std::vector<std::uint8_t> reachable;
 };
 
-// Stops that together see every reachable cover cell not yet covered, and one
-// by each reachable objective worth its stop, in a quick walking order from
-// `start`. The cover stops are a greedy set cover; the order is
-// nearest-neighbour improved by 2-opt and Or-opt over the time to move between
-// stops under `model`. Then the objective whose stop adds the most time over
-// its worth is left out, again until each left pays for itself. Empty when
-// there is no open floor near `start` or when cancelled.
+// Stops that together see every reachable cover cell not yet covered, in a
+// quick walking order from `start`. The stops are a greedy set cover; the
+// order is nearest-neighbour improved by 2-opt and Or-opt over the time to
+// move between stops under `model`. Empty when there is no open floor near
+// `start` or when cancelled.
 //
-// With an `end`, a trip there instead: no cover stops, the objectives worth
-// their stop on the way, and last a stop at the floor by `end` (no targets,
-// no objective). No stops when there is no way there.
+// With an `end`, a trip there instead: one stop, at the floor by `end`. No
+// stops when there is no way there.
 std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
                               GridPoint start, int radius,
                               const MoveModel& model,
-                              const std::vector<Objective>& objectives,
                               std::optional<GridPoint> end = std::nullopt,
                               const Cancel* cancel = nullptr);
-
-// Where in `stops` from index `from` on (`pos` before it) an objective at `at`
-// adds the least straight-line walking: the index to insert it at, and the
-// location cells it adds. Not after the last stop unless `past_last`.
-struct Insertion {
-    std::size_t index = 0;
-    float cells = 0.0f;
-};
-Insertion cheapest_insertion(const std::vector<TourStop>& stops, std::size_t from,
-                             GridPoint pos, GridPoint at, bool past_last = true);
 
 // Open-path ordering of `dist` (n x n, row-major, symmetric) starting at
 // node 0. Exposed for the test.

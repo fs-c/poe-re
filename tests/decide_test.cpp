@@ -701,9 +701,9 @@ void test_activate() {
     const auto stay_s = [&](MapPoiKind kind) -> int& {
         return cfg.activate[static_cast<std::size_t>(kind)].stay_s;
     };
-    // One tick as the Pilot runs it: the Activator's own tasks (a stay), the
-    // route's step (standing in for the tour: to the nearest objective, else
-    // exploring), a fight while `fighting`; what the winner did.
+    // One tick as the Pilot runs it: the Activator's tasks, exploring, a fight
+    // while `fighting`; what the winner did.
+    std::vector<std::int32_t> offered_ids;
     const auto tick = [&](Activator& a, bool fighting = false,
                           bool busy = false) -> std::pair<TaskKey, Intent> {
         p.fighting = fighting;
@@ -711,20 +711,13 @@ void test_activate() {
         const World w = p.world();
         std::vector<Task> tasks;
         a.propose(w, p.memory, tasks);
-        Task route = explore_task();
-        const auto objectives = a.objectives(cfg, p.act, p.memory);
-        const auto nearest = std::min_element(
-            objectives.begin(), objectives.end(), [&](const Objective& x, const Objective& y) {
-                return dist(p.pos, x.at) < dist(p.pos, y.at);
-            });
-        if (nearest != objectives.end()) {
-            if (auto step = a.step(w, *nearest)) {
-                route = std::move(*step);
-                route.worth = 1.0f;
-                route.cost_s = 1.0f;
+        offered_ids.clear();
+        for (const auto& t : tasks) {
+            if (t.key.kind == TaskKind::Activate) {
+                offered_ids.push_back(t.key.id);
             }
         }
-        tasks.push_back(std::move(route));
+        tasks.push_back(explore_task());
         if (fighting) {
             tasks.push_back(make_task(TaskKind::Kill, 99, 1.5f, 1.0f));
         }
@@ -766,6 +759,8 @@ void test_activate() {
         }
         return step;
     };
+    // The POIs offered on the last tick, wanted now or not.
+    const auto offered = [&] { return offered_ids; };
     const auto fresh = [&] {
         p.memory.reset();
         p.arbiter.reset();
@@ -774,38 +769,31 @@ void test_activate() {
     {
         Activator a;
         p.act.pois = {chest_poi(1, MapPoiKind::Chest, 6)};
-        check(exploring(tick(a)) && a.objectives(cfg, p.act, p.memory).empty(),
+        check(exploring(tick(a)) && offered().empty(),
               "activate: nothing while every kind is off");
         policy(MapPoiKind::Chest) = ActivatePolicy::On;
-        // Every one of a kind that is on, unopened and clickable is an
-        // objective, worth what its kind says; the route decides. None is a
-        // task of the Activator's own.
+        // Every one of a kind that is on, unopened and clickable is a task,
+        // priced by its detour.
         p.act.pois = {chest_poi(1, MapPoiKind::Chest, 7), chest_poi(2, MapPoiKind::Chest, 4),
                       chest_poi(3, MapPoiKind::Strongbox, 1), chest_poi(4, MapPoiKind::Chest, 2),
                       chest_poi(5, MapPoiKind::Chest, 3), chest_poi(6, MapPoiKind::Chest, 40)};
         p.act.pois[3].opened = true;
         p.act.pois[4].targetable = false;
-        const auto objectives = a.objectives(cfg, p.act, p.memory);
-        check(objectives.size() == 3 && objectives[0].worth == 1.0f,
-              "activate: the wanted ones are the route's objectives");
-        std::vector<Task> own;
-        a.propose(p.world(), p.memory, own);
-        check(own.empty(), "activate: no detours of its own");
         check(!clicks(tick(a, true), 2), "activate: nothing while a monster is fought");
+        check(offered() == std::vector<std::int32_t>{1, 2, 6}, "activate: the wanted ones offered");
         p.t += milliseconds(400);
         auto step = tick(a);
-        check(clicks(step, 2), "activate: the route's step clicked once there");
+        check(clicks(step, 2), "activate: the nearest clicked");
 
-        // It opens: not clicked again, the next one is; a far one is the
-        // route's to get to.
+        // It opens: not clicked again, the next one is; a far one is not
+        // worth the detour.
         p.act.pois[1].opened = true;
         p.act.pois[1].targetable = false;
         step = settle(a);
         check(clicks(step, 1), "activate: on to the next after an opened one");
         p.act.pois[0].opened = true;
         step = settle(a);
-        check(step.first.id == 6 && step.second.what == Intent::Do::Route,
-              "activate: a far one, the route leads there");
+        check(exploring(step), "activate: a far one is not worth its detour");
     }
     {
         // Not through a wall.
@@ -815,9 +803,12 @@ void test_activate() {
         walled.act.pois = {chest_poi(1, MapPoiKind::Chest, 15)};
         Activator a;
         const World w = walled.world();
-        const auto objectives = a.objectives(cfg, walled.act, walled.memory);
-        const auto step = a.step(w, objectives.at(0));
-        check(step && a.run(w, *step, walled.memory).what != Intent::Do::Interact,
+        std::vector<Task> tasks;
+        a.propose(w, walled.memory, tasks);
+        check(std::none_of(tasks.begin(), tasks.end(),
+                           [&](const Task& t) {
+                               return a.run(w, t, walled.memory).what == Intent::Do::Interact;
+                           }),
               "activate: not through a wall");
     }
     {
@@ -879,25 +870,21 @@ void test_activate() {
         check(clicks(tick(a), 1), "area: the same id elsewhere is a new chest");
     }
     {
-        // A strongbox is an objective until clicked; then it is stayed by
-        // (and guarded) through its fight until it is open and nothing has
-        // been fought for a while. Nothing else is clicked meanwhile.
+        // A strongbox is a task until clicked; then it is stayed by (and
+        // guarded) through its fight until it is open and nothing has been
+        // fought for a while. Nothing else is clicked meanwhile.
         fresh();
         Activator a;
         policy(MapPoiKind::Strongbox) = ActivatePolicy::On;
         p.act.pois = {chest_poi(1, MapPoiKind::Strongbox, 6),
                       chest_poi(2, MapPoiKind::Strongbox, 120)};
-        auto objectives = a.objectives(cfg, p.act, p.memory);
-        check(objectives.size() == 2 && objectives[0].id == 1,
-              "strongbox: both are objectives");
         check(clicks(tick(a), 1), "strongbox: clicked");
+        check(offered() == std::vector<std::int32_t>{1, 2}, "strongbox: both offered");
         check(a.guarding() && *a.guarding() == p.act.pois[0].at, "strongbox: guarded");
         p.act.pois[0].encounter = true;
         auto step = settle(a);
         check(step.first.kind == TaskKind::Guard, "strongbox: stayed by while its fight is on");
-        objectives = a.objectives(cfg, p.act, p.memory);
-        check(objectives.size() == 1 && objectives[0].id == 2,
-              "strongbox: no objective once it took");
+        check(offered() == std::vector<std::int32_t>{2}, "strongbox: not offered once it took");
         check(run(a, 5000, true).first.kind == TaskKind::Guard, "strongbox: still stayed by");
         p.act.pois[0].opened = true;
         p.act.pois[0].targetable = false;
@@ -966,8 +953,8 @@ void test_activate() {
         settle(a);
         check(run(a, 59000, true).first.kind == TaskKind::Guard,
               "stay: stayed by for most of a minute");
-        check(left(run(a, 2000, true)) && a.objectives(cfg, p.act, p.memory).empty(),
-              "stay: left, and not an objective again");
+        check(left(run(a, 2000, true)) && offered().empty(),
+              "stay: left, and not offered again");
     }
     {
         // Looting after the fight does not extend the stay; fighting does.
@@ -1022,8 +1009,7 @@ void test_activate() {
         p.act.pois[0].encounter = false;
         settle(a);
         check(run(a, 6000).first.kind == TaskKind::Guard, "idle: stayed by at first");
-        check(exploring(run(a, 2000)) && a.objectives(cfg, p.act, p.memory).empty(),
-              "idle: left, and done");
+        check(exploring(run(a, 2000)) && offered().empty(), "idle: left, and done");
     }
 }
 

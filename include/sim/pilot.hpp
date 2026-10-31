@@ -66,11 +66,10 @@ struct PilotSnapshot {
 //   1. the World: where decisions are made from (the player, or where the
 //      travel skill that is out lands), walking distances from there and from
 //      the route ahead, damage taken
-//   2. proposals: Combat (leave, kill), Looter, Activator (guard), and
-//      following the route, always on offer at a rate of 1; when the route's
-//      stop is a chest (an objective, Explorer::objective_step), following it
-//      is that chest's Activate task, carried out by the Activator. Loot risks
-//      what Combat's threat says while doing it, and the crowd where it is
+//   2. proposals: Combat (leave, kill), Looter, Activator (activate, guard),
+//      and following the route, always on offer at a rate of 1. Loot and
+//      chests risk what Combat's threat says while doing them, and the crowd
+//      where they are
 //   3. the Arbiter picks one, given the lock of the action in flight: a swing
 //      is never cut, but the winner's moves go out during it (the game holds
 //      them until the hit lands: that is gliding); while a travel skill is
@@ -89,12 +88,6 @@ class Pilot {
     // The movement the planner prices legs with.
     [[nodiscard]] MoveModel model(const MoveSkills& move) const {
         return mover_.model(move);
-    }
-
-    // The POIs the route is to go by.
-    [[nodiscard]] std::vector<Objective> objectives(
-        const AutoPlayConfig& cfg, const ActivitySnapshot& activity) const {
-        return activator_.objectives(cfg, activity, memory_);
     }
 
     PilotSnapshot tick(const AutoPlayConfig& cfg, const ActivitySnapshot& activity,

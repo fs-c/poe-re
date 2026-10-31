@@ -241,17 +241,10 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
     w.fighting = combat_.propose(w, memory_, tasks);
     looter_.propose(w, memory_, tasks);
     activator_.propose(w, memory_, tasks);
-    // Following the route; when its stop is an objective, that is going to
-    // the POI and opening it, the Activator's.
     Task explore;
     explore.key = {TaskKind::Explore, 0, {}};
     explore.at = ahead_.empty() ? pos : ahead_.origin();
     explore.label = "the route";
-    if (const auto objective = route.objective_step()) {
-        if (auto step = activator_.step(w, *objective)) {
-            explore = std::move(*step);
-        }
-    }
     explore.worth = kExploreRate;
     explore.cost_s = 1.0f;
     tasks.push_back(std::move(explore));
@@ -265,7 +258,7 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
     // where they are.
     s.threat = combat_.threat();
     for (auto& t : tasks) {
-        if (t.key.kind == TaskKind::Loot) {
+        if (t.key.kind == TaskKind::Loot || t.key.kind == TaskKind::Activate) {
             t.risk = combat_.errand_risk(activity, t);
         }
     }

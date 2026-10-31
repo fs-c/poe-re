@@ -386,106 +386,29 @@ void test_thin_wall() {
           "thin wall: far half not a target");
 }
 
-void test_objectives() {
-    // An objective that can be walked to gets a stop by it, one behind a wall
-    // none.
+void test_trip() {
+    // A trip: one stop, by the end, whatever is still open; none when there
+    // is no way there.
     Map map(600, 300);
     map.fill(20, 20, 580, 280, true);
     map.fill(301, 0, 302, 300, false);
     const NavGrid nav = nav_of(map);
     Coverage coverage;
     coverage.reset(map.w, map.h);
-    const auto tour = plan_tour(nav, coverage, {100, 150}, 175, MoveModel{},
-                                {{7, {250, 200}, 100.0f}, {8, {500, 150}, 100.0f}});
-    int seven = 0;
-    int eight = 0;
-    bool by_it = true;
-    if (tour) {
-        for (const auto& stop : tour->stops) {
-            seven += stop.objective.id == 7;
-            eight += stop.objective.id == 8;
-            if (stop.objective.id == 7) {
-                by_it = dist(stop.at, {250, 200}) <= 8.0f && stop.targets.empty();
-            }
-        }
-    }
-    check(tour.has_value() && seven == 1 && by_it, "objectives: a stop by it");
-    check(eight == 0, "objectives: none behind a wall");
-
-    // With everything seen, a stop only for what is worth the walking it
-    // adds: one just by the way for a little, a far one for a lot only.
-    {
-        Map open(600, 300);
-        open.fill(20, 20, 580, 280, true);
-        const NavGrid floor = nav_of(open);
-        Coverage seen;
-        seen.reset(open.w, open.h);
-        for (int c = 0; c < seen.size(); ++c) {
-            seen.mark(c);
-        }
-        const auto ids = [&](const std::vector<Objective>& objectives) {
-            std::vector<std::int32_t> out;
-            if (const auto t =
-                    plan_tour(floor, seen, {100, 150}, 175, MoveModel{}, objectives)) {
-                for (const auto& stop : t->stops) {
-                    out.push_back(stop.objective.id);
-                }
-            }
-            return out;
-        };
-        const auto near_far = ids({{1, {300, 150}, 30.0f},
-                                   {2, {310, 160}, 1.0f},
-                                   {3, {550, 250}, 1.0f}});
-        check(near_far == std::vector<std::int32_t>{1, 2},
-              "objectives: one by the way for a little, not a far one");
-        check(ids({{3, {550, 250}, 1.0f}}).empty(), "objectives: a far one alone, not for a little");
-        check(ids({{3, {550, 250}, 30.0f}}) == std::vector<std::int32_t>{3},
-              "objectives: a far one for a lot");
-
-        // A trip: nothing open is seen to, the objective on the way gets a
-        // stop before the end, one past it none for a little, and the end is
-        // last.
-        Coverage open_cells;
-        open_cells.reset(open.w, open.h);
-        const auto trip = plan_tour(floor, open_cells, {100, 150}, 175, MoveModel{},
-                                    {{1, {500, 150}, 1.0f}, {2, {300, 150}, 30.0f}},
-                                    GridPoint{450, 150});
-        check(trip && trip->stops.size() == 2 && trip->stops[0].objective.id == 2 &&
-                  trip->stops[1].objective.id == 0 && trip->stops[1].targets.empty() &&
-                  dist(trip->stops[1].at, {450, 150}) <= 8.0f,
-              "trip: by the objective on the way, ending at the end");
-        check(cheapest_insertion(trip->stops, 0, {100, 150}, {500, 150}, false).index == 1,
-              "trip: an objective is inserted before the end");
-    }
-    {
-        Map map2(600, 300);
-        map2.fill(20, 20, 580, 280, true);
-        map2.fill(301, 0, 302, 300, false);
-        const NavGrid walled = nav_of(map2);
-        Coverage none;
-        none.reset(map2.w, map2.h);
-        const auto trip = plan_tour(walled, none, {100, 150}, 175, MoveModel{}, {},
-                                    GridPoint{500, 150});
-        check(trip && trip->stops.empty(), "trip: no stops when there is no way there");
-    }
-
-    // Put in where it adds the least walking, from the current stop on.
-    std::vector<TourStop> stops(3);
-    stops[0].at = {0, 0};
-    stops[1].at = {100, 0};
-    stops[2].at = {200, 0};
-    const auto between = cheapest_insertion(stops, 0, {-50, 0}, {150, 10});
-    check(between.index == 2 && std::abs(between.cells - 2.0f * std::sqrt(2600.0f) + 100.0f) < 0.01f,
-          "insertion: between the stops it lies between, and what it adds");
-    check(cheapest_insertion(stops, 0, {-50, 0}, {300, 0}).index == 3,
-          "insertion: at the end past the last");
-    check(cheapest_insertion(stops, 2, {-50, 0}, {10, 0}).index == 2,
-          "insertion: never before the current stop");
+    const auto trip = plan_tour(nav, coverage, {100, 150}, 175, MoveModel{},
+                                GridPoint{250, 200});
+    check(trip && trip->stops.size() == 1 && trip->stops[0].targets.empty() &&
+              dist(trip->stops[0].at, {250, 200}) <= 8.0f && trip->legs.size() == 1 &&
+              !trip->legs[0].empty(),
+          "trip: one stop, at the end");
+    const auto walled = plan_tour(nav, coverage, {100, 150}, 175, MoveModel{},
+                                  GridPoint{500, 150});
+    check(walled && walled->stops.empty(), "trip: no stops when there is no way there");
 }
 
-// The Explorer with a tour: an objective turning up is a stop when the walking
-// it adds is worth it, and that stop is the route's step until it is done.
-void test_explorer_objectives() {
+// The Explorer going to a destination: it walks there and stays, walking back
+// after being moved off.
+void test_explorer_trip() {
     auto walk = std::make_shared<WalkMap>();
     walk->width = 600;
     walk->height = 300;
@@ -502,41 +425,28 @@ void test_explorer_objectives() {
     act.walk = walk;
     act.pos = {100, 150};
     Explorer e;
-    e.start();
-    auto now = std::chrono::steady_clock::now();
-    const auto update = [&](std::vector<Objective> objectives) {
-        for (int i = 0; i < 1000 && e.snapshot().tour == 0; ++i) {
-            e.update(175, act, MoveModel{}, objectives, now);
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
-        e.update(175, act, MoveModel{}, objectives, now);
-    };
-    update({});
-    check(e.snapshot().tour == 1 && !e.objective_step(), "explorer: a tour, no objective");
-    const auto objective_stops = [&] {
-        int n = 0;
-        for (const auto& stop : e.snapshot().stops) {
-            n += stop.objective;
-        }
-        return n;
-    };
-    const Objective here{1, {104, 152}, 30.0f};
-    const Objective worthless{2, {300, 150}, 0.0f};
-    update({here, worthless});
-    check(objective_stops() == 1, "explorer: the one worth its stop is put in, the other not");
-    check(e.objective_step() == here, "explorer: the stop by it is the route's step");
-    // Arrived, not done: still its step; done, passed.
+    e.go_to({400, 150});
+    const auto now = std::chrono::steady_clock::now();
     for (int i = 0; i < 1000 && e.snapshot().path.empty(); ++i) {
-        e.update(175, act, MoveModel{}, {here, worthless}, now);
+        e.update(175, act, MoveModel{}, now);
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
+    check(e.snapshot().stop_total == 1 && e.snapshot().destination == GridPoint{400, 150},
+          "explorer trip: one stop, the destination");
     DistanceField around;
     around.build(e.nav(), act.pos, 300.0f);
-    const auto aim = e.follow(act.pos, 80, false, around, now);
-    check(!e.snapshot().path.empty() && !aim && e.objective_step() == here,
-          "explorer: arriving is not doing it");
-    update({worthless});
-    check(!e.objective_step(), "explorer: done, the route goes on");
+    check(e.follow(act.pos, 80, false, around, now).has_value(), "explorer trip: walks there");
+    act.pos = e.snapshot().stops[0].at;
+    e.update(175, act, MoveModel{}, now);
+    around.build(e.nav(), act.pos, 300.0f);
+    const auto there = e.follow(act.pos, 80, false, around, now);
+    e.update(175, act, MoveModel{}, now);
+    check(!there && e.running(), "explorer trip: stays there");
+    act.pos = {300, 150};
+    e.update(175, act, MoveModel{}, now);
+    around.build(e.nav(), act.pos, 300.0f);
+    const auto back = e.follow(act.pos, 80, false, around, now);
+    check(back && back->x > 300, "explorer trip: walks back after being moved off");
 }
 
 // On noise, nodes are connected exactly when their floor is by location-cell
@@ -675,8 +585,8 @@ void test_explore_plan() {
     test_island();
     test_narrow();
     test_thin_wall();
-    test_objectives();
-    test_explorer_objectives();
+    test_trip();
+    test_explorer_trip();
     for (const int percent : {40, 55, 60, 70, 85}) {
         test_exact(percent);
     }

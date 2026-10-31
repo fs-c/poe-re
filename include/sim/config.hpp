@@ -105,8 +105,9 @@ struct LootRule {
 };
 
 // What auto-play does about the POIs of one activatable kind (MapPoiKind):
-// On, each is a stop on the route when the walking it adds is worth it
-// (Explorer), and is clicked there, never during a fight (Activator).
+// On, each is gone to and clicked when its worth over the detour (walking
+// there and back onto the route) beats exploring, never during a fight
+// (Activator).
 enum class ActivatePolicy : int {
     Off = 0,
     On,

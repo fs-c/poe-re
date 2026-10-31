@@ -19,10 +19,8 @@ namespace {
 constexpr int kStraight = 10;
 constexpr int kDiagonal = 14;
 constexpr int kWallCost = 6 * kNavBlock;
-// Location cells an endpoint may snap to reach open floor; an objective's
-// stop, to stand by it.
+// Location cells an endpoint may snap to reach open floor.
 constexpr int kSnap = 32;
-constexpr int kObjectiveSnap = 8;
 // Location cells a DistanceField looks up a point by: a monster, an item or a
 // chest stands on floor or right by it.
 constexpr int kFieldSnap = 8;
@@ -676,7 +674,6 @@ std::vector<int> order_open_path(const std::vector<int>& dist, int n,
 std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
                               GridPoint start, int radius,
                               const MoveModel& model,
-                              const std::vector<Objective>& objectives,
                               std::optional<GridPoint> end, const Cancel* cancel) {
     const auto start_open = nav.nearest_open(start, kSnap);
     if (!start_open || coverage.size() == 0) {
@@ -729,14 +726,20 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
         const bool reachable = rep[static_cast<std::size_t>(c)] >= 0;
         tour.reachable[static_cast<std::size_t>(c)] = reachable ? 1 : 0;
         need[static_cast<std::size_t>(c)] =
-            reachable && !coverage.covered(c) && !end ? 1 : 0;
+            reachable && !coverage.covered(c) ? 1 : 0;
     }
-    std::optional<GridPoint> end_open;
     if (end) {
-        end_open = nav.nearest_open(*end, kSnap);
+        const auto end_open = nav.nearest_open(*end, kSnap);
         if (!end_open || reach[static_cast<std::size_t>(nav.node_at(*end_open))] == 0) {
             return tour;  // no way there
         }
+        tour.stops.push_back({*end_open, {}});
+        tour.legs.push_back(
+            straighten(nav, find_path(nav, start, *end_open, cancel), model, cancel));
+        if (cancelled(cancel)) {
+            return std::nullopt;
+        }
+        return tour;
     }
 
     // Greedy set cover over the representative cells. A stop is planned to
@@ -796,15 +799,6 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
             need[static_cast<std::size_t>(t)] = 0;
         }
         stops.push_back(std::move(stop));
-    }
-    for (const auto& o : objectives) {
-        const auto open = nav.nearest_open(o.at, kObjectiveSnap);
-        if (open && reach[static_cast<std::size_t>(nav.node_at(*open))] != 0) {
-            stops.push_back({*open, {}, o});
-        }
-    }
-    if (end_open) {
-        stops.push_back({*end_open, {}, {}});
     }
     if (stops.empty()) {
         return tour;
@@ -881,44 +875,10 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
     if (cancelled(cancel)) {
         return std::nullopt;
     }
-    if (end) {
-        // The walk ends at the end stop (the last): going on from it costs as
-        // much again as getting to it from anywhere, more than any walk.
-        for (int a = 0; a < k - 1; ++a) {
-            dmat[static_cast<std::size_t>(a) * k + (k - 1)] += kFar / 2;
-            dmat[static_cast<std::size_t>(k - 1) * k + a] += kFar / 2;
-        }
-    }
 
     auto order = order_open_path(dmat, k, cancel);
     if (cancelled(cancel)) {
         return std::nullopt;
-    }
-    // Objectives not worth the time their stop adds, the worst first.
-    for (;;) {
-        std::size_t worst = 0;
-        double worst_over = 0.0;
-        for (std::size_t i = 1; i < order.size(); ++i) {
-            const Objective& o = stops[static_cast<std::size_t>(order[i] - 1)].objective;
-            if (o.id == 0) {
-                continue;
-            }
-            const auto d = [&](int a, int b) {
-                return static_cast<double>(dmat[static_cast<std::size_t>(a) * k + b]);
-            };
-            const double added_ms =
-                d(order[i - 1], order[i]) +
-                (i + 1 < order.size() ? d(order[i], order[i + 1]) - d(order[i - 1], order[i + 1])
-                                      : 0.0);
-            if (const double over = added_ms / 1000.0 - o.worth; over > worst_over) {
-                worst_over = over;
-                worst = i;
-            }
-        }
-        if (worst == 0) {
-            break;
-        }
-        order.erase(order.begin() + static_cast<std::ptrdiff_t>(worst));
     }
     tour.stops.reserve(stops.size());
     tour.legs.reserve(stops.size());
@@ -1000,25 +960,6 @@ std::vector<GridPoint> DistanceField::path(GridPoint p) const {
     }
     std::reverse(out.begin(), out.end());
     return out;
-}
-
-Insertion cheapest_insertion(const std::vector<TourStop>& stops, std::size_t from,
-                             GridPoint pos, GridPoint at, bool past_last) {
-    Insertion best;
-    GridPoint prev = pos;
-    const std::size_t last = past_last || stops.empty() ? stops.size() : stops.size() - 1;
-    for (std::size_t i = from; i <= last; ++i) {
-        const float cost = i < stops.size() ? dist(prev, at) + dist(at, stops[i].at) -
-                                                  dist(prev, stops[i].at)
-                                            : dist(prev, at);
-        if (i == from || cost < best.cells) {
-            best = {i, cost};
-        }
-        if (i < stops.size()) {
-            prev = stops[i].at;
-        }
-    }
-    return best;
 }
 
 }  // namespace poe::sim

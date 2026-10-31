@@ -339,7 +339,7 @@ void auto_play_debug(const sim::FrameSnapshot& snap) {
                             explore.stops_left, explore.open_left);
         ImGui::TextDisabled("tour %d (%s)", explore.tour, explore.tour_reason.c_str());
         tooltip("The tour is planned when auto-play is started, and again (at "
-                "most every 10s) when an objective turns up or after a detour. "
+                "most every 10s) after a detour. "
                 "Doors count as open; they are opened on the way. Stops seen on "
                 "the way are dropped.");
         if (explore.leg_left > 0.0f) {
@@ -481,9 +481,9 @@ bool loot_section(const sim::FrameSnapshot& snap, sim::AutoPlayConfig& a) {
 
 bool activate_section(sim::AutoPlayConfig& a) {
     bool changed = false;
-    ImGui::TextDisabled("On: a stop on the route when the walking it adds is less "
-                        "than its worth (in seconds of exploring); clicked there, "
-                        "never during a fight. Stay: after the click, stayed by "
+    ImGui::TextDisabled("On: gone to when its worth (in seconds of exploring) is "
+                        "more than the seconds of the detour there and back onto "
+                        "the route; never during a fight. Stay: after the click, stayed by "
                         "until it is open and its monsters are dead (all of them "
                         "fought, whatever the rarity rules), or for this long at "
                         "most.");

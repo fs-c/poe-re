@@ -681,7 +681,7 @@ def cmd_plot(r: Rec, args) -> None:
     # The last tour's stops, numbered in walking order.
     tours = [o for o in r.tours if o["t"] <= ticks[-1]["t"]]
     if tours:
-        for i, (sx, sy, state, objective) in enumerate(tours[-1]["stops"]):
+        for i, (sx, sy, state, *_) in enumerate(tours[-1]["stops"]):
             c = at((sx, sy))
             col = (255, 255, 255) if state == "pending" else (110, 110, 110)
             d.ellipse((c[0] - 3, c[1] - 3, c[0] + 3, c[1] + 3), outline=col)

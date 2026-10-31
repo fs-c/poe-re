@@ -14,15 +14,13 @@
 namespace poe::sim {
 
 // Opens the POIs (chests, strongboxes, essences, ...) of the kinds that are
-// On (ActivatePolicy). Whether and when to go to one is the route's: every
-// wanted POI is an objective (worth what its kind says), which the Explorer
-// gives a stop when the walking it adds is worth it. Following the route to
-// that stop is the POI's Activate task (step), carried out here; not during a
-// fight (a Kill target in reach), since what they let out joins it.
+// On (ActivatePolicy): an Activate task per wanted POI within walking reach,
+// worth what its kind says, costing the detour there and back onto the
+// route. Not during a fight (a Kill target in reach), since what they let out
+// joins it.
 //
-// Carrying one out follows the route there, then clicks it (Interact: the
-// game walks there) once the floor by it is within kClickNear on a straight
-// open line, walking closer first. A
+// Carrying one out walks there, then clicks it (Interact: the game walks
+// there) once the floor by it is within kClickNear on a straight open line. A
 // click took when the POI's state (targetable, opened, encounter, progress)
 // changed kSettle after the walk ended. A POI that took it is left alone
 // (engaged) until it is not targetable for a moment and is again: a strongbox
@@ -46,17 +44,7 @@ class Activator {
    public:
     void reset() { *this = Activator{}; }
 
-    // The POIs that are still to be clicked: the route's objectives.
-    [[nodiscard]] std::vector<Objective> objectives(const AutoPlayConfig& cfg,
-                                                    const ActivitySnapshot& activity,
-                                                    const EntityMemory& memory) const;
-
-    // The route's step to `objective` (Explorer::objective_step) as its
-    // Activate task, without worth or cost (those of following the route);
-    // nothing when the POI is not in sight.
-    [[nodiscard]] std::optional<Task> step(const World& w, const Objective& objective) const;
-
-    // The Guard task while staying by one.
+    // The Activate tasks, and the Guard task while staying by one.
     void propose(const World& w, EntityMemory& memory, std::vector<Task>& out);
     Intent run(const World& w, const Task& task, EntityMemory& memory);
 
@@ -84,9 +72,8 @@ class Activator {
     void keep_stay(const World& w, EntityMemory& memory, std::vector<Task>& out);
     // A click on it is out, its effect not judged yet.
     [[nodiscard]] bool clicking(const MapPoi& poi) const;
-    // Going to it and clicking it; the walk there is the route's
-    // (`via_route`) until it is within kClickNear.
-    Intent open(const World& w, const MapPoi& poi, bool via_route, EntityMemory& memory);
+    // Going to it and clicking it.
+    Intent open(const World& w, const MapPoi& poi, EntityMemory& memory);
 
     std::optional<Pending> pending_;
     std::optional<Stay> stay_;

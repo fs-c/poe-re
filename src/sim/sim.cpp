@@ -281,20 +281,40 @@ void Sim::tick(const std::function<void()>& request_pause) {
         skills != nullptr ? movement_skills(*skills, cfg.auto_play.travel_id,
                                             cfg.auto_play.blink_id)
                           : MoveSkills{};
-    explorer_.update(cfg.auto_play.radius, snap.activity, pilot_.model(move),
-                     pilot_.objectives(cfg.auto_play, snap.activity), now);
+    const auto explore_from = Clock::now();
+    explorer_.update(cfg.auto_play.radius, snap.activity, pilot_.model(move), now);
     // The Explorer ends auto-play when the area is explored.
     auto_play_ = auto_play_ && explorer_.running();
     const PilotHold hold = snap.paused          ? PilotHold::Paused
                            : watching           ? PilotHold::Watch
                            : manual_left_s > 0.0f ? PilotHold::Manual
                                                   : PilotHold::None;
+    const auto pilot_from = Clock::now();
     snap.pilot = pilot_.tick(cfg.auto_play, snap.activity, skills, life, move,
                              explorer_, ctl, now, hold);
+    const auto publish_from = Clock::now();
     snap.explore = explorer_.snapshot();
     snap.explore.running = auto_play_;
     snap.explore.manual_left_s = snap.paused ? 0.0f : manual_left_s;
     recorder_.tick(cfg.auto_play, snap, now, inputs);
+    const auto done = Clock::now();
+    auto& t = snap.times;
+    t.player = ms(started, explore_from) - t.activity;
+    t.explore = ms(explore_from, pilot_from);
+    t.pilot = ms(pilot_from, publish_from);
+    t.publish = ms(publish_from, done);
+    t.total = ms(started, done);
+    if (t.total >= peak_ms_ || done - peak_at_ >= kPeakHold) {
+        peak_ms_ = t.total;
+        peak_at_ = done;
+    }
+    t.peak = peak_ms_;
+    if (t.total >= kSlowTickMs && done - slow_logged_ >= kSlowLogEvery) {
+        slow_logged_ = done;
+        dbg("perf: tick %.1f ms (player %.1f, activity %.1f, explore %.1f, pilot %.1f, "
+            "publish %.1f)",
+            t.total, t.player, t.activity, t.explore, t.pilot, t.publish);
+    }
     publish(std::move(snap));
 }
 
