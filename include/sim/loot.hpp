@@ -34,9 +34,9 @@ namespace poe::sim {
 // the same name and a new entity id has appeared by it (a full inventory drops
 // the item again as a new entity). Two failures in a row stop looting until
 // reset, which keeps a full inventory from turning into an endless loop. A
-// walk that ended far from the item was cut short (by a fight, a travel
-// skill): that says nothing about the pickup, so the item is tried again, a
-// few times at most.
+// walk that ended far from the item, or that something else won, was cut
+// short (by a fight, a travel skill): that says nothing about the pickup, so
+// the item is tried again, a few times at most.
 class Looter {
    public:
     void reset() { *this = Looter{}; }
@@ -59,6 +59,8 @@ class Looter {
         // when the walk was taken to be over.
         float away = 0.0f;
         GridPoint end{};
+        // Something else won before the walk was over: never a failed pickup.
+        bool preempted = false;
         // Entity ids on the ground when it was clicked.
         std::unordered_set<std::int32_t> before;
     };
@@ -66,7 +68,7 @@ class Looter {
     // Judges the settled pickups against the ground, which may stop looting.
     void judge(const std::vector<GroundItem>& ground, EntityMemory& memory,
                std::chrono::steady_clock::time_point now);
-    void settle(GridPoint end);
+    void settle(GridPoint end, bool preempted);
 
     std::optional<Pending> walking_;
     std::vector<Pending> settling_;

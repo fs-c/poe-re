@@ -593,6 +593,20 @@ void test_looter() {
         check(run.looter.stopped(), "looter: two failures stop it");
     }
     {
+        // Something else winning by the item is no failed pickup.
+        LootRun run;
+        for (int i = 0; i < 2; ++i) {
+            using namespace std::chrono_literals;
+            run.p.pos = {0, 0};
+            check(clicks(run.p.step(run.looter), 7), "looter preempted: clicked");
+            run.p.pos = {58, 0};
+            run.looter.preempted(run.p.pos);
+            run.p.t += 700ms;
+        }
+        run.p.step(run.looter);
+        check(!run.looter.stopped(), "looter: preempted by the item is no failure");
+    }
+    {
         // A walk that does not show as Interact is still on while the player
         // gets closer.
         LootRun run;

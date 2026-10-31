@@ -102,7 +102,7 @@ void Looter::judge(const std::vector<GroundItem>& ground, EntityMemory& memory,
             }
         }
         const float away = dist(p.end, p.item.at);
-        if (redropped || (still && away <= kReach)) {
+        if (redropped || (still && away <= kReach && !p.preempted)) {
             ++failures_;
             dbg("loot: %s not picked up (%s), %d in a row", p.item.name.c_str(),
                 redropped ? "dropped again, inventory full?" : "still there", failures_);
@@ -129,15 +129,16 @@ void Looter::judge(const std::vector<GroundItem>& ground, EntityMemory& memory,
     }
 }
 
-void Looter::settle(GridPoint end) {
+void Looter::settle(GridPoint end, bool preempted) {
     walking_->end = end;
+    walking_->preempted = preempted;
     settling_.push_back(std::move(*walking_));
     walking_.reset();
 }
 
 void Looter::preempted(GridPoint pos) {
     if (walking_) {
-        settle(pos);
+        settle(pos, true);
     }
 }
 
@@ -205,11 +206,11 @@ Intent Looter::run(const World& w, const Task& task, EntityMemory& memory) {
             return in;
         }
         // The walk is over; the verdict comes later, the next item now.
-        settle(w.pos);
+        settle(w.pos, false);
         return in;
     }
     if (walking_) {
-        settle(w.pos);
+        settle(w.pos, true);
     }
     if (dist(w.pos, it->at) > kClickNear) {
         if (const auto aim = w.step_to(it->at)) {
