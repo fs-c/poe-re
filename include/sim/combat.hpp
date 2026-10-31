@@ -75,8 +75,8 @@ struct FocusView {
 //          to die; given up for good once it has taken that long or its
 //          observed rate of dying says it will. On the way: one attack,
 //          offered while it is in reach. Self-defence: one attack at a
-//          monster in reach, whatever the rules or a give-up say, while the
-//          player is being hit.
+//          monster in reach, whatever the rules or a give-up say, while
+//          damage comes in, worth what that damage costs (kLifeWorth).
 // Carrying out a Kill: attack when one may go out; between attacks (from the
 // moment one shows until the next goes out, glide_s after it ends) glide:
 // step to the least crowded spot in range of it, never standing still. A move
@@ -169,7 +169,6 @@ class Combat {
     [[nodiscard]] bool in_reach(const World& w, const Track& t) const;
     // In reach, and one may go out now.
     [[nodiscard]] bool can_attack(const World& w, const Track& t) const;
-    [[nodiscard]] bool hurt(std::chrono::steady_clock::time_point now) const;
     // The attack at it.
     Intent attack(const World& w, const TaskKey& key, Track& t, EntityMemory& memory);
     // The least crowded floor point among `candidates`, `bonus` added per

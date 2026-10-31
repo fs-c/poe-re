@@ -222,7 +222,9 @@ void Recorder::open(const AutoPlayConfig& cfg, Clock::time_point now) {
         put(line, cfg.targets[i].worth);
         line += ']';
     }
-    line += "],\"loot\":";
+    line += "],\"pack_radius\":";
+    put(line, cfg.pack_radius);
+    line += ",\"loot\":";
     line += cfg.loot ? "true" : "false";
     line += ",\"loot_rules\":[";
     for (std::size_t i = 0; i < cfg.loot_rules.size(); ++i) {

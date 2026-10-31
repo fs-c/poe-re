@@ -322,6 +322,14 @@ void test_combat() {
         p.t += milliseconds(2000);
         std::tie(tasks, fighting) = tick(c);
         check(find(tasks, 1) == nullptr, "self-defence: over once nothing hits");
+        // A scratch is not worth more than a second of exploring.
+        life.life.current = 949;
+        p.t += milliseconds(100);
+        std::tie(tasks, fighting) = tick(c);
+        check(find(tasks, 1) != nullptr && find(tasks, 1)->worth < find(tasks, 1)->cost_s,
+              "self-defence: a scratch is worth less than exploring");
+        p.t += milliseconds(2000);
+        std::tie(tasks, fighting) = tick(c);
 
         // By the POI stayed by: every one, the given up one too, without limit.
         std::tie(tasks, fighting) = tick(c, true, GridPoint{60, 20});
@@ -333,6 +341,30 @@ void test_combat() {
         std::tie(tasks, fighting) = tick(c, true, GridPoint{60, 20});
         check(find(tasks, 2) != nullptr && find(tasks, 2)->why_not == nullptr,
               "guard: never given up");
+    }
+    {
+        // Packs: a Kill one is priced with the Kill ones within pack_radius,
+        // their worths against the detour and all their kill times.
+        Combat c;
+        life.life.current = 1000;
+        p.cfg.pack_radius = 40;
+        p.act.monsters = {monster(10, {200, 20}, kRarityMagic),
+                          monster(11, {220, 20}, kRarityMagic),
+                          monster(12, {210, 40}, kRarityNormal),
+                          monster(13, {300, 20}, kRarityMagic)};
+        auto [tasks, fighting] = tick(c);
+        const Task* packed = find(tasks, 10);
+        const Task* alone = find(tasks, 13);
+        check(packed != nullptr && packed->worth == 6.0f && alone != nullptr &&
+                  alone->worth == 3.0f,
+              "pack: worth of the Kill ones within the radius");
+        const float packed_cost = packed->cost_s;
+        p.cfg.pack_radius = 0;
+        std::tie(tasks, fighting) = tick(c);
+        const Task* single = find(tasks, 10);
+        check(single != nullptr && single->worth == 3.0f, "pack: radius 0 prices each alone");
+        check(single != nullptr && std::abs(packed_cost - single->cost_s - 1.5f) < 0.01f,
+              "pack: one detour, the kill times of all of them");
     }
     {
         // Stances: flee below flee_health until recover_health with nothing
@@ -408,6 +440,27 @@ void test_combat() {
         std::tie(tasks, fighting) = tick(c);
         in = run(c, *find(tasks, 6));
         check(in.what == Intent::Do::Cast, "glide: the next attack glide_s after the hit");
+
+        // A fast attack with no glide: over as its clip ends, however short,
+        // and the next goes out at once. The last swing's clip, finished and
+        // still live as the next is cast, is not taken for the next one.
+        p.cfg.glide_s = 0.0f;
+        tick(c);
+        sk.current_action = 1;
+        sk.using_skill = true;
+        sk.anim_duration = 0.15f;
+        sk.anim_elapsed = 0.15f;
+        p.t += milliseconds(30);
+        check(c.swinging(sk, p.t), "fast: the last clip, done, is not this swing");
+        sk.anim_elapsed = 0.03f;
+        p.t += milliseconds(30);
+        check(c.swinging(sk, p.t) && c.can_move(), "fast: the swing shows");
+        sk.anim_elapsed = 0.12f;
+        p.t += milliseconds(90);
+        check(!c.swinging(sk, p.t), "fast: over as the clip ends, before the start grace");
+        std::tie(tasks, fighting) = tick(c);
+        in = run(c, *find(tasks, 6));
+        check(in.what == Intent::Do::Cast, "fast: the next attack right away");
         p.pos = {20, 20};
     }
     {

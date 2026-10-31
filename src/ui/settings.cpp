@@ -56,6 +56,7 @@ void fields(F& f, sim::Config& c, View& v) {
         std::snprintf(key, sizeof(key), "Rarity%zuBudget", i);
         f(key, a.targets[i].worth);
     }
+    f("PackRadius", a.pack_radius);
     f("LootEnabled", a.loot);
     f.list("Loot", a.loot_rules, [](auto& g, sim::LootRule& r) {
         g("Name", r.name);

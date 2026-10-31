@@ -578,7 +578,8 @@ bool auto_play_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& s
                                   "%.2f s", ImGuiSliderFlags_Logarithmic);
     tooltip("After each attack's hit, how long it moves (away from the crowd, in "
             "range of the target) before the next attack goes out. The move cuts "
-            "the attack's backswing, so a short glide costs little damage.");
+            "the attack's backswing, so a short glide costs little damage. 0: the "
+            "next attack goes out as soon as the hit lands.");
     changed |= ImGui::SliderFloat("DPS window", &a.dps_window_s, sim::kDpsWindow.min,
                                   sim::kDpsWindow.max, "%.1f s",
                                   ImGuiSliderFlags_Logarithmic);
@@ -611,14 +612,21 @@ bool auto_play_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& s
                                               sim::kWorth.max,
                                               rule.worth <= 0.0f ? "no limit" : "%.1f");
                 tooltip("In seconds of exploring: gone out of the way for when that "
-                        "and the kill take less, and given up once it has taken "
-                        "this long, or once how fast it is dying says it will. "
-                        "Halved while taking a lot of damage.");
+                        "and the kill take less (with its pack, see below), and "
+                        "given up once it has taken this long, or once how fast it "
+                        "is dying says it will. Halved while taking a lot of damage.");
             }
             ImGui::PopID();
         }
         ImGui::EndTable();
     }
+    changed |= ImGui::SliderInt("Pack radius", &a.pack_radius, sim::kPackRadius.min,
+                                sim::kPackRadius.max,
+                                a.pack_radius == 0 ? "each alone" : "%d cells");
+    tooltip("The Kill monsters within this of one are its pack: going out of the way "
+            "for it is worth all their worths together, against the detour and all "
+            "their kill times. A lone monster may not be worth the walk where a pack "
+            "of them is. 0 prices each monster alone.");
 
     ImGui::SeparatorText("Danger");
     changed |= percent_slider("Flee below", &a.flee_health, sim::kHealth, "%.0f%% health");

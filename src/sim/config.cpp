@@ -81,6 +81,7 @@ void sanitize(Config& cfg) {
         clamp_enum(t.policy, TargetPolicy::Kill);
         clamp(t.worth, kWorth);
     }
+    clamp(a.pack_radius, kPackRadius);
     clamp(a.danger_space, kDanger);
     clamp(a.flee_health, kHealth);
     a.recover_health = std::clamp(a.recover_health, a.flee_health, kHealth.max);

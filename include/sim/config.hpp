@@ -124,8 +124,9 @@ inline constexpr Limits<int> kActivateStay{0, 120};
 
 inline constexpr Limits<int> kExploreRadius{48, 400};
 inline constexpr Limits<float> kManualPause{0.5f, 30.0f};
-inline constexpr Limits<int> kAttackRange{32, 148};
-inline constexpr Limits<float> kGlide{0.1f, 2.0f};
+inline constexpr Limits<int> kAttackRange{8, 148};
+inline constexpr Limits<int> kPackRadius{0, 120};
+inline constexpr Limits<float> kGlide{0.0f, 2.0f};
 inline constexpr Limits<float> kDpsWindow{0.5f, 15.0f};
 // Incoming damage, as a fraction of health max per second.
 inline constexpr Limits<float> kDanger{0.02f, 1.0f};
@@ -159,6 +160,10 @@ struct AutoPlayConfig {
                                        {TargetPolicy::Kill, 3.0f},
                                        {TargetPolicy::Kill, 8.0f},
                                        {TargetPolicy::Kill, 0.0f}}};
+    // The Kill monsters within `pack_radius` cells of one are its pack: going
+    // out of the way for it is priced as going for them all, their worths
+    // against the detour and all their kill times (Combat). 0: each alone.
+    int pack_radius = 40;
     // Health left: flee below flee_health until back at recover_health; be
     // careful below careful_health, or from danger_space incoming damage (of
     // health max per second). See Combat.

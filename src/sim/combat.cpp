@@ -19,7 +19,8 @@ constexpr float kLeash = 2.0f;
 constexpr float kStayHi = 0.9f;
 constexpr float kStayLo = 0.5f;
 constexpr float kStayLoCareful = 0.7f;
-// Gliding between attacks: steps this long, in kFleeDirs directions; keeping
+// Gliding between attacks: steps this long (at most the band's high mark), in
+// kFleeDirs directions; keeping
 // on the way it went is worth this much crowd.
 constexpr float kGlideStep = 20.0f;
 constexpr float kGlideKeep = 0.3f;
@@ -51,8 +52,6 @@ constexpr auto kDangerWindow = std::chrono::milliseconds(1000);
 constexpr float kFleeTte = 2.0f;
 constexpr auto kFleeQuiet = std::chrono::seconds(4);
 constexpr float kCalm = 0.01f;
-// Being hit: damage taken within this long.
-constexpr auto kHurt = std::chrono::milliseconds(1500);
 // Where to flee to: trail points within this walk, spots this far out in so
 // many directions. Going back along the trail is worth up to kTrailBonus
 // crowd.
@@ -76,7 +75,8 @@ constexpr auto kDropout = std::chrono::milliseconds(300);
 constexpr auto kBlindHold = std::chrono::milliseconds(2000);
 // Location cells from the POI stayed by within which every monster is fought.
 constexpr float kGuard = 60.0f;
-// UseSkill returns before the actor's current action exists.
+// UseSkill returns before the actor's current action exists: an attack that
+// has not shown by then did not go out.
 constexpr auto kAttackStartGrace = std::chrono::milliseconds(250);
 // A live CurrentAction is one swing. Past this, stop waiting so a channel
 // that is never destroyed cannot hold the Pilot.
@@ -399,10 +399,6 @@ float Combat::expected_s(const Track& t, Clock::time_point hit, Clock::time_poin
     return dps_ > 0.0f ? static_cast<float>(t.life) / dps_ : kGuessKill;
 }
 
-bool Combat::hurt(Clock::time_point now) const {
-    return hurt_at_ != Clock::time_point{} && now - hurt_at_ < kHurt;
-}
-
 bool Combat::swinging(const SkillsSnapshot& skills, Clock::time_point now) {
     const bool live = skills.using_skill && skills.current_action != 0;
     if (!live) {
@@ -421,9 +417,11 @@ bool Combat::swinging(const SkillsSnapshot& skills, Clock::time_point now) {
     };
     if (waiting_attack_) {
         if (live) {
-            saw_attack_ = true;
-            const bool held = now - attack_issued_ >= kAttackStartGrace;
-            if (held && (anim_done || now - attack_issued_ >= kAttackHoldMax)) {
+            // A finished clip before one in progress was seen is the swing
+            // before (still live as this one was cast), not this one.
+            saw_attack_ = saw_attack_ || !anim_done;
+            const bool started = saw_attack_ || now - attack_issued_ >= kAttackStartGrace;
+            if (started && (anim_done || now - attack_issued_ >= kAttackHoldMax)) {
                 over();
                 ignore_live_ = true;
                 return false;
@@ -467,9 +465,28 @@ bool Combat::propose(const World& w, EntityMemory& memory, std::vector<Task>& ou
         out.push_back(std::move(t));
     }
     threat_ = kLifeWorth * danger_;
+    const auto there = [&](const Track& t) {
+        return w.now - t.seen <= (blind_ ? kBlindHold : kDropout);
+    };
+    // The Kill monsters not given up, for packs: where, worth, time to kill.
+    struct Member {
+        GridPoint at;
+        float worth;
+        float kill_s;
+    };
+    std::vector<Member> members;
+    for (const auto& [id, t] : tracks_) {
+        const RarityRule rule = rule_for(cfg, w.guard, t);
+        const Memo* m = memory.find(kill_key(id));
+        if (there(t) && rule.policy == TargetPolicy::Kill &&
+            (m == nullptr || m->gave_up == nullptr || guarded(w.guard, t))) {
+            const auto hit = m != nullptr ? m->first : Clock::time_point{};
+            members.push_back({t.at, worth(rule, careful_), expected_s(t, hit, w.now)});
+        }
+    }
     bool fighting = false;
     for (auto& [id, t] : tracks_) {
-        if (w.now - t.seen > (blind_ ? kBlindHold : kDropout)) {
+        if (!there(t)) {
             continue;
         }
         const RarityRule rule = rule_for(cfg, w.guard, t);
@@ -481,11 +498,13 @@ bool Combat::propose(const World& w, EntityMemory& memory, std::vector<Task>& ou
         task.label = label;
         Memo& memo = memory[task.key];
         const bool given_up = memo.gave_up != nullptr && !guarded(w.guard, t);
-        // Whatever the rules say: back at one that is hitting us.
+        // Whatever the rules say: back at one in reach while damage comes in,
+        // worth the health it costs over a swing (its rate is that damage's
+        // threat), so a scratch does not outrank an errand.
         const auto self_defence = [&] {
-            if (hurt(w.now) && in_reach(w, t)) {
+            if (danger_ > 0.0f && in_reach(w, t)) {
                 task.label += " (self-defence)";
-                task.worth = kSwingWorth;
+                task.worth = kLifeWorth * danger_ * kSwingCost;
                 task.cost_s = kSwingCost;
                 return true;
             }
@@ -541,7 +560,23 @@ bool Combat::propose(const World& w, EntityMemory& memory, std::vector<Task>& ou
             out.push_back(std::move(task));
             continue;
         }
-        task.cost_s = w.time_s(*detour) + expected_s(t, memo.first, w.now);
+        // Priced as its pack (itself among them), so going there is worth
+        // more where they are many; capped like one without limit.
+        float pack_worth = 0.0f;
+        float pack_kill_s = 0.0f;
+        int pack = 0;
+        for (const Member& m : members) {
+            if (dist(m.at, t.at) <= static_cast<float>(cfg.pack_radius)) {
+                pack_worth += m.worth;
+                pack_kill_s += m.kill_s;
+                ++pack;
+            }
+        }
+        if (pack > 1) {
+            task.label += " (pack of " + std::to_string(pack) + ")";
+        }
+        task.worth = (std::min)(pack_worth, kUnlimited);
+        task.cost_s = w.time_s(*detour) + pack_kill_s;
         if (t.dist <= range * kLeash) {
             fighting = true;
             threat_ += kThreatPerMonster;
@@ -627,19 +662,20 @@ Intent Combat::glide(const World& w, const Track& t) {
     const float range = static_cast<float>(w.cfg.range);
     const float lo = range * (careful_ ? kStayLoCareful : kStayLo);
     const float hi = range * kStayHi;
+    const float step = (std::min)(kGlideStep, hi);
     std::optional<GridPoint> best;
     float best_score = 0.0f;
     float best_dx = 0.0f;
     float best_dy = 0.0f;
     for (int i = 0; i < kFleeDirs; ++i) {
-        const GridPoint p = around_at(w.pos, i, kGlideStep);
+        const GridPoint p = around_at(w.pos, i, step);
         if (!reachable(w.nav, w.pos, p) || !way_clear(w.activity, w.pos, p)) {
             continue;
         }
         // Out of the band, or out of sight of it: as bad as a crowd of one a
         // step.
         const float d = dist(p, t.at);
-        const float astray = ((std::max)(0.0f, d - hi) + (std::max)(0.0f, lo - d)) / kGlideStep +
+        const float astray = ((std::max)(0.0f, d - hi) + (std::max)(0.0f, lo - d)) / step +
                              (w.nav.line_open(p, t.at) ? 0.0f : 1.0f);
         const float a = 6.2831853f * static_cast<float>(i) / kFleeDirs;
         const float keep = kGlideKeep * (std::cos(a) * glide_dx_ + std::sin(a) * glide_dy_);
