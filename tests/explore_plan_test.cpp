@@ -441,6 +441,32 @@ void test_objectives() {
         check(ids({{3, {550, 250}, 1.0f}}).empty(), "objectives: a far one alone, not for a little");
         check(ids({{3, {550, 250}, 30.0f}}) == std::vector<std::int32_t>{3},
               "objectives: a far one for a lot");
+
+        // A trip: nothing open is seen to, the objective on the way gets a
+        // stop before the end, one past it none for a little, and the end is
+        // last.
+        Coverage open_cells;
+        open_cells.reset(open.w, open.h);
+        const auto trip = plan_tour(floor, open_cells, {100, 150}, 175, MoveModel{},
+                                    {{1, {500, 150}, 1.0f}, {2, {300, 150}, 30.0f}},
+                                    GridPoint{450, 150});
+        check(trip && trip->stops.size() == 2 && trip->stops[0].objective.id == 2 &&
+                  trip->stops[1].objective.id == 0 && trip->stops[1].targets.empty() &&
+                  dist(trip->stops[1].at, {450, 150}) <= 8.0f,
+              "trip: by the objective on the way, ending at the end");
+        check(cheapest_insertion(trip->stops, 0, {100, 150}, {500, 150}, false).index == 1,
+              "trip: an objective is inserted before the end");
+    }
+    {
+        Map map2(600, 300);
+        map2.fill(20, 20, 580, 280, true);
+        map2.fill(301, 0, 302, 300, false);
+        const NavGrid walled = nav_of(map2);
+        Coverage none;
+        none.reset(map2.w, map2.h);
+        const auto trip = plan_tour(walled, none, {100, 150}, 175, MoveModel{}, {},
+                                    GridPoint{500, 150});
+        check(trip && trip->stops.empty(), "trip: no stops when there is no way there");
     }
 
     // Put in where it adds the least walking, from the current stop on.

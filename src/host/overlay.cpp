@@ -1113,7 +1113,7 @@ void draw_overlay(IDXGISwapChain* swap) {
         poe::ui::draw_panel(*snap, g_sim, g_view);
     }
     if (g_view.map) {
-        poe::ui::draw_map(*snap, g_view);
+        poe::ui::draw_map(*snap, g_sim, g_view);
     }
     ImGui::Render();
 

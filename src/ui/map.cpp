@@ -207,7 +207,8 @@ struct MapView {
 };
 
 // The map body: terrain, coverage, the tour, auto-play, monsters and POIs.
-void draw_body(const sim::FrameSnapshot& snap, const WalkMap& walk_map,
+// Ctrl+Shift+click sends auto-play there.
+void draw_body(const sim::FrameSnapshot& snap, sim::Sim& sim, const WalkMap& walk_map,
                const std::shared_ptr<const WalkMap>& walk, MapView& view,
                const View& opts, int terrain_a) {
     const auto& activity = snap.activity;
@@ -281,6 +282,15 @@ void draw_body(const sim::FrameSnapshot& snap, const WalkMap& walk_map,
             view.center_y += dgy;
             view.follow = view.follow && zoom_out;
         }
+    }
+    if (hovered && ImGui::GetIO().KeyShift && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        float dgx = 0.0f;
+        float dgy = 0.0f;
+        view_to_grid((mouse.x - (origin.x + view_w * 0.5f)) / view.zoom,
+                     ((origin.y + view_h * 0.5f) - mouse.y) / view.zoom, dgx, dgy);
+        sim.go_to({static_cast<int>(std::floor(view.center_x + dgx)),
+                   static_cast<int>(std::floor(view.center_y + dgy))});
     }
     if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
         const ImVec2 delta = ImGui::GetIO().MouseDelta;
@@ -489,6 +499,15 @@ void draw_body(const sim::FrameSnapshot& snap, const WalkMap& walk_map,
                         IM_COL32(255, 210, 70, 230), ImDrawFlags_None, 2.0f);
     }
 
+    if (explore.destination) {
+        // Where auto-play is going instead of exploring.
+        const ImVec2 at = centre(*explore.destination);
+        const float r = (std::max)(view.zoom * 4.0f, 6.0f);
+        const ImU32 color = IM_COL32(255, 120, 230, 255);
+        dl->AddLine(ImVec2(at.x - r, at.y - r), ImVec2(at.x + r, at.y + r), color, 2.0f);
+        dl->AddLine(ImVec2(at.x - r, at.y + r), ImVec2(at.x + r, at.y - r), color, 2.0f);
+    }
+
     const ImVec2 me = centre(activity.pos);
     if (opts.cell_grid && activity.valid && view.zoom >= 4.0f) {
         const float x0 = static_cast<float>(activity.pos.x - kCellGridHalf);
@@ -625,7 +644,7 @@ void draw_menu(const WalkMap* walk, const sim::FrameSnapshot& snap, MapView& vie
     if (!ImGui::BeginPopup("map_options")) {
         return;
     }
-    ImGui::TextDisabled("Hold Ctrl to pan, zoom, and open this menu");
+    ImGui::TextDisabled("Hold Ctrl to pan, zoom, and open this menu; Ctrl+Shift+click to go there");
     if (ImGui::Button("Fit") && walk != nullptr) {
         view.follow = false;
         view.zoom = std::clamp(
@@ -677,7 +696,7 @@ void draw_menu(const WalkMap* walk, const sim::FrameSnapshot& snap, MapView& vie
 
 }  // namespace
 
-void draw_map(const sim::FrameSnapshot& snap, View& opts) {
+void draw_map(const sim::FrameSnapshot& snap, sim::Sim& sim, View& opts) {
     static MapView view;
     const float op = std::clamp(opts.map_opacity, 0.2f, 1.0f);
     const int terrain_a = std::clamp(static_cast<int>(op * 255.0f + 0.5f), 0, 255);
@@ -712,7 +731,7 @@ void draw_map(const sim::FrameSnapshot& snap, View& opts) {
 
     const auto& walk = snap.activity.walk;
     if (walk && walk->width > 0 && walk->height > 0) {
-        draw_body(snap, *walk, walk, view, opts, terrain_a);
+        draw_body(snap, sim, *walk, walk, view, opts, terrain_a);
     } else {
         const ImVec2 origin = ImGui::GetCursorScreenPos();
         const ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -730,7 +749,7 @@ void draw_map(const sim::FrameSnapshot& snap, View& opts) {
     if (ctrl && ImGui::IsWindowHovered()) {
         const ImVec2 pos = ImGui::GetWindowPos();
         const ImVec2 size = ImGui::GetWindowSize();
-        const char* hint = "drag pan    right-drag move    wheel zoom";
+        const char* hint = "drag pan    right-drag move    wheel zoom    shift-click go";
         const ImVec2 text(pos.x + 8.0f, pos.y + size.y - status_h - 18.0f);
         const ImVec2 ts = ImGui::CalcTextSize(hint);
         ImDrawList* dl = ImGui::GetWindowDrawList();

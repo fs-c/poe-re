@@ -178,7 +178,8 @@ struct Objective {
 };
 
 // A place to stand (a node's point), and the cover cells it was chosen to
-// see; or the floor by an objective (id not 0), which sees nothing.
+// see; or the floor by an objective (id not 0), which sees nothing; or, with
+// neither, the end of a trip (plan_tour's `end`).
 struct TourStop {
     GridPoint at{};
     std::vector<int> targets;
@@ -201,21 +202,26 @@ struct Tour {
 // stops under `model`. Then the objective whose stop adds the most time over
 // its worth is left out, again until each left pays for itself. Empty when
 // there is no open floor near `start` or when cancelled.
+//
+// With an `end`, a trip there instead: no cover stops, the objectives worth
+// their stop on the way, and last a stop at the floor by `end` (no targets,
+// no objective). No stops when there is no way there.
 std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
                               GridPoint start, int radius,
                               const MoveModel& model,
                               const std::vector<Objective>& objectives,
+                              std::optional<GridPoint> end = std::nullopt,
                               const Cancel* cancel = nullptr);
 
 // Where in `stops` from index `from` on (`pos` before it) an objective at `at`
 // adds the least straight-line walking: the index to insert it at, and the
-// location cells it adds.
+// location cells it adds. Not after the last stop unless `past_last`.
 struct Insertion {
     std::size_t index = 0;
     float cells = 0.0f;
 };
 Insertion cheapest_insertion(const std::vector<TourStop>& stops, std::size_t from,
-                             GridPoint pos, GridPoint at);
+                             GridPoint pos, GridPoint at, bool past_last = true);
 
 // Open-path ordering of `dist` (n x n, row-major, symmetric) starting at
 // node 0. Exposed for the test.

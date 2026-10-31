@@ -67,6 +67,7 @@ void Explorer::reset() {
     cancel_job();
     running_ = false;
     done_ = false;
+    destination_.reset();
     note_.clear();
     walk_.reset();
     nav_.reset();
@@ -88,12 +89,29 @@ void Explorer::reset() {
 }
 
 void Explorer::start() {
-    if (running_) {
+    if (running_ && !destination_) {
         return;
     }
+    begin(std::nullopt);
+}
+
+void Explorer::go_to(GridPoint at) {
+    begin(at);
+}
+
+void Explorer::begin(std::optional<GridPoint> destination) {
+    // A plan in the works is for the other goal.
+    cancel_job();
     running_ = true;
     done_ = false;
-    replan_reason_ = tour_id_ == 0 ? "started" : "restarted";
+    destination_ = destination;
+    if (destination) {
+        char buf[48];
+        std::snprintf(buf, sizeof(buf), "going to %d,%d", destination->x, destination->y);
+        replan_reason_ = buf;
+    } else {
+        replan_reason_ = tour_id_ == 0 ? "started" : "restarted";
+    }
     dbg("explore: %s", replan_reason_.c_str());
     tour_.reset();
     tour_wanted_.clear();
@@ -108,6 +126,7 @@ void Explorer::start() {
 void Explorer::stop() {
     cancel_job();
     running_ = false;
+    destination_.reset();
     wiggle_until_ = {};
     drop_path();
     note_ = done_ ? "explored" : "stopped";
@@ -166,7 +185,7 @@ void Explorer::launch(GridPoint from, std::optional<GridPoint> goal) {
         std::launch::async,
         [walk = walk_, nav = nav_, coverage = std::move(coverage), from, goal,
          radius = radius_, model = model_, objectives = objectives_,
-         cancel = job_cancel_]() {
+         destination = destination_, cancel = job_cancel_]() {
             JobResult r;
             r.nav = nav;
             r.objectives = objectives;
@@ -186,7 +205,7 @@ void Explorer::launch(GridPoint from, std::optional<GridPoint> goal) {
                 return r;
             }
             r.tour = plan_tour(*r.nav, coverage, from, radius, model,
-                               objectives, cancel.get());
+                               objectives, destination, cancel.get());
             if (r.tour && !r.tour->stops.empty()) {
                 r.path = r.tour->legs.front();
             }
@@ -210,6 +229,12 @@ void Explorer::take_job() {
         if (!r.tour) {
             running_ = false;
             note_ = "no open floor near the player";
+            return;
+        }
+        if (r.tour->stops.empty() && destination_) {
+            running_ = false;
+            destination_.reset();
+            note_ = "no way there";
             return;
         }
         if (r.tour->stops.empty()) {
@@ -252,6 +277,9 @@ bool Explorer::stop_done(const TourStop& stop) const {
         return std::find(objectives_.begin(), objectives_.end(), stop.objective) ==
                objectives_.end();
     }
+    if (stop.targets.empty()) {
+        return false;  // a trip's end: stayed at
+    }
     return std::all_of(stop.targets.begin(), stop.targets.end(), [&](int t) {
         return coverage_.covered(t) ||
                skipped_[static_cast<std::size_t>(t)] != 0;
@@ -264,7 +292,8 @@ void Explorer::insert_objectives(GridPoint pos) {
             continue;
         }
         auto& stops = tour_->stops;
-        const auto [i, cells] = cheapest_insertion(stops, stop_, pos, o.at);
+        // A trip ends at its destination.
+        const auto [i, cells] = cheapest_insertion(stops, stop_, pos, o.at, !destination_);
         if (model_.time(cells) > o.worth) {
             continue;  // not worth it from here; a later tour may differ
         }
@@ -406,6 +435,14 @@ void Explorer::plan(GridPoint pos, Clock::time_point now) {
         stuck_count_ = 0;
         drop_path();
     }
+    if (stop_ >= tour_->stops.size() && destination_) {
+        // Its stop is never left otherwise.
+        running_ = false;
+        destination_.reset();
+        note_ = "could not get there";
+        drop_path();
+        return;
+    }
     if (stop_ >= tour_->stops.size()) {
         done_ = true;
         running_ = false;
@@ -526,6 +563,12 @@ std::optional<GridPoint> Explorer::follow(GridPoint pos, int cap, bool carried,
                 stuck_since_ = {};
                 return std::nullopt;
             }
+            if (tour_->stops[stop_].targets.empty()) {
+                // At the destination: stay, back here after a fight.
+                note_ = "at the destination";
+                stuck_since_ = {};
+                return std::nullopt;
+            }
             // Standing on the stop. What it was meant to see and has not is
             // out of reach of the plan; do not walk back for it.
             leave_stop(StopState::Reached);
@@ -599,6 +642,7 @@ ExploreSnapshot Explorer::snapshot() const {
     s.tour = tour_id_;
     s.tour_reason = tour_reason_;
     s.stuck = stuck_count_;
+    s.destination = destination_;
     if (tour_) {
         s.stop_total = static_cast<int>(tour_->stops.size());
         for (std::size_t i = 0; i < tour_->stops.size(); ++i) {

@@ -27,8 +27,9 @@ inline constexpr int kCellGridHalf = 5;
 void draw_panel(const sim::FrameSnapshot& snap, sim::Sim& sim, View& view);
 
 // The area map. Mouse input passes through to the game unless Ctrl is held,
-// so it can stay up while playing.
-void draw_map(const sim::FrameSnapshot& snap, View& view);
+// so it can stay up while playing. Ctrl+Shift+click sends auto-play there
+// (Sim::go_to).
+void draw_map(const sim::FrameSnapshot& snap, sim::Sim& sim, View& view);
 
 // Auto-play state on the ground of the game scene, behind the other windows.
 void draw_world(const sim::FrameSnapshot& snap, const View& view,

@@ -677,7 +677,7 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
                               GridPoint start, int radius,
                               const MoveModel& model,
                               const std::vector<Objective>& objectives,
-                              const Cancel* cancel) {
+                              std::optional<GridPoint> end, const Cancel* cancel) {
     const auto start_open = nav.nearest_open(start, kSnap);
     if (!start_open || coverage.size() == 0) {
         return std::nullopt;
@@ -729,7 +729,14 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
         const bool reachable = rep[static_cast<std::size_t>(c)] >= 0;
         tour.reachable[static_cast<std::size_t>(c)] = reachable ? 1 : 0;
         need[static_cast<std::size_t>(c)] =
-            reachable && !coverage.covered(c) ? 1 : 0;
+            reachable && !coverage.covered(c) && !end ? 1 : 0;
+    }
+    std::optional<GridPoint> end_open;
+    if (end) {
+        end_open = nav.nearest_open(*end, kSnap);
+        if (!end_open || reach[static_cast<std::size_t>(nav.node_at(*end_open))] == 0) {
+            return tour;  // no way there
+        }
     }
 
     // Greedy set cover over the representative cells. A stop is planned to
@@ -795,6 +802,9 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
         if (open && reach[static_cast<std::size_t>(nav.node_at(*open))] != 0) {
             stops.push_back({*open, {}, o});
         }
+    }
+    if (end_open) {
+        stops.push_back({*end_open, {}, {}});
     }
     if (stops.empty()) {
         return tour;
@@ -870,6 +880,14 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
     }
     if (cancelled(cancel)) {
         return std::nullopt;
+    }
+    if (end) {
+        // The walk ends at the end stop (the last): going on from it costs as
+        // much again as getting to it from anywhere, more than any walk.
+        for (int a = 0; a < k - 1; ++a) {
+            dmat[static_cast<std::size_t>(a) * k + (k - 1)] += kFar / 2;
+            dmat[static_cast<std::size_t>(k - 1) * k + a] += kFar / 2;
+        }
     }
 
     auto order = order_open_path(dmat, k, cancel);
@@ -985,10 +1003,11 @@ std::vector<GridPoint> DistanceField::path(GridPoint p) const {
 }
 
 Insertion cheapest_insertion(const std::vector<TourStop>& stops, std::size_t from,
-                             GridPoint pos, GridPoint at) {
+                             GridPoint pos, GridPoint at, bool past_last) {
     Insertion best;
     GridPoint prev = pos;
-    for (std::size_t i = from; i <= stops.size(); ++i) {
+    const std::size_t last = past_last || stops.empty() ? stops.size() : stops.size() - 1;
+    for (std::size_t i = from; i <= last; ++i) {
         const float cost = i < stops.size() ? dist(prev, at) + dist(at, stops[i].at) -
                                                   dist(prev, stops[i].at)
                                             : dist(prev, at);

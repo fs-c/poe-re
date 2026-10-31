@@ -46,6 +46,10 @@ class Sim {
     // and when the area is explored. Starting again resumes from what is
     // already covered.
     void toggle_auto_play();
+    // Auto-play to `at` (location cells) instead of exploring: on the way it
+    // fights, loots and opens what is worth it, as when exploring, and stays
+    // there, fighting, until toggled off. Waiting on manual input ends.
+    void go_to(GridPoint at);
     // Human input that reaches the game: auto-play waits until there has been
     // none for AutoPlayConfig::manual_pause_s.
     void note_manual_input();
@@ -92,6 +96,7 @@ class Sim {
     Config cfg_;
     std::shared_ptr<const FrameSnapshot> snap_ = std::make_shared<FrameSnapshot>();
     bool toggle_auto_play_ = false;
+    std::optional<GridPoint> go_to_;
     std::vector<InputEvent> inputs_;
     std::atomic<bool> recording_{false};
     // Auto-play is on. The Explorer also runs, without it, while recording: the

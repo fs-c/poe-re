@@ -70,6 +70,12 @@ void Sim::toggle_auto_play() {
     toggle_auto_play_ = !toggle_auto_play_;
 }
 
+void Sim::go_to(GridPoint at) {
+    manual_at_.store(0, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> lock(mu_);
+    go_to_ = at;
+}
+
 void Sim::note_manual_input() {
     if (!paused_.load(std::memory_order_relaxed)) {
         manual_at_.store(Clock::now().time_since_epoch().count(),
@@ -154,11 +160,13 @@ void Sim::tick(const std::function<void()>& request_pause) {
     }
     Config cfg;
     bool toggle = false;
+    std::optional<GridPoint> go_to;
     std::vector<InputEvent> inputs;
     {
         std::lock_guard<std::mutex> lock(mu_);
         cfg = cfg_;
         toggle = std::exchange(toggle_auto_play_, false);
+        go_to = std::exchange(go_to_, std::nullopt);
         inputs.swap(inputs_);
     }
     recording_.store(cfg.auto_play.record, std::memory_order_relaxed);
@@ -229,6 +237,10 @@ void Sim::tick(const std::function<void()>& request_pause) {
         if (auto_play_) {
             explorer_.start();
         }
+    }
+    if (go_to) {
+        auto_play_ = true;
+        explorer_.go_to(*go_to);
     }
     // While recording without auto-play, the Explorer and the Pilot still run
     // (the Pilot decides, does not act), so the recording has what auto-play

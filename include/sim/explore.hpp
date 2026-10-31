@@ -71,6 +71,8 @@ struct ExploreSnapshot {
     std::vector<std::uint8_t> cover;
     // Per cover cell: the number of the stop planned to see it, 0 for none.
     std::vector<std::uint16_t> owner;
+    // Where the route goes instead of exploring (Explorer::go_to).
+    std::optional<GridPoint> destination;
 };
 
 // The route: a tour that sees every reachable part of the area and goes by
@@ -86,6 +88,11 @@ struct ExploreSnapshot {
 // The whole tour is planned again, at most every kReplanEvery, when an
 // objective turned up or the route was left for a while (a detour), so its
 // order suits where the player is now. The old tour is followed meanwhile.
+//
+// Going to a destination (go_to) instead, the tour is a trip there: a stop
+// by each objective worth the walking it adds on the way, then the
+// destination, which is stayed at like an objective's stop: following the
+// route there walks back to it, until start, stop or another go_to.
 //
 // Coverage is stamped from the player's position every tick, running or not,
 // so manual play counts. Start plans a tour over whatever is still open from
@@ -108,7 +115,10 @@ class Explorer {
 
     // Area change: forget the area, coverage included.
     void reset();
+    // Explore, from where the player stands (going to a destination ends).
     void start();
+    // Go to `at` instead (again while running there).
+    void go_to(GridPoint at);
     void stop();
     [[nodiscard]] bool running() const { return running_; }
     // Every tick: coverage within `radius` of the player, and planning while
@@ -160,6 +170,7 @@ class Explorer {
         std::vector<Objective> objectives;
     };
 
+    void begin(std::optional<GridPoint> destination);
     void track_walk(const std::shared_ptr<const WalkMap>& walk);
     // Tour from `from` when `goal` is empty, else one leg to `goal`.
     void launch(GridPoint from, std::optional<GridPoint> goal);
@@ -185,6 +196,7 @@ class Explorer {
 
     bool running_ = false;
     bool done_ = false;
+    std::optional<GridPoint> destination_;
     std::string note_;
     // Last note written to the debug log, which gets each change.
     std::string logged_note_;
