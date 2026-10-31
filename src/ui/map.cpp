@@ -270,8 +270,8 @@ void draw_body(const sim::FrameSnapshot& snap, sim::Sim& sim, const WalkMap& wal
         const float old = view.zoom;
         view.zoom = std::clamp(view.zoom * (zoom_out ? 1.0f / 1.15f : 1.15f),
                                kZoomMin, kZoomMax);
-        // Zooming out keeps follow, so the view stays on the player.
-        if (!zoom_out || !view.follow) {
+        // Following zooms about the player; otherwise about the mouse.
+        if (!view.follow) {
             const ImVec2 mouse = ImGui::GetIO().MousePos;
             const float mx = mouse.x - (origin.x + view_w * 0.5f);
             const float my = (origin.y + view_h * 0.5f) - mouse.y;
@@ -280,7 +280,6 @@ void draw_body(const sim::FrameSnapshot& snap, sim::Sim& sim, const WalkMap& wal
             view_to_grid(mx / old - mx / view.zoom, my / old - my / view.zoom, dgx, dgy);
             view.center_x += dgx;
             view.center_y += dgy;
-            view.follow = view.follow && zoom_out;
         }
     }
     if (hovered && ImGui::GetIO().KeyShift && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -310,6 +309,10 @@ void draw_body(const sim::FrameSnapshot& snap, sim::Sim& sim, const WalkMap& wal
     if (const float fit = (std::min)(view_w / static_cast<float>(walk_map.width),
                                      view_h / static_cast<float>(walk_map.height));
         fit > 0.0f) {
+        // Start out seeing the whole map wherever the player stands in it.
+        if (view.zoom_rel <= 0.0f) {
+            view.zoom = std::clamp(fit * 0.5f, kZoomMin, kZoomMax);
+        }
         view.zoom_rel = view.zoom / fit;
     }
     view.canvas_w = view_w;
