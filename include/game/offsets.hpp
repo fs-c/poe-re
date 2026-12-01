@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string_view>
 
-// PathOfExileSteam.exe — Ghidra image base 0x140000000.
+// PathOfExileSteam.exe
 // Runtime VA = module_base + RVA.
 //
 // Component type-name RVAs are not stored here. Get*Component thunks are
@@ -13,15 +13,17 @@
 
 namespace poe::off {
 
-inline constexpr std::uint64_t kGhidraImageBase = 0x140000000ull;
+inline constexpr std::uint64_t kImageBase = 0x140000000ull;
 
-// Unique Get* body through `cmp rdx,[rbx+30]` so Has*/stat helpers that
-// share the lookup prologue (e.g. 0x1400F49D0 LEA "Player") are excluded.
+// Get*Component thunk (e.g. "Positioned" at RVA 0x214C20) through
+// `cmp rax,[rbx+30]`, so Has*/stat helpers sharing the lookup are excluded.
+// The name LEA is at +45.
 inline constexpr std::string_view kGetComponentThunkAob =
-    "48 89 5C 24 18 57 48 83 EC 20 48 8B F9 48 83 C1 08 E8 ?? ?? ?? ?? 48 8B "
-    "D8 4C 8D 44 24 30 48 8D 05 ?? ?? ?? ?? 48 8D 54 24 38 48 89 44 24 30 48 "
-    "8D 4B 28 E8 ?? ?? ?? ?? 48 8B 10 48 3B 53 30";
-inline constexpr std::uint32_t kGetComponentThunkLea = 30;
+    "48 89 5C 24 18 57 48 83 EC 20 48 8B F9 48 8B 49 08 48 85 C9 74 05 E8 ?? "
+    "?? ?? ?? 48 8B 47 08 4C 8D 44 24 30 48 8D 54 24 38 48 8B 58 28 48 8D 05 "
+    "?? ?? ?? ?? 48 89 44 24 30 48 8D 4B 28 E8 ?? ?? ?? ?? 48 8B 00 48 3B 43 "
+    "30";
+inline constexpr std::uint32_t kGetComponentThunkLea = 45;
 
 // GameObjectHandle: object = *(*(handle+8)+0x28). Do not call
 // ResolveGameObject — it stamps object_ref +0xE8/+0xF0.
@@ -74,11 +76,10 @@ inline constexpr std::uint32_t kPlayerName = 0x168;
 inline constexpr std::uint32_t kPlayerNameSize = 0x178;
 inline constexpr std::uint32_t kPlayerNameCap = 0x180;
 
-// States::InGameState — ConstructInGameState 0x140DACC00
-inline constexpr std::uint64_t kInGameStateAllocSize = 0x10A0ull;
+// States::InGameState — ConstructInGameState RVA 0xDAF750; its creator
+// (RVA 0xD618C0) stores the alloc size at +0x08.
+inline constexpr std::uint64_t kInGameStateAllocSize = 0x1168ull;
 inline constexpr std::uint32_t kInGameStateAllocSizeField = 0x08;
-inline constexpr std::uint32_t kInGameStateSession =
-    0x2C8;  // ClientInstanceSession*
 
 // GetOrCreateSessionHolder (0x1400F35B0):
 //   cmp qword ptr [rip+g_SessionHolder], rbp
@@ -92,16 +93,17 @@ inline constexpr std::uint32_t kRipRelCmpLen = 7;
 inline constexpr std::uint32_t kSessionHolderSession =
     0x348;  // ClientInstanceSession*
 
-// GetOrCreateTheGame (0x1400F2600): same cmp/jnz shape, alloc size 0x130.
-// *g_TheGame + 0x48: 12 × {obj*, control*} (stride 0x10). Slot 4 is also
-// kTheGameStateController (+0x88) → controller+0x978 → InGameState*.
+// GetOrCreateTheGame (RVA 0xF5E50): same cmp/jnz shape, alloc size 0x138.
+// TheGame: vtable, SRWLOCK +0x08, then the state stacks (below).
+// *g_TheGame + 0x50: 12 × {obj*, control*} (stride 0x10). Slot 4 is also
+// kTheGameStateController (+0x90) → controller+0xBE8 → InGameState*.
 inline constexpr std::string_view kTheGameAob =
-    "48 39 2D ?? ?? ?? ?? 0F 85 ?? ?? ?? ?? B9 30 01 00 00";
-inline constexpr std::uint32_t kGameStateSlotTable = 0x48;
+    "48 39 2D ?? ?? ?? ?? 0F 85 ?? ?? ?? ?? B9 38 01 00 00";
+inline constexpr std::uint32_t kGameStateSlotTable = 0x50;
 inline constexpr std::uint32_t kGameStateSlotCount = 12;
 inline constexpr std::uint32_t kGameStateSlotStride = 0x10;
-inline constexpr std::uint32_t kTheGameStateController = 0x88;
-inline constexpr std::uint32_t kGameStateControllerInGameState = 0x978;
+inline constexpr std::uint32_t kTheGameStateController = 0x90;
+inline constexpr std::uint32_t kGameStateControllerInGameState = 0xBE8;
 // CameraController_Update (0x140110050). this = *(GameStateController+0x270).
 // +0x46C is yaw in radians. The view looks along yaw plus a quarter turn, so
 // yaw 0 faces +X+Y (the built-in minimap's up). +0xA8 starts an embedded
@@ -116,42 +118,43 @@ inline constexpr std::uint32_t kCameraEmbeddedVtable = 0xA8;
 inline constexpr std::uint32_t kCameraView = 0x2A8;
 inline constexpr std::uint32_t kCameraProjection = 0x390;
 inline constexpr std::uint32_t kCameraGroundZ = 0x4B4;
-// TheGame UI state stacks. Primary vector<shared_ptr> at +0x08/+0x10/+0x18
-// (top = end-0x10). OnFrame ticks the copy at +0x20/+0x28/+0x30. +0x38 is
-// OnFrame reentrancy; +0x40 dirty means resync tick-stack from primary.
+// TheGame UI state stacks. Primary vector<shared_ptr> at +0x10/+0x18/+0x20
+// (top = end-0x10). OnFrame ticks the copy at +0x28/+0x30/+0x38. +0x40 is
+// OnFrame reentrancy; +0x48 (byte) dirty means resync tick-stack from primary.
 // PushGameState *replaces* a non-empty top: vcall +0x50 (Close) then +0x48
 // (Open). While in-game the top is GameStateController — its Close tears
 // down InGameState. Pause must append EscapeMenuController then vcall Open,
 // not call PushGameState.
-inline constexpr std::uint32_t kTheGameStateStackBegin = 0x08;
-inline constexpr std::uint32_t kTheGameStateStackEnd = 0x10;
-inline constexpr std::uint32_t kTheGameStateStackCap = 0x18;
-inline constexpr std::uint32_t kTheGameTickStackBegin = 0x20;
-inline constexpr std::uint32_t kTheGameTickStackEnd = 0x28;
-inline constexpr std::uint32_t kTheGameTickStackCap = 0x30;
-inline constexpr std::uint32_t kTheGameStateReentrancy = 0x38;
-inline constexpr std::uint32_t kTheGameStateDirty = 0x40;
+inline constexpr std::uint32_t kTheGameStateStackBegin = 0x10;
+inline constexpr std::uint32_t kTheGameStateStackEnd = 0x18;
+inline constexpr std::uint32_t kTheGameStateStackCap = 0x20;
+inline constexpr std::uint32_t kTheGameTickStackBegin = 0x28;
+inline constexpr std::uint32_t kTheGameTickStackEnd = 0x30;
+inline constexpr std::uint32_t kTheGameTickStackCap = 0x38;
+inline constexpr std::uint32_t kTheGameStateReentrancy = 0x40;
+inline constexpr std::uint32_t kTheGameStateDirty = 0x48;
 inline constexpr std::uint32_t kGameStateVfuncOpen = 0x48;
-inline constexpr std::uint32_t kEscapeMenuWidget = 0x7B0;
+// EscapeMenuController_Open (RVA 0xCF2790) stores the built menu here.
+inline constexpr std::uint32_t kEscapeMenuWidget = 0xA20;
 // ClientInstanceSession pause refcount. Open/Close inc/dec; 0→1 sends opcode
-// 0x1d4.
-inline constexpr std::uint32_t kSessionPauseCount = 0xCF24;
+// 0x1d4 (`++[session+0xD39C] == 1` at RVA 0x2167AC0).
+inline constexpr std::uint32_t kSessionPauseCount = 0xD39C;
 
 // UseFlaskSlot loads session+area first (area/league object). Null or freed
 // during instance swap: can-act vfunc +0x158 would AV. Vtable must be in the
 // image before calling. Area and local-player displacements are learned from
 // kUseFlaskSlotAob — not stored as RVAs.
-// Area_Tick (0x142183CE0): void(Area* this, float dt). XMM1 = dt; paused
+// Area_Tick (RVA 0x21872B0): void(Area* this, float dt). XMM1 = dt; paused
 // zeros it. Called from DrainAreaTickQueue (0x141653900), a worker popping
 // {area*, dt} — not the UI thread. Do not mutate TheGame's state stack
 // from this hook.
-// EntityManager is embedded at Area+0xA18. Awake std::map at manager+0x10
-// (Area+0xA28). Unique via MOVSS [RSP+10],XMM1 + 0x98 frame.
+// EntityManager is embedded at Area+0xA48. Awake std::map at manager+0x10
+// (Area+0xA58). Unique via MOVSS [RSP+10],XMM1 + 0x98 frame.
 inline constexpr std::string_view kAreaTickAob =
     "F3 0F 11 4C 24 10 55 53 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 E1 48 "
     "81 "
     "EC 98 00 00 00";
-inline constexpr std::uint32_t kAreaEntityManager = 0xA18;
+inline constexpr std::uint32_t kAreaEntityManager = 0xA48;
 inline constexpr std::uint32_t kEntityMgrAwakeMap = 0x10;
 inline constexpr std::uint32_t kEntityMgrAwakeSize = 0x18;
 // Same std::map layout. MoveEntityToSleepMap (0x141EC1020) erases an entity
@@ -159,14 +162,14 @@ inline constexpr std::uint32_t kEntityMgrAwakeSize = 0x18;
 // (distant transitions, strongboxes, bosses) live in this map.
 inline constexpr std::uint32_t kEntityMgrSleepMap = 0x20;
 inline constexpr std::uint32_t kEntityMgrSleepSize = 0x28;
-// Area::GetTileMap (0x14164DD80) returns this+0xBF0. Embedded tile map:
+// Area::GetTileMap (RVA 0x16B0E50) returns this+0xC48. Embedded tile map:
 // +0x18/+0x20 are terrain-tile cols/rows. Location cells = tiles * 23.
 // Layer 0 (walk) vector<byte> at +0xD0/+0xD8; layer 1 (the line layer skills
 // trace, TileMap_TraceLineLayer1) at +0xE8. Bytes per row at +0x100. Each
 // byte is two cells: low nibble even x, high nibble odd x.
 // Index = y * bytes_per_row + x/2. Values 0..5 are a distance-to-wall class;
 // an entity passes where the value is >= kLocationSize + 1 (GetWalkNibble).
-inline constexpr std::uint32_t kAreaTileMap = 0xBF0;
+inline constexpr std::uint32_t kAreaTileMap = 0xC48;
 inline constexpr std::uint32_t kTileMapCols = 0x18;
 inline constexpr std::uint32_t kTileMapRows = 0x20;
 inline constexpr std::uint32_t kTileMapWalkBegin = 0xD0;
@@ -187,10 +190,10 @@ inline constexpr std::uint32_t kLocationGridY = 0x298;
 inline constexpr std::uint32_t kRenderWorldXY = 0x120;
 inline constexpr std::uint32_t kRenderWorldZ = 0x128;
 
-// FlaskBar (BindFlaskBarToSession 0x14029D610): session-side inventory cache.
-// Container at +0xC890, sorted (key, shared_ptr) entries at +0x168/+0x170,
-// stride 0x18.
-inline constexpr std::uint32_t kSessionInventoryCache = 0xC890;
+// FlaskBar (BindFlaskBarToSession): session-side inventory cache. Container
+// at +0xCD08 (confirmed live 2026-12-01), sorted (key, shared_ptr) entries at
+// +0x168/+0x170, stride 0x18.
+inline constexpr std::uint32_t kSessionInventoryCache = 0xCD08;
 inline constexpr std::uint32_t kSessionInvMapBegin = 0x168;
 inline constexpr std::uint32_t kSessionInvMapEnd = 0x170;
 inline constexpr std::uint32_t kSessionInvMapStride = 0x18;
@@ -383,12 +386,12 @@ inline constexpr std::uint32_t kAnimatedClipElapsed = 0x1B4;   // float seconds
 // Session_UseSkillAtTarget's skill argument is this, not kSkillId.
 inline constexpr std::uint32_t kSkillKey = 0x40;    // uint16
 inline constexpr std::uint32_t kSkillId = 0x42;      // int16; 0x2909 = Move
-inline constexpr std::uint32_t kSkillActiveRow = 0x48;  // {row*, loader*}
+inline constexpr std::uint32_t kSkillActiveRow = 0x58;  // → {row*, control*}
 // uint8, non-zero when granted.
-inline constexpr std::uint32_t kSkillGranted = 0xB0;
+inline constexpr std::uint32_t kSkillGranted = 0xD8;
 // uint8: non-zero means suppressed (weapon/stat), not "animating".
-// Usable for input if +0xB0 != 0 && +0xB1 == 0 (Actor_RefreshSkillUsable).
-inline constexpr std::uint32_t kSkillSuppressed = 0xB1;
+// Usable for input if +0xD8 != 0 && +0xD9 == 0 (Actor_RefreshSkillUsable).
+inline constexpr std::uint32_t kSkillSuppressed = 0xD9;
 inline constexpr std::int16_t kSkillIdMove = 0x2909;
 // Interact: the action a left click on a ground item (or a door, chest) runs.
 // Observed live (poe_mem actions): SkillId 0xC266, Skill+0x40 key 0x0266, no
@@ -415,7 +418,9 @@ inline constexpr std::uint32_t kSkillManagerCooldownsEnd = 0x178;
 inline constexpr std::uint32_t kSkillManagerCooldownStride = 0x48;
 inline constexpr std::uint32_t kActiveSkillsIdPtr = 0x00;
 inline constexpr std::uint32_t kActiveSkillsDisplayedNamePtr = 0x08;
-// Packed ActiveSkills row (Skill_HasActiveSkillType 0x141ee8cf0).
+// Packed ActiveSkills row (Skill_HasActiveSkillType RVA 0x1EEFFA0): +0x63 →
+// list of {row*, loader*} entries; id = (row - **(loader+0x28)) / 0x18 + 1
+// (ActiveSkillType_IdFromEntry RVA 0x1AD6290).
 inline constexpr std::uint32_t kActiveSkillsTypeList = 0x63;
 inline constexpr std::uint32_t kActiveSkillTypesCount = 0x40;
 inline constexpr std::uint32_t kActiveSkillTypesBegin = 0x48;
@@ -440,17 +445,17 @@ inline constexpr std::uint32_t kCooldownMs = 0x34;  // uint32, base cooldown
 inline constexpr std::uint32_t kCooldownSkillKey = 0x3C;  // copies Skill+0x40
 inline constexpr std::uint32_t kCooldownUseStride = 0x10;
 
-// Bound skill bar: InGameState_GetBoundSkill (0x140db7e30).
-// this+0x490 → table; table+0x410+slot*8 → slot; slot+0x320/+0x328 = skill.
+// Bound skill bar (InGameState_GetBoundSkill). Confirmed live 2026-12-01:
+// this+0x4C0 → table; table+0x440+slot*8 → slot; slot+0x350/+0x358 = skill.
 // slot 0..12 = use_bound_skill1..13 = DispatchBoundAction 7..0x13.
-inline constexpr std::uint32_t kInGameStateBoundSkills = 0x490;
-inline constexpr std::uint32_t kBoundSkillTableSlots = 0x410;
-inline constexpr std::uint32_t kBoundSkillSlotSkill = 0x320;
-inline constexpr std::uint32_t kBoundSkillSlotControl = 0x328;
+inline constexpr std::uint32_t kInGameStateBoundSkills = 0x4C0;
+inline constexpr std::uint32_t kBoundSkillTableSlots = 0x440;
+inline constexpr std::uint32_t kBoundSkillSlotSkill = 0x350;
+inline constexpr std::uint32_t kBoundSkillSlotControl = 0x358;
 inline constexpr std::uint32_t kBoundSkillSlots = 13;
 inline constexpr std::uint32_t kBoundSkillActionBase = 7;
 
-// QueueSkillFromStateController (0x14015ed30). StateController = TheGame+0x88.
+// QueueSkillFromStateController (RVA 0x16D310). StateController = TheGame+0x90.
 // Loads SkillInputController via this+0x260 then +0x330.
 // Unique AOB is 0x0A into the function.
 inline constexpr std::string_view kQueueSkillFromStateControllerAob =
@@ -461,7 +466,7 @@ inline constexpr std::uint32_t kQueueSkillFromStateControllerAobToEntry = 0x0A;
 // SC+0x260 → +0x330 = SkillInputController*.
 // SIC+0x168 → +0x338 = hover. World XY floats at hover+0x88 (×0.092 → grid).
 // hover+0xA8 = hovered entity pointer (0 = ground).
-// Hover_SetEntity (0x140166B30): void(Hover*, GameObjectHandle**).
+// Hover_SetEntity (RVA 0x175010): void(Hover*, GameObjectHandle**).
 // Removes Hover_OnActorTick from *entity's actor, then re-arms it when
 // hover+0xA8 is still set. Store 0 first, then call with the saved handle.
 // A raw store leaves the callback; Area_Tick GetActorComponent(null) reads 0x8.
@@ -475,13 +480,13 @@ inline constexpr std::uint32_t kHoverOwnerHover = 0x338;
 inline constexpr std::uint32_t kHoverWorldXY = 0x88;
 inline constexpr std::uint32_t kHoverEntity = 0xA8;
 
-// Session_UseSkillAtTarget (0x14215f700).
+// Session_UseSkillAtTarget (RVA 0x21648C0).
 // (ClientInstanceSession*, uint16 skill_key, int32 entity_id, int grid[2],
 //  uint16 flags, uint8 extra). skill_key is Skill+0x40 (kSkillKey), not
 // SkillId at +0x42. entity_id 0 is ground from grid (area curses).
-// Unique via `mov rbx,rcx; mov rcx,[rcx+0xC808]`.
+// Unique via `mov rbx,rcx; mov rcx,[rcx+0xCC80]`.
 inline constexpr std::string_view kUseSkillAtTargetAob =
-    "48 8B D9 48 8B 89 08 C8 00 00";
+    "48 8B D9 48 8B 89 80 CC 00 00";
 inline constexpr std::uint32_t kUseSkillAtTargetAobToEntry = 0x2B;
 
 // UseFlaskSlot. Unique prologue; session+area disp32 at +18.
@@ -502,7 +507,7 @@ inline constexpr std::uint32_t kEscapeMenuCtorVtableLea = 10;
 
 // EscapeMenuController_Open is vfunc +0x48, Close +0x50.
 // Open constructs EscapeMenu.ui and session-pauses. It does not place
-// `this` on TheGame's stack — append a shared_ptr copy onto +0x08/+0x20
+// `this` on TheGame's stack — append a shared_ptr copy onto +0x10/+0x28
 // first, matching PushGameState's empty-stack path. Do not call
 // PushGameState while GameStateController is top: that Closes GSC and
 // destroys InGameState.
@@ -512,12 +517,12 @@ inline constexpr std::uint32_t kEscapeMenuCtorVtableLea = 10;
 // at control+8.
 inline constexpr std::uint32_t kSharedPtrUseCount = 0x08;
 
-// PopGameState (0x141524190). Unique via MOV R12D,EDX + stack begin/end cmp.
+// PopGameState (RVA 0x158FAA0). Unique via MOV R12D,EDX + stack begin/end cmp.
 // (TheGame*, uint32 count, bool deferred)
 inline constexpr std::string_view kPopGameStateAob =
     "44 8B E2 48 8B D9 45 84 C0 0F 84 ?? ?? ?? ?? 85 D2 0F 84 ?? ?? ?? ?? 48 "
     "8B "
-    "41 10 48 39 41 08";
+    "41 18 48 39 41 10";
 inline constexpr std::uint32_t kPopGameStateAobToEntry = 0x24;
 
 inline constexpr wchar_t kPoeWindowClass[] = L"POEWindowClass";

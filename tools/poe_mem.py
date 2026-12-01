@@ -141,9 +141,9 @@ SKILL_SUPPRESSED = OFF["kSkillSuppressed"]
 ROW_TYPE_LIST = OFF["kActiveSkillsTypeList"]
 TYPES_COUNT = OFF["kActiveSkillTypesCount"]
 TYPES_BEGIN = OFF["kActiveSkillTypesBegin"]
+
 TYPE_ENTRY_STRIDE = OFF["kActiveSkillTypeStride"]
 TYPE_ROW_STRIDE = OFF["kActiveSkillTypeRowStride"]
-
 COOLDOWN_STRIDE = OFF["kSkillManagerCooldownStride"]
 COOLDOWN_USES_BEGIN = OFF["kCooldownUsesBegin"]
 COOLDOWN_USES_END = OFF["kCooldownUsesEnd"]
@@ -154,7 +154,8 @@ COOLDOWN_USE_STRIDE = OFF["kCooldownUseStride"]
 
 # --- Win32 -----------------------------------------------------------------
 
-_k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+# Only `aobs` (which reads the executable on disk) works off Windows.
+_k32 = ctypes.WinDLL("kernel32", use_last_error=True) if sys.platform == "win32" else None
 PROCESS_VM_READ = 0x10
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 TH32CS_SNAPPROCESS = 0x2
@@ -192,17 +193,18 @@ class MODULEENTRY32W(ctypes.Structure):
     ]
 
 
-_k32.CreateToolhelp32Snapshot.restype = wt.HANDLE
-_k32.OpenProcess.restype = wt.HANDLE
-_k32.ReadProcessMemory.argtypes = [
-    wt.HANDLE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t,
-    ctypes.POINTER(ctypes.c_size_t),
-]
-_k32.Process32FirstW.argtypes = [wt.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
-_k32.Process32NextW.argtypes = [wt.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
-_k32.Module32FirstW.argtypes = [wt.HANDLE, ctypes.POINTER(MODULEENTRY32W)]
-_k32.Module32NextW.argtypes = [wt.HANDLE, ctypes.POINTER(MODULEENTRY32W)]
-_k32.CloseHandle.argtypes = [wt.HANDLE]
+if _k32 is not None:
+    _k32.CreateToolhelp32Snapshot.restype = wt.HANDLE
+    _k32.OpenProcess.restype = wt.HANDLE
+    _k32.ReadProcessMemory.argtypes = [
+        wt.HANDLE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t,
+        ctypes.POINTER(ctypes.c_size_t),
+    ]
+    _k32.Process32FirstW.argtypes = [wt.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    _k32.Process32NextW.argtypes = [wt.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    _k32.Module32FirstW.argtypes = [wt.HANDLE, ctypes.POINTER(MODULEENTRY32W)]
+    _k32.Module32NextW.argtypes = [wt.HANDLE, ctypes.POINTER(MODULEENTRY32W)]
+    _k32.CloseHandle.argtypes = [wt.HANDLE]
 
 
 def _find_pid(exe: str) -> int:
@@ -378,7 +380,6 @@ class Proc:
         return insn + insn_len + self.i32(insn + disp_off)
 
     def rva(self, va: int) -> str:
-        """Ghidra address of an image VA."""
         return f"{va - self.base + 0x140000000:x}"
 
 
