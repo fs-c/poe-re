@@ -120,34 +120,3 @@ poe_target(explore-plan-cli)
 
 add_executable(poe-load src/load.cpp)
 poe_target(poe-load)
-
-# Visual Studio does not write compile_commands.json. Emit one for clangd.
-function(poe_cc_path out path)
-    cmake_path(ABSOLUTE_PATH path BASE_DIRECTORY "${CMAKE_SOURCE_DIR}" NORMALIZE OUTPUT_VARIABLE abs)
-    cmake_path(CONVERT "${abs}" TO_CMAKE_PATH_LIST abs)
-    set(${out} "${abs}" PARENT_SCOPE)
-endfunction()
-
-set(poe_cc_includes
-    "${CMAKE_SOURCE_DIR}/include"
-    "${CMAKE_SOURCE_DIR}/tests"
-    "${imgui_SOURCE_DIR}"
-    "${imgui_SOURCE_DIR}/backends"
-    "${minhook_SOURCE_DIR}/include")
-set(poe_cc_args "\"clang\",\"--target=x86_64-pc-windows-msvc\",\"-std=c++20\",\"-fms-extensions\",\"-fms-compatibility\",\"-DUNICODE\",\"-D_UNICODE\",\"-DWIN32_LEAN_AND_MEAN\",\"-DNOMINMAX\"")
-foreach(inc IN LISTS poe_cc_includes)
-    poe_cc_path(inc_abs "${inc}")
-    string(APPEND poe_cc_args ",\"-I${inc_abs}\"")
-endforeach()
-set(poe_cc_sources ${POE_INPROC_SOURCES} ${POE_TEST_SOURCES} ${POE_CLI_SOURCES} src/load.cpp)
-list(REMOVE_DUPLICATES poe_cc_sources)
-poe_cc_path(poe_cc_dir "${CMAKE_BINARY_DIR}")
-set(poe_cc_entries "")
-foreach(src IN LISTS poe_cc_sources)
-    poe_cc_path(abs "${src}")
-    if (poe_cc_entries)
-        string(APPEND poe_cc_entries ",\n")
-    endif()
-    string(APPEND poe_cc_entries "  {\"directory\": \"${poe_cc_dir}\", \"file\": \"${abs}\", \"arguments\": [${poe_cc_args},\"-c\",\"${abs}\"]}")
-endforeach()
-file(WRITE "${CMAKE_BINARY_DIR}/compile_commands.json" "[\n${poe_cc_entries}\n]\n")

@@ -7,11 +7,11 @@
   },
   "configurePresets": [
     {
-      "name": "msvc",
-      "displayName": "MSVC x64",
-      "generator": "Visual Studio 17 2022",
-      "architecture": "x64",
+      "name": "win64",
+      "displayName": "Windows x64 (clang-cl + xwin, from Linux)",
+      "generator": "Ninja Multi-Config",
       "binaryDir": "${sourceDir}/build",
+      "toolchainFile": "${sourceDir}/cmake/clang-cl-xwin.cmake",
       "cacheVariables": {
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
       }
@@ -19,13 +19,13 @@
   ],
   "buildPresets": [
     {
-      "name": "msvc-debug",
-      "configurePreset": "msvc",
+      "name": "debug",
+      "configurePreset": "win64",
       "configuration": "Debug"
     },
     {
-      "name": "msvc-release",
-      "configurePreset": "msvc",
+      "name": "release",
+      "configurePreset": "win64",
       "configuration": "Release"
     }
   ]

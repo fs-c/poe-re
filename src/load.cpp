@@ -16,6 +16,11 @@ namespace {
 constexpr wchar_t kSteam[] = L"PathOfExileSteam.exe";
 constexpr wchar_t kDllName[] = L"poe-inproc.dll";
 
+// One loader at a time: the running one holds kRunning and unloads when
+// kStop is set (by Ctrl+C, or by a newer loader taking over).
+constexpr wchar_t kStop[] = L"Global\\poe-re-load-stop";
+constexpr wchar_t kRunning[] = L"Global\\poe-re-load-running";
+
 HANDLE g_stop = nullptr;
 
 BOOL WINAPI on_ctrl(DWORD) {
@@ -170,13 +175,11 @@ int run(std::uint32_t pid, const std::wstring& path) {
     std::printf("loaded poe-inproc.dll at %p\n", slot.module);
     std::printf("Ctrl+C or close this window to unload.\n");
 
-    g_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     SetConsoleCtrlHandler(on_ctrl, TRUE);
     HANDLE wait[2] = {g_stop, process};
     const DWORD which = WaitForMultipleObjects(2, wait, FALSE, INFINITE);
     if (which == WAIT_OBJECT_0 + 1) {
         std::printf("game exited\n");
-        CloseHandle(g_stop);
         CloseHandle(process);
         return 0;
     }
@@ -185,14 +188,40 @@ int run(std::uint32_t pid, const std::wstring& path) {
     remote_thread(process, slot.unload, nullptr, 10000);
     remote_thread(process, free_lib, slot.module, 10000);
     std::printf("unloaded\n");
-    CloseHandle(g_stop);
     CloseHandle(process);
     return 0;
 }
 
+// Stops a running loader (it unloads the DLL) and takes its place.
+bool take_over() {
+    g_stop = CreateEventW(nullptr, TRUE, FALSE, kStop);
+    HANDLE running = CreateMutexW(nullptr, FALSE, kRunning);
+    if (g_stop == nullptr || running == nullptr) {
+        std::fprintf(stderr, "loader event/mutex failed (%lu)\n", GetLastError());
+        return false;
+    }
+    SetEvent(g_stop);
+    const DWORD wait = WaitForSingleObject(running, 30000);
+    ResetEvent(g_stop);
+    if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) {
+        std::fprintf(stderr, "the running loader did not stop\n");
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
-int main() {
+// poe-load [--unload]: (re)load poe-inproc.dll into the game, replacing a
+// loader already running; --unload only stops that one.
+int wmain(int argc, wchar_t** argv) {
+    if (!take_over()) {
+        return 1;
+    }
+    if (argc > 1 && std::wcscmp(argv[1], L"--unload") == 0) {
+        return 0;
+    }
+
     const auto path = dll_path();
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
         std::fwprintf(stderr, L"missing %s\n", path.c_str());

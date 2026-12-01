@@ -11,11 +11,19 @@ fighting and looting on the way).
 - `tests` — `sim-test`, the planner and automators without the game
 - `tools` — `poe_mem.py` (read the running game), route planning and rendering
 
+Built on Linux with clang-cl and lld-link against an `xwin splat` of the MSVC
+CRT and Windows SDK (`~/.local/share/xwin`, or `XWIN_DIR`); the game runs in a
+Windows guest reached with `win-vm`. `tools/deploy.sh` builds, copies to the
+guest (`~/poe-re`) and runs there:
+
 ```bash
-cmake --preset msvc
-cmake --build --preset msvc-release   # or msvc-debug
-build/sim-test.exe
+tools/deploy.sh test           # build, run sim-test in the guest
+tools/deploy.sh                # build, unload the old overlay, load the new one
+tools/deploy.sh unload
+tools/deploy.sh mem roots      # tools/poe_mem.py against the live game
+tools/deploy.sh pull           # recordings and layouts back into the repo
 ```
 
-Run the game, then `build/poe-load.exe`. F9 starts auto-play, F10 shows the
-panel, F11 the map. Settings are saved in `%APPDATA%\poe-re\imgui.ini`.
+`poe-load` runs on the guest desktop; starting another one replaces it (the
+old one unloads the DLL first). F9 starts auto-play, F10 shows the panel, F11
+the map. Settings are saved in `%APPDATA%\poe-re\imgui.ini`.
