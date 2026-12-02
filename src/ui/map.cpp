@@ -615,13 +615,10 @@ void draw_body(ImDrawList* dl, const sim::FrameSnapshot& snap, const MapOptions&
     }
 
     if (opts.coverage && explore.cover_w > 0) {
-        // One quad per run of cover cells of the same state (and owner while
+        // Tints the walkable ground only: each terrain rectangle split at the
+        // cover cells it spans, coloured by their state (and owner while
         // showing areas).
         constexpr int kCell = sim::kCoverBlock;
-        const int cx0 = (std::max)(0, x_first / kCell);
-        const int cx1 = (std::min)(explore.cover_w - 1, x_last / kCell);
-        const int cy0 = (std::max)(0, y_first / kCell);
-        const int cy1 = (std::min)(explore.cover_h - 1, y_last / kCell);
         const auto key_of = [&](int cx, int cy) -> std::uint32_t {
             const auto i = static_cast<std::size_t>(cy * explore.cover_w + cx);
             return (opts.areas ? std::uint32_t{explore.owner[i]} : 0u) << 8 |
@@ -647,28 +644,31 @@ void draw_body(ImDrawList* dl, const sim::FrameSnapshot& snap, const MapOptions&
                 case sim::CoverState::Open:
                     return IM_COL32(230, 140, 50, 55);
                 case sim::CoverState::Covered:
-                    return IM_COL32(70, 130, 210, 36);
+                    return IM_COL32(120, 160, 210, 22);
                 case sim::CoverState::Skipped:
                     return IM_COL32(220, 50, 50, 66);
                 default:
                     return 0;
             }
         };
-        for (int cy = cy0; cx0 <= cx1 && cy <= cy1; ++cy) {
-            int run_x = cx0;
-            std::uint32_t run = key_of(cx0, cy);
-            for (int cx = cx0 + 1; cx <= cx1 + 1; ++cx) {
-                const std::uint32_t key = cx <= cx1 ? key_of(cx, cy) : ~0u;
-                if (key == run) {
-                    continue;
+        for (const TerrainRect& r : terrain.fill_at(fill_level(zoom))) {
+            if (r.x + r.w < x_first || r.x > x_last || r.y + r.h < y_first || r.y > y_last) {
+                continue;
+            }
+            const int cx0 = (std::max)(0, r.x / kCell);
+            const int cx1 = (std::min)(explore.cover_w - 1, (r.x + r.w - 1) / kCell);
+            const int cy0 = (std::max)(0, r.y / kCell);
+            const int cy1 = (std::min)(explore.cover_h - 1, (r.y + r.h - 1) / kCell);
+            for (int cy = cy0; cy <= cy1; ++cy) {
+                for (int cx = cx0; cx <= cx1; ++cx) {
+                    if (const ImU32 color = color_of(key_of(cx, cy)); color != 0) {
+                        quad(static_cast<float>((std::max)(r.x, cx * kCell)),
+                             static_cast<float>((std::max)(r.y, cy * kCell)),
+                             static_cast<float>((std::min)(r.x + r.w, (cx + 1) * kCell)),
+                             static_cast<float>((std::min)(r.y + r.h, (cy + 1) * kCell)),
+                             color);
+                    }
                 }
-                if (const ImU32 color = color_of(run); color != 0) {
-                    quad(static_cast<float>(run_x * kCell),
-                         static_cast<float>(cy * kCell), static_cast<float>(cx * kCell),
-                         static_cast<float>((cy + 1) * kCell), color);
-                }
-                run_x = cx;
-                run = key;
             }
         }
     }
