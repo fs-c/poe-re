@@ -537,16 +537,18 @@ void draw_body(const sim::FrameSnapshot& snap, sim::Sim& sim, const WalkMap& wal
                                              : IM_COL32(220, 120, 120, 70),
                           48, 1.0f);
         }
-        if (explore.radius > 0) {
-            // What counts as seen. Map only: too large for the world.
-            dl->AddCircle(me, static_cast<float>(explore.radius) * view.zoom,
-                          IM_COL32(70, 130, 210, 110), 64, 1.0f);
-        }
-        if (explore.running) {
-            // How far auto-play sees monsters.
-            dl->AddCircle(me, static_cast<float>(kScanRange) * view.zoom,
-                          IM_COL32(110, 150, 240, 60), 96, 1.0f);
-        }
+        // What the client knows of (and exploring counts as seen), and where
+        // its entities are awake. Squares about the player, in cells.
+        const auto square = [&](int half, ImU32 color) {
+            const GridPoint p = activity.pos;
+            dl->AddQuad(to_screen(static_cast<float>(p.x - half), static_cast<float>(p.y - half)),
+                        to_screen(static_cast<float>(p.x + half), static_cast<float>(p.y - half)),
+                        to_screen(static_cast<float>(p.x + half), static_cast<float>(p.y + half)),
+                        to_screen(static_cast<float>(p.x - half), static_cast<float>(p.y + half)),
+                        color, 1.0f);
+        };
+        square(kKnownRange, IM_COL32(70, 130, 210, 110));
+        square(kAwakeRange, IM_COL32(110, 150, 240, 60));
     }
     for (const auto& t : pilot.tracks) {
         if (t.policy != sim::TargetPolicy::Ignore) {
@@ -583,8 +585,13 @@ void draw_body(const sim::FrameSnapshot& snap, sim::Sim& sim, const WalkMap& wal
     }
 
     const float mark = (std::max)(view.zoom * 0.65f, 2.0f);
-    for (const auto& m : activity.area_monsters) {
-        dl->AddCircleFilled(centre(m.at), mark, rarity_color(m.rarity));
+    for (const auto& m : activity.monsters) {
+        // Asleep: as last seen, about once a second.
+        if (m.asleep) {
+            dl->AddCircle(centre(m.at), mark, rarity_color(m.rarity), 8, 1.0f);
+        } else {
+            dl->AddCircleFilled(centre(m.at), mark, rarity_color(m.rarity));
+        }
     }
     // Doors: the walk grid has them all open, so the route goes through.
     const float door_r = (std::max)(mark * 1.2f, 3.0f);
@@ -678,7 +685,7 @@ void draw_menu(const WalkMap* walk, const sim::FrameSnapshot& snap, MapView& vie
     if (walk != nullptr) {
         ImGui::TextDisabled("%d×%d tiles · %zu pois · %zu monsters",
                             walk->tile_cols, walk->tile_rows, snap.activity.pois.size(),
-                            snap.activity.area_monsters.size());
+                            snap.activity.monsters.size());
     }
     for (const auto kind : {MapPoiKind::Exit, MapPoiKind::Strongbox, MapPoiKind::Shrine,
                             MapPoiKind::Stash, MapPoiKind::Boss, MapPoiKind::League,

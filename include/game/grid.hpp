@@ -35,4 +35,12 @@ inline constexpr float kCellWorld = 250.0f / kCellsPerTile;
     return static_cast<float>(std::sqrt(static_cast<double>(dist_sq(a, b))));
 }
 
+// The larger of |dx| and |dy|: `b` is within the square of half side r about
+// `a` when this is at most r.
+[[nodiscard]] inline int square_dist(GridPoint a, GridPoint b) {
+    const int dx = a.x > b.x ? a.x - b.x : b.x - a.x;
+    const int dy = a.y > b.y ? a.y - b.y : b.y - a.y;
+    return dx > dy ? dx : dy;
+}
+
 }  // namespace poe

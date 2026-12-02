@@ -181,7 +181,7 @@ void Explorer::launch(GridPoint from, std::optional<GridPoint> goal) {
     job_ = std::async(
         std::launch::async,
         [walk = walk_, nav = nav_, coverage = std::move(coverage), from, goal,
-         radius = radius_, model = model_, destination = destination_,
+         model = model_, destination = destination_,
          cancel = job_cancel_]() {
             JobResult r;
             r.nav = nav;
@@ -200,7 +200,7 @@ void Explorer::launch(GridPoint from, std::optional<GridPoint> goal) {
                                     model, cancel.get());
                 return r;
             }
-            r.tour = plan_tour(*r.nav, coverage, from, radius, model, destination,
+            r.tour = plan_tour(*r.nav, coverage, from, kKnownRange, model, destination,
                                cancel.get());
             if (r.tour && !r.tour->stops.empty()) {
                 r.path = r.tour->legs.front();
@@ -332,9 +332,8 @@ std::optional<GridPoint> Explorer::wiggle(GridPoint pos, Clock::time_point now) 
     return std::nullopt;
 }
 
-void Explorer::update(int radius, const ActivitySnapshot& activity,
-                      const MoveModel& model, Clock::time_point now) {
-    radius_ = radius;
+void Explorer::update(const ActivitySnapshot& activity, const MoveModel& model,
+                      Clock::time_point now) {
     model_ = model;
     if (!activity.valid || !activity.walk) {
         if (running_) {
@@ -344,7 +343,7 @@ void Explorer::update(int radius, const ActivitySnapshot& activity,
     }
     track_walk(activity.walk);
     const GridPoint pos = activity.pos;
-    coverage_.stamp(pos, radius);
+    coverage_.stamp(pos, kKnownRange);
     take_job();
     if (running_) {
         plan(pos, now);
@@ -553,7 +552,6 @@ ExploreSnapshot Explorer::snapshot() const {
     s.running = running_;
     s.done = done_;
     s.note = note_;
-    s.radius = radius_;
     s.tour = tour_id_;
     s.tour_reason = tour_reason_;
     s.stuck = stuck_count_;

@@ -137,12 +137,13 @@ class DistanceField {
     std::vector<std::vector<int>> buckets_;
 };
 
-// Cover cells the player has been within the radius of, for one area.
-// A cell counts when its centre is inside the radius.
+// Cover cells the player has seen, for one area: those within the square of
+// half side `reach` (square_dist) about where the player has been. A cell
+// counts when its centre is inside.
 class Coverage {
    public:
     void reset(int fine_w, int fine_h);
-    void stamp(GridPoint fine, int radius);
+    void stamp(GridPoint fine, int reach);
     // Counts `cell` as seen (a cell given up, so a new tour leaves it out).
     void mark(int cell);
 
@@ -189,7 +190,7 @@ struct Tour {
 // With an `end`, a trip there instead: one stop, at the floor by `end`. No
 // stops when there is no way there.
 std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
-                              GridPoint start, int radius,
+                              GridPoint start, int sight,
                               const MoveModel& model,
                               std::optional<GridPoint> end = std::nullopt,
                               const Cancel* cancel = nullptr);

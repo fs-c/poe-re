@@ -22,6 +22,9 @@ constexpr std::size_t kMaxGroundItems = 256;
 // Ground items remembered for the area; the furthest are forgotten first.
 constexpr std::size_t kMaxItems = 2048;
 constexpr std::size_t kMaxPois = 4096;
+// Within this (square_dist) an entity is in the awake list: they go to sleep
+// from about kAwakeRange.
+constexpr int kSureAwake = kAwakeRange - 25;
 // Location cells: the widest rect a door is believed to rewrite.
 constexpr int kMaxDoorSize = 256;
 constexpr auto kScanInterval = std::chrono::milliseconds(80);
@@ -338,22 +341,15 @@ bool ActivityTracker::scan(const Game& game, const GameObjectHandle& player,
         return false;
     }
     snap.awake = static_cast<int>(*size);
-    std::vector<Monster> area_monsters;
     std::unordered_set<std::int32_t> seen_items;
-    const long long scan_sq = static_cast<long long>(kScanRange) * kScanRange;
-    int visited = 0;
-    walk_std_map(game, *head, kMaxAwake, [&](const StdMapNode& node) {
-        ++visited;
-        const auto entity = node.value;
+    std::vector<Monster> sleeping;
+    // One entity of the awake list, or (map pass) of the sleep list.
+    const auto visit = [&](std::uintptr_t entity, bool awake) {
         if (!plausible_ptr(entity) || entity == player.address) {
             return;
         }
         const auto at = read_cell(game, entity);
         if (!at) {
-            return;
-        }
-        const bool in_scan = dist_sq(*at, snap.pos) <= scan_sq;
-        if (!in_scan && !map_pass) {
             return;
         }
         const auto id = entity_id(game, entity);
@@ -367,7 +363,7 @@ bool ActivityTracker::scan(const Game& game, const GameObjectHandle& player,
             return;
         }
         if (const auto world_item = comps.get(Component::WorldItem)) {
-            if (in_scan && seen_items.size() < kMaxGroundItems) {
+            if (seen_items.size() < kMaxGroundItems) {
                 if (auto item = read_ground_item(game, world_item)) {
                     item->id = id;
                     item->at = *at;
@@ -390,42 +386,64 @@ bool ActivityTracker::scan(const Game& game, const GameObjectHandle& player,
                  .value_or(true))) {
             return;
         }
+        auto& out = awake ? snap.monsters : sleeping;
+        if (out.size() >= kMaxMonsters) {
+            return;
+        }
         Monster m;
         m.id = id;
         m.at = *at;
+        m.asleep = !awake;
         m.rarity = rarity_at(game, comps.get(Component::ObjectMagicProperties));
-        if (map_pass && area_monsters.size() < kMaxMonsters * 4) {
-            area_monsters.push_back(m);
-        }
-        if (!in_scan || snap.monsters.size() >= kMaxMonsters) {
-            return;
-        }
         m.life = life_pool(game, life, off::kPoolCurrent);
         m.life_max = life_pool(game, life, off::kPoolMax);
         if (m.rarity >= kRarityRare && snap.in_near_range(m)) {
             read_debuffs(game, kind->handle, m);
         }
-        snap.monsters.push_back(std::move(m));
+        out.push_back(std::move(m));
+    };
+    int visited = 0;
+    walk_std_map(game, *head, kMaxAwake, [&](const StdMapNode& node) {
+        ++visited;
+        visit(node.value, true);
     });
     // The map holds exactly `size` nodes: fewer visited means the walk broke off.
     if (visited < snap.awake) {
         snap.incomplete = "entity walk stopped at " + std::to_string(visited) +
                           " of " + std::to_string(snap.awake);
     }
-    // Items: in range as read now; further out as last seen, while their
-    // entity lives (checked on a map pass). One in range not read on a
-    // complete pass is gone.
-    for (auto it = items_.begin(); it != items_.end();) {
-        const auto& [id, item] = *it;
-        bool gone = false;
-        if (!seen_items.contains(id)) {
-            if (dist_sq(item.at, snap.pos) <= scan_sq) {
-                gone = snap.incomplete.empty();
-            } else if (map_pass) {
-                const auto kind = kinds_.find(id);
-                gone = kind == kinds_.end() || entity_id(game, kind->second.address) != id;
-            }
+    bool slept = false;  // the sleep list was read whole
+    if (map_pass) {
+        const auto sleep_head = game.read<std::uintptr_t>(manager + off::kEntityMgrSleepMap);
+        const auto sleep_size = game.read<std::uint64_t>(manager + off::kEntityMgrSleepSize);
+        if (sleep_head && sleep_size && plausible_ptr(*sleep_head) &&
+            *sleep_size <= static_cast<std::uint64_t>(kMaxSleep)) {
+            std::uint64_t sleep_visited = 0;
+            walk_std_map(game, *sleep_head, kMaxSleep, [&](const StdMapNode& node) {
+                ++sleep_visited;
+                visit(node.value, false);
+            });
+            slept = sleep_visited == *sleep_size;
         }
+        sleeping_ = std::move(sleeping);
+    }
+    // The sleeping ones, unless awake since.
+    std::unordered_set<std::int32_t> awake_ids;
+    for (const auto& m : snap.monsters) {
+        awake_ids.insert(m.id);
+    }
+    for (const auto& m : sleeping_) {
+        if (!awake_ids.contains(m.id)) {
+            snap.monsters.push_back(m);
+        }
+    }
+    // An item not read this pass is gone where the lists read would have had
+    // it: within kSureAwake on a complete pass, anywhere the client knows of
+    // once the sleep list was read too. Further out it is as last seen.
+    for (auto it = items_.begin(); it != items_.end();) {
+        const int d = square_dist(it->second.at, snap.pos);
+        const bool gone = !seen_items.contains(it->first) && snap.incomplete.empty() &&
+                          (d <= kSureAwake || (slept && d <= kKnownRange));
         it = gone ? items_.erase(it) : std::next(it);
     }
     while (items_.size() > kMaxItems) {
@@ -437,54 +455,24 @@ bool ActivityTracker::scan(const Game& game, const GameObjectHandle& player,
     for (const auto& [id, item] : items_) {
         snap.ground_items.push_back(item);
     }
-    const auto publish_doors = [&] {
-        snap.doors.clear();
-        for (const auto& [id, door] : doors_) {
-            snap.doors.push_back(door);
-        }
-    };
+    snap.doors.clear();
+    for (const auto& [id, door] : doors_) {
+        snap.doors.push_back(door);
+    }
     // The POIs, the activatable ones with their state as of this pass.
-    const auto publish_pois = [&] {
-        refresh_clickables(game, map_pass);
-        snap.pois.clear();
-        for (const auto& [id, poi] : pois_) {
-            snap.pois.push_back(poi);
-        }
-    };
-    if (!map_pass) {
-        publish_doors();
-        publish_pois();
-        return true;
+    refresh_clickables(game, map_pass);
+    snap.pois.clear();
+    for (const auto& [id, poi] : pois_) {
+        snap.pois.push_back(poi);
     }
-    snap.area_monsters = std::move(area_monsters);
-
-    // Sleeping entities (distant transitions, strongboxes, bosses, doors) only
-    // count as POIs and doors.
-    const auto sleep_head = game.read<std::uintptr_t>(manager + off::kEntityMgrSleepMap);
-    const auto sleep_size = game.read<std::uint64_t>(manager + off::kEntityMgrSleepSize);
-    if (sleep_head && sleep_size && plausible_ptr(*sleep_head) &&
-        *sleep_size <= static_cast<std::uint64_t>(kMaxSleep)) {
-        walk_std_map(game, *sleep_head, kMaxSleep, [&](const StdMapNode& node) {
-            const auto entity = node.value;
-            const auto at = plausible_ptr(entity) ? read_cell(game, entity)
-                                                  : std::nullopt;
-            const auto id = at ? entity_id(game, entity) : 0;
-            if (id != 0) {
-                classify(game, entity, id, *at);
-            }
-        });
-    }
-    publish_doors();
-    publish_pois();
     return true;
 }
 
 void ActivityTracker::refresh_clickables(const Game& game, bool map_pass) {
-    const long long scan_sq = static_cast<long long>(kScanRange) * kScanRange;
     for (auto it = pois_.begin(); it != pois_.end();) {
         auto& [id, poi] = *it;
         if (!activatable(poi.kind) ||
-            (!map_pass && dist_sq(poi.at, snap_.pos) > scan_sq)) {
+            (!map_pass && square_dist(poi.at, snap_.pos) > kAwakeRange)) {
             ++it;
             continue;
         }

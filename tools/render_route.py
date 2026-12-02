@@ -26,11 +26,11 @@ def read_floor(stem: str) -> tuple[dict, bytes]:
 
 def draw_cells(d, route, px, meta, at, s, view) -> None:
     """The cover grid: each cell tinted by the stop that sees it (its centre
-    inside the stop's planning radius), the centre drawn as a dot (red when it
-    stands on a wall), and each stop's planning radius and target lines."""
+    inside the stop's planning square), the centre drawn as a dot (red when it
+    stands on a wall), and each stop's planning square and target lines."""
     cb, cw, ch = route["cover_block"], route["cover_w"], route["cover_h"]
     reach = route["reachable"]
-    plan_r = max(route["radius"] - 8, cb // 2)
+    plan_r = max(route["reach"] - 8, cb // 2)
     owner = {}
     for n, (_, _, targets) in enumerate(route["stops"]):
         for t in targets:
@@ -60,7 +60,7 @@ def draw_cells(d, route, px, meta, at, s, view) -> None:
         r, g, b = colorsys.hsv_to_rgb((n * 0.618) % 1, 0.7, 1.0)
         col = (int(r * 255), int(g * 255), int(b * 255))
         sx, sy = at((x, y))
-        d.ellipse((sx - plan_r * s, sy - plan_r * s, sx + plan_r * s, sy + plan_r * s), outline=col, width=1)
+        d.rectangle((sx - plan_r * s, sy - plan_r * s, sx + plan_r * s, sy + plan_r * s), outline=col, width=1)
         for t in targets:
             d.line([(sx, sy), at((t % cw * cb + cb // 2, t // cw * cb + cb // 2))], fill=col, width=1)
         d.text((sx + 5, sy - 12), str(n + 1), fill=(255, 255, 255))

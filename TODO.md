@@ -1,0 +1,4 @@
+- make map usable as a replacement of in-game map
+- save info about areas for future use
+- some kind of menu automation for automated farming etc
+- right now two flasks with the same base are counted as the same; this is not correct, they may have different mods (example use case: one has instant usage but lower overall volume and should trigger on very low life as a safeguard, the other high volume but very slow application to be triggered at a higher life threshold to counterheal small consistent damage)

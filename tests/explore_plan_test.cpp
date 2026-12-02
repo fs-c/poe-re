@@ -428,7 +428,7 @@ void test_explorer_trip() {
     e.go_to({400, 150});
     const auto now = std::chrono::steady_clock::now();
     for (int i = 0; i < 1000 && e.snapshot().path.empty(); ++i) {
-        e.update(175, act, MoveModel{}, now);
+        e.update(act, MoveModel{}, now);
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     check(e.snapshot().stop_total == 1 && e.snapshot().destination == GridPoint{400, 150},
@@ -437,13 +437,13 @@ void test_explorer_trip() {
     around.build(e.nav(), act.pos, 300.0f);
     check(e.follow(act.pos, 80, false, around, now).has_value(), "explorer trip: walks there");
     act.pos = e.snapshot().stops[0].at;
-    e.update(175, act, MoveModel{}, now);
+    e.update(act, MoveModel{}, now);
     around.build(e.nav(), act.pos, 300.0f);
     const auto there = e.follow(act.pos, 80, false, around, now);
-    e.update(175, act, MoveModel{}, now);
+    e.update(act, MoveModel{}, now);
     check(!there && e.running(), "explorer trip: stays there");
     act.pos = {300, 150};
-    e.update(175, act, MoveModel{}, now);
+    e.update(act, MoveModel{}, now);
     around.build(e.nav(), act.pos, 300.0f);
     const auto back = e.follow(act.pos, 80, false, around, now);
     check(back && back->x > 300, "explorer trip: walks back after being moved off");
@@ -594,7 +594,7 @@ void test_explore_plan() {
     explore("open room", open_room(), {600, 450}, 175);
     explore("serpentine", serpentine(), {60, 60}, 175);
     explore("rooms", rooms(), {800, 800}, 175);
-    explore("small radius", rooms(), {800, 800}, 64);
+    explore("small reach", rooms(), {800, 800}, 64);
     test_resume();
     test_large();
 }

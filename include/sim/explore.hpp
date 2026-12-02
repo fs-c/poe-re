@@ -19,7 +19,7 @@ namespace poe::sim {
 enum class CoverState : std::uint8_t {
     None = 0,     // no reachable floor, or no plan yet and not covered
     Open = 1,     // reachable, not seen yet
-    Covered = 2,  // within the radius of where the player has been
+    Covered = 2,  // within kKnownRange of where the player has been
     Skipped = 3,  // a stop for it was stuck or unreachable
 };
 
@@ -47,8 +47,6 @@ struct ExploreSnapshot {
     // Reachable cover cells, not yet seen and seen.
     int open_left = 0;
     int covered = 0;
-    // Location cells around the player that count as seen.
-    int radius = 0;
     // Seconds until auto-play takes over again after manual input. 0 when
     // auto-play is not waiting on the player.
     float manual_left_s = 0.0f;
@@ -114,9 +112,10 @@ class Explorer {
     void go_to(GridPoint at);
     void stop();
     [[nodiscard]] bool running() const { return running_; }
-    // Every tick: coverage within `radius` of the player, and planning while
-    // running. `model` prices the next leg planned.
-    void update(int radius, const ActivitySnapshot& activity, const MoveModel& model,
+    // Every tick: coverage within kKnownRange of the player (the client knows
+    // every entity there), and planning while running. `model` prices the
+    // next leg planned.
+    void update(const ActivitySnapshot& activity, const MoveModel& model,
                 std::chrono::steady_clock::time_point now);
 
     // Following the route from `pos`: the furthest leg point within `cap` on
@@ -178,7 +177,6 @@ class Explorer {
     std::string note_;
     // Last note written to the debug log, which gets each change.
     std::string logged_note_;
-    int radius_ = 0;
     MoveModel model_;
 
     std::shared_ptr<const WalkMap> walk_;

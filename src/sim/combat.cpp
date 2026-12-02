@@ -65,9 +65,10 @@ constexpr float kTrailStep = 8.0f;
 constexpr std::size_t kTrailLen = 80;
 constexpr float kTrailJump = 100.0f;
 // A track not seen for this long is gone; killed when it was hit and was
-// this close (fraction of kScanRange), which is no walking out of range.
+// this close (location cells): well inside kAwakeRange, so it did not just
+// fall asleep.
 constexpr auto kTrackForget = std::chrono::milliseconds(500);
-constexpr float kKillNear = 0.75f;
+constexpr float kKillNear = 120.0f;
 constexpr float kNever = 1e6f;
 // A monster missing from the fight list for this long is not there. While the
 // scan is known to be incomplete, for kBlindHold.
@@ -338,7 +339,7 @@ void Combat::track(const ActivitySnapshot& activity, EntityMemory& memory,
         // Gone close by after we hit it: dead. Its life when first hit, over
         // the time it took, is what we deal.
         const auto hit = first_hit(memory, it->first);
-        if (hit != Clock::time_point{} && t.dist <= kScanRange * kKillNear &&
+        if (hit != Clock::time_point{} && t.dist <= kKillNear &&
             t.life_at_hit > 0) {
             const float took = seconds(t.seen - hit);
             if (took >= 0.2f) {

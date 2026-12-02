@@ -1,3 +1,4 @@
+#include "game/activity.hpp"
 #include "sim/explore_plan.hpp"
 
 #include <algorithm>
@@ -16,7 +17,7 @@
 // `tools/render_route.py`. The walk is Explorer's: one straightened leg per
 // stop that still has something to see, coverage stamped along it.
 //
-//   explore-plan-cli <stem> [--radius N] [--travel] [--blink-cd S]
+//   explore-plan-cli <stem> [--reach N] [--travel] [--blink-cd S]
 //                    [--start X Y] [--out file.json]
 
 using namespace poe;
@@ -117,13 +118,13 @@ struct Leg {
 int main(int argc, char** argv) {
     std::string stem;
     std::string out;
-    int radius = 175;
+    int reach = kKnownRange;
     MoveModel model;
     std::optional<GridPoint> start;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--radius" && i + 1 < argc) {
-            radius = std::atoi(argv[++i]);
+        if (a == "--reach" && i + 1 < argc) {
+            reach = std::atoi(argv[++i]);
         } else if (a == "--travel") {
             model.travel = {true, kTravelSpeed, kTravelReach, kTravelMinUse,
                             kTravelCast, kTravelRecovery};
@@ -144,7 +145,7 @@ int main(int argc, char** argv) {
     }
     Layout layout;
     if (stem.empty() || !load(stem, &layout)) {
-        std::fprintf(stderr, "usage: explore-plan-cli <stem> [--radius N] "
+        std::fprintf(stderr, "usage: explore-plan-cli <stem> [--reach N] "
                              "[--travel] [--blink-cd S] [--start X Y] "
                              "[--out file.json]\n");
         return 2;
@@ -161,7 +162,7 @@ int main(int argc, char** argv) {
     const auto t1 = Clock::now();
     Coverage coverage;
     coverage.reset(layout.width, layout.height);
-    const auto tour = plan_tour(nav, coverage, origin, radius, model, {});
+    const auto tour = plan_tour(nav, coverage, origin, reach, model, {});
     const auto t2 = Clock::now();
     if (!tour) {
         std::fprintf(stderr, "no open floor near %d,%d\n", origin.x, origin.y);
@@ -170,7 +171,7 @@ int main(int argc, char** argv) {
 
     std::vector<Leg> legs;
     GridPoint at = origin;
-    coverage.stamp(at, radius);
+    coverage.stamp(at, reach);
     int skipped = 0;
     int unreachable = 0;
     for (std::size_t i = 0; i < tour->stops.size(); ++i) {
@@ -194,7 +195,7 @@ int main(int argc, char** argv) {
         // see.
         for (std::size_t k = 1; k < leg.path.size(); ++k) {
             leg.cells += dist(leg.path[k - 1], leg.path[k]);
-            coverage.stamp(leg.path[k], radius);
+            coverage.stamp(leg.path[k], reach);
             const bool seen = std::all_of(
                 stop.targets.begin(), stop.targets.end(),
                 [&](int t) { return coverage.covered(t); });
@@ -239,10 +240,10 @@ int main(int argc, char** argv) {
         return 1;
     }
     std::fprintf(f,
-                 "{\"width\":%d,\"height\":%d,\"start\":[%d,%d],\"radius\":%d,"
+                 "{\"width\":%d,\"height\":%d,\"start\":[%d,%d],\"reach\":%d,"
                  "\"cover_block\":%d,\"cover_w\":%d,\"cover_h\":%d,"
                  "\"cells\":%.0f,\"seconds\":%.2f,\"uncovered\":%d,\n",
-                 layout.width, layout.height, origin.x, origin.y, radius,
+                 layout.width, layout.height, origin.x, origin.y, reach,
                  kCoverBlock, coverage.width(), coverage.height(), cells,
                  seconds, left);
     std::fprintf(f, "\"reachable\":\"");

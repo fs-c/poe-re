@@ -73,7 +73,6 @@ void sanitize(Config& cfg) {
     clamp(cfg.jitter_s, kJitter);
 
     auto& a = cfg.auto_play;
-    clamp(a.radius, kExploreRadius);
     clamp(a.manual_pause_s, kManualPause);
     clamp(a.range, kAttackRange);
     clamp(a.glide_s, kGlide);

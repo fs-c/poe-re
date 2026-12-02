@@ -123,7 +123,6 @@ struct ActivateRule {
 };
 inline constexpr Limits<int> kActivateStay{0, 120};
 
-inline constexpr Limits<int> kExploreRadius{48, 400};
 inline constexpr Limits<float> kManualPause{0.5f, 30.0f};
 inline constexpr Limits<int> kAttackRange{8, 148};
 inline constexpr Limits<int> kPackRadius{0, 120};
@@ -139,9 +138,7 @@ inline constexpr std::size_t kMaxRules = 48;
 [[nodiscard]] std::array<ActivateRule, kMapPoiKinds> default_activate_rules();
 
 struct AutoPlayConfig {
-    // Exploration: location cells around the player that count as seen, and
-    // how long it waits after the player's own input.
-    int radius = 175;
+    // How long it waits after the player's own input.
     float manual_pause_s = 1.0f;
     // ActiveSkills ids of the movement skills it uses; empty walks.
     std::string travel_id;

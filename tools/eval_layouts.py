@@ -1,7 +1,7 @@
 """Plans every layout in layouts/ with explore-plan-cli under the standard
 movement models and prints the walk time of each, to compare planner changes.
 
-    python tools/eval_layouts.py [--exe build/explore-plan-cli.exe] [--radius N]
+    python tools/eval_layouts.py [--exe build/explore-plan-cli.exe] [--reach N]
                                  [layout ...]
 
 Layouts come from `python tools/poe_mem.py export-layout <name>`. Routes are
@@ -31,7 +31,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("layouts", nargs="*", help="names in layouts/ (default: all)")
     ap.add_argument("--exe", default=str(ROOT / "build" / "explore-plan-cli.exe"))
-    ap.add_argument("--radius", type=int)
+    ap.add_argument("--reach", type=int)
     args = ap.parse_args()
 
     names = args.layouts or sorted(w.stem for w in (ROOT / "layouts").glob("*.walk"))
@@ -46,8 +46,8 @@ def main() -> None:
         for model, flags in MODELS.items():
             cmd = [args.exe, str(ROOT / "layouts" / name), *flags,
                    "--out", str(ROOT / "plans" / f"{name}.{model.replace('+', '_')}.json")]
-            if args.radius:
-                cmd += ["--radius", str(args.radius)]
+            if args.reach:
+                cmd += ["--reach", str(args.reach)]
             run = subprocess.run(cmd, capture_output=True, text=True)
             m = SUMMARY.search(run.stdout)
             if run.returncode != 0 or not m:

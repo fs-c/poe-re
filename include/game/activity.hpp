@@ -17,9 +17,15 @@
 
 namespace poe {
 
-// Location cells around the player read every pass: monsters with their
-// life, and ground items. Auto-play sees no further.
-inline constexpr int kScanRange = 160;
+// What the client knows, as squares about the player (square_dist, location
+// cells), measured with the event log (tools/events.py range; 9000 arrivals,
+// none beyond 252): the server's entities arrive in the EntityManager's sleep
+// list within kKnownRange, move to the awake list within kAwakeRange (and back
+// to sleep beyond it), and are dropped some way beyond kKnownRange. Nothing
+// further out is known. Sleeping monsters stay where they were (9 in 10 had
+// not moved when they woke).
+inline constexpr int kKnownRange = 250;
+inline constexpr int kAwakeRange = 175;
 
 // A door (TriggerableBlockage): a wall across a passage in the walk grid until
 // it is opened. The walk grid read by the tracker has every closed door opened
@@ -198,6 +204,8 @@ struct Monster {
     // Buffs on it, read only for rare and unique monsters in the near range
     // (curses to keep up).
     std::vector<MonsterDebuff> debuffs;
+    // In the sleep list: beyond about kAwakeRange, as of the last map pass.
+    bool asleep = false;
 };
 
 struct ActivitySnapshot {
@@ -209,14 +217,13 @@ struct ActivitySnapshot {
     GridPoint pos{};
     // Location cells: "near enemies" for flasks and skills.
     int near_range = 0;
-    // Within kScanRange, read every pass (about every 80ms).
+    // Every monster the client knows (within kKnownRange): the awake ones as
+    // read this pass (about every 80ms), the sleeping ones as of the last map
+    // pass (about once a second).
     std::vector<Monster> monsters;
-    // Within kScanRange as read this pass, plus the ones seen in this area
-    // further out that are still there.
+    // Every ground item the client knows, read as the monsters are, plus the
+    // ones seen in this area that are now beyond what it knows.
     std::vector<GroundItem> ground_items;
-    // Every monster in the area, position and rarity, as of the last map pass
-    // (about once a second).
-    std::vector<Monster> area_monsters;
     // Live POIs plus ones remembered for this area.
     std::vector<MapPoi> pois;
     // Every door of the area seen so far, closed or opened.
@@ -239,13 +246,12 @@ struct ActivitySnapshot {
     }
 };
 
-// Reads the player's cell every tick, the monsters and ground items within
-// kScanRange about every 80ms, and on a map pass about once a second the
-// whole area: every awake monster, and the POIs and doors among the awake and
-// sleeping entities. Each entity's kind is read once per area, so static
-// scenery is skipped after that; a door's cells are read once and whether it
-// is closed on every pass while it is awake. The walk grid is re-read every few
-// seconds, with every door known opened in it.
+// Reads the player's cell every tick, the awake list about every 80ms, and on
+// a map pass about once a second the sleep list too: the monsters, ground
+// items, POIs and doors among them. Each entity's kind is read once per area,
+// so static scenery is skipped after that; a door's cells are read once and
+// whether it is closed on every pass that reads it. The walk grid is re-read
+// every few seconds, with every door known opened in it.
 class ActivityTracker {
    public:
     void reset();
@@ -279,7 +285,7 @@ class ActivityTracker {
     const Kind* classify(const Game& game, std::uintptr_t entity, std::int32_t id,
                          GridPoint at);
     // Reads the state of the activatable POIs: all on a map pass, else the
-    // ones within kScanRange.
+    // ones within kAwakeRange.
     void refresh_clickables(const Game& game, bool map_pass);
     // Learns the door on first sight; else just whether it is closed. False
     // when it cannot be read.
@@ -295,6 +301,8 @@ class ActivityTracker {
     std::unordered_map<std::int32_t, MapPoi> pois_;
     // Every ground item seen in this area that is still there, as last read.
     std::unordered_map<std::int32_t, GroundItem> items_;
+    // The sleeping monsters as of the last map pass.
+    std::vector<Monster> sleeping_;
     std::unordered_map<std::int32_t, Door> doors_;
     // A door was found since the walk grid was read.
     bool doors_found_ = false;

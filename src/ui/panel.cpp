@@ -523,9 +523,10 @@ bool auto_play_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& s
     if (ImGui::Button(explore.running ? "Stop (F9)" : "Explore (F9)")) {
         sim.toggle_auto_play();
     }
-    tooltip("Walks until every reachable part of the area has been within the "
-            "radius, fighting on the way. Starting again resumes; ground walked "
-            "by hand counts.");
+    tooltip("Walks until the game has shown every reachable part of the area: it "
+            "tells the client about everything within a square of 250 cells "
+            "either way of the player. Fights on the way. Starting again resumes; "
+            "ground walked by hand counts.");
     if (!explore.note.empty()) {
         ImGui::SameLine();
         ImGui::TextDisabled("%s", explore.note.c_str());
@@ -539,10 +540,6 @@ bool auto_play_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& s
     const SkillsSnapshot* skills = snap.skills ? &*snap.skills : nullptr;
     ImGui::PushItemWidth(-ImGui::GetFontSize() * 7.0f);
     ImGui::SeparatorText("Exploration");
-    changed |= ImGui::SliderInt("Radius", &a.radius, sim::kExploreRadius.min,
-                                sim::kExploreRadius.max, "%d cells");
-    tooltip("Ground within this of where you have been counts as explored. "
-            "Applies from the next start.");
     changed |= ImGui::SliderFloat("Input pause", &a.manual_pause_s,
                                   sim::kManualPause.min, sim::kManualPause.max,
                                   "%.1f s");
@@ -726,11 +723,12 @@ void debug_tab(const sim::FrameSnapshot& snap, sim::Sim& sim) {
     }
     if (ImGui::CollapsingHeader("Activity")) {
         const auto& a = snap.activity;
-        ImGui::TextDisabled("cell %d,%d · id %d · %d awake · %zu monsters · %zu area "
-                            "monsters · %zu items · %zu pois",
+        const auto asleep = std::count_if(a.monsters.begin(), a.monsters.end(),
+                                          [](const Monster& m) { return m.asleep; });
+        ImGui::TextDisabled("cell %d,%d · id %d · %d awake · %zu monsters (%d asleep) · "
+                            "%zu items · %zu pois",
                             a.pos.x, a.pos.y, a.player_id, a.awake, a.monsters.size(),
-                            a.area_monsters.size(), a.ground_items.size(),
-                            a.pois.size());
+                            static_cast<int>(asleep), a.ground_items.size(), a.pois.size());
         if (!a.incomplete.empty()) {
             ImGui::TextDisabled("incomplete: %s", a.incomplete.c_str());
         }

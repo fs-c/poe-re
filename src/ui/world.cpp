@@ -83,7 +83,28 @@ void draw_world(const sim::FrameSnapshot& snap, const View& view,
                                 : IM_COL32(220, 120, 120, 140),
              1.5f);
     }
-    ring(px, py, static_cast<float>(kScanRange), IM_COL32(110, 150, 240, 90), 1.0f);
+    // Where the client keeps entities awake: a square about the player.
+    {
+        constexpr int kSegments = 24;  // a side, so the edge stays on the ground
+        const float h = static_cast<float>(kAwakeRange) * kCellWorld;
+        const float corners[5][2] = {{-h, -h}, {h, -h}, {h, h}, {-h, h}, {-h, -h}};
+        ImVec2 prev{};
+        bool have_prev = false;
+        for (int side = 0; side < 4; ++side) {
+            for (int i = side == 0 ? 0 : 1; i <= kSegments; ++i) {
+                const float f = static_cast<float>(i) / kSegments;
+                const float x = corners[side][0] + (corners[side + 1][0] - corners[side][0]) * f;
+                const float y = corners[side][1] + (corners[side + 1][1] - corners[side][1]) * f;
+                ImVec2 p{};
+                const bool ok = ground(px + x, py + y, &p);
+                if (ok && have_prev) {
+                    dl->AddLine(prev, p, IM_COL32(110, 150, 240, 90), 1.0f);
+                }
+                prev = p;
+                have_prev = ok;
+            }
+        }
+    }
 
     // The route ahead.
     ImVec2 prev{};

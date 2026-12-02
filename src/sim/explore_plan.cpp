@@ -554,18 +554,17 @@ void Coverage::reset(int fine_w, int fine_h) {
     cells_.assign(static_cast<std::size_t>(w_) * h_, 0);
 }
 
-void Coverage::stamp(GridPoint fine, int radius) {
-    if (w_ == 0 || radius <= 0) {
+void Coverage::stamp(GridPoint fine, int reach) {
+    if (w_ == 0 || reach <= 0) {
         return;
     }
-    const int cx0 = std::max(0, (fine.x - radius) / kCoverBlock);
-    const int cy0 = std::max(0, (fine.y - radius) / kCoverBlock);
-    const int cx1 = std::min(w_ - 1, (fine.x + radius) / kCoverBlock);
-    const int cy1 = std::min(h_ - 1, (fine.y + radius) / kCoverBlock);
-    const long long r_sq = static_cast<long long>(radius) * radius;
+    const int cx0 = std::max(0, (fine.x - reach) / kCoverBlock);
+    const int cy0 = std::max(0, (fine.y - reach) / kCoverBlock);
+    const int cx1 = std::min(w_ - 1, (fine.x + reach) / kCoverBlock);
+    const int cy1 = std::min(h_ - 1, (fine.y + reach) / kCoverBlock);
     for (int cy = cy0; cy <= cy1; ++cy) {
         for (int cx = cx0; cx <= cx1; ++cx) {
-            if (dist_sq(centre(cx, cy), fine) <= r_sq) {
+            if (square_dist(centre(cx, cy), fine) <= reach) {
                 cells_[static_cast<std::size_t>(cy) * w_ + cx] = 1;
             }
         }
@@ -672,7 +671,7 @@ std::vector<int> order_open_path(const std::vector<int>& dist, int n,
 }
 
 std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
-                              GridPoint start, int radius,
+                              GridPoint start, int sight,
                               const MoveModel& model,
                               std::optional<GridPoint> end, const Cancel* cancel) {
     const auto start_open = nav.nearest_open(start, kSnap);
@@ -682,10 +681,10 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
     const int start_node = nav.node_at(*start_open);
 
     // Nodes reachable from the start, in BFS order.
-    std::vector<std::uint8_t> reach(static_cast<std::size_t>(nav.nodes()), 0);
+    std::vector<std::uint8_t> connected(static_cast<std::size_t>(nav.nodes()), 0);
     std::vector<int> floor;
     floor.push_back(start_node);
-    reach[static_cast<std::size_t>(start_node)] = 1;
+    connected[static_cast<std::size_t>(start_node)] = 1;
     int links[NavGrid::kMaxLinks];
     for (std::size_t head = 0; head < floor.size(); ++head) {
         if ((head & 0xFFFF) == 0 && cancelled(cancel)) {
@@ -694,8 +693,8 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
         const int k = nav.links(floor[head], links);
         for (int e = 0; e < k; ++e) {
             const int j = links[e];
-            if (reach[static_cast<std::size_t>(j)] == 0) {
-                reach[static_cast<std::size_t>(j)] = 1;
+            if (connected[static_cast<std::size_t>(j)] == 0) {
+                connected[static_cast<std::size_t>(j)] = 1;
                 floor.push_back(j);
             }
         }
@@ -730,7 +729,7 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
     }
     if (end) {
         const auto end_open = nav.nearest_open(*end, kSnap);
-        if (!end_open || reach[static_cast<std::size_t>(nav.node_at(*end_open))] == 0) {
+        if (!end_open || connected[static_cast<std::size_t>(nav.node_at(*end_open))] == 0) {
             return tour;  // no way there
         }
         tour.stops.push_back({*end_open, {}});
@@ -743,9 +742,8 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
     }
 
     // Greedy set cover over the representative cells. A stop is planned to
-    // see a little less than the radius, since arriving is approximate.
-    const int plan_r = std::max(radius - 2 * kNavBlock, kCoverBlock / 2);
-    const long long plan_sq = static_cast<long long>(plan_r) * plan_r;
+    // see a little less than `sight`, since arriving is approximate.
+    const int plan_r = std::max(sight - 2 * kNavBlock, kCoverBlock / 2);
     const int span = plan_r / kCoverBlock + 1;
     const int ch = coverage.height();
     const auto sees = [&](int c, auto&& fn) {
@@ -758,7 +756,7 @@ std::optional<Tour> plan_tour(const NavGrid& nav, const Coverage& coverage,
                  tx <= std::min(cw - 1, cx + span); ++tx) {
                 const int t = ty * cw + tx;
                 if (need[static_cast<std::size_t>(t)] != 0 &&
-                    dist_sq(v, Coverage::centre(tx, ty)) <= plan_sq) {
+                    square_dist(v, Coverage::centre(tx, ty)) <= plan_r) {
                     fn(t);
                 }
             }

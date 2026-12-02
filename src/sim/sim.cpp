@@ -274,7 +274,7 @@ void Sim::tick(const std::function<void()>& request_pause) {
                                             cfg.auto_play.blink_id)
                           : MoveSkills{};
     const auto explore_from = Clock::now();
-    explorer_.update(cfg.auto_play.radius, snap.activity, pilot_.model(move), now);
+    explorer_.update(snap.activity, pilot_.model(move), now);
     // The Explorer ends auto-play when the area is explored.
     auto_play_ = auto_play_ && explorer_.running();
     const PilotHold hold = snap.paused            ? PilotHold::Paused
