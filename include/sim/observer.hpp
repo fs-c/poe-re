@@ -38,8 +38,9 @@ void log_input(EventLog& log, const InputEvent& e);
 //             is a skill being used
 //   buff      a buff gained or lost by the player, with the entity id of
 //             what applied it (`source`)
-//   flask     a flask bar slot's flask changed: its label, base and item
-//             entity id (the `source` of the buffs it applies)
+//   flask     a flask bar slot's flask changed: its label, key (base and
+//             mods), base and item entity id (the `source` of the buffs it
+//             applies)
 //   item      a ground item first read, or gone (as the tracker sees them:
 //             with its name and rarity)
 //   poi       a POI found or its state changed (opened, an encounter, ...)
@@ -65,7 +66,7 @@ class Observer {
     std::int16_t skill_ = 0;
     bool using_ = false;
     std::set<std::pair<std::string, std::int32_t>> buffs_;  // name, source
-    std::array<std::pair<std::string, std::int32_t>, kFlaskSlots> flasks_{};  // label, id
+    std::array<std::pair<std::string, std::int32_t>, kFlaskSlots> flasks_{};  // key, id
     std::unordered_map<std::int32_t, GroundItem> items_;
     std::unordered_map<std::int32_t, unsigned> pois_;
     std::unordered_map<std::int32_t, bool> doors_;

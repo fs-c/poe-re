@@ -1238,6 +1238,55 @@ def cmd_aobs(_p, args) -> None:
         raise SystemExit(f"{bad} AOBs do not match once")
 
 
+def cmd_mods(p: Poe, args) -> None:
+    """Mods of every item in the session's cached inventories (equipment,
+    flasks, main inventory): implicits, explicits, and any other vector of
+    mod records up to +0x168 (to place enchants and the like)."""
+    cache = p.session() + SESSION_INVENTORY_CACHE
+    begin, end = p.ptr(cache + OFF["kSessionInvMapBegin"]), p.ptr(cache + OFF["kSessionInvMapEnd"])
+    names = {OFF["kModsImplicits"]: "implicit", OFF["kModsExplicits"]: "explicit"}
+    stride = OFF["kItemModStride"]
+
+    def mod_list(vec: int) -> list[str] | None:
+        b, e = p.ptr(vec), p.ptr(vec + 8)
+        if not b or e <= b or (e - b) % stride or e - b > stride * 32:
+            return None
+        out = []
+        for r in range(b, e, stride):
+            vb, ve = p.ptr(r + OFF["kItemModValues"]), p.ptr(r + OFF["kItemModValues"] + 8)
+            vals = [p.i32(a) for a in range(vb, ve, 4)] if 0 <= ve - vb <= 32 else "?"
+            row = p.ptr(r + OFF["kItemModRow"])
+            out.append(f"{p.dat_string(p.ptr(row + OFF['kModRowId'])) if row else '?'} {vals}")
+        return out
+
+    for i in range(0, max(0, end - begin), OFF["kSessionInvMapStride"]):
+        inv = p.ptr(begin + i + OFF["kSessionInvMapPtr"])
+        kind = p.u32(inv + OFF["kInventoryTypeId"]) if inv else None
+        if not inv or (args.inventory is not None and kind != args.inventory):
+            continue
+        head = p.ptr(inv + OFF["kInventoryItemTree"])
+        stack, seen = [p.ptr(head + 8)], set()
+        while stack and len(seen) < 512:
+            node = stack.pop()
+            if not node or node in seen or p.u8(node + TREE_IS_NIL):
+                continue
+            seen.add(node)
+            stack += [p.ptr(node), p.ptr(node + 0x10)]
+            holder = p.ptr(node + OFF["kTreeHolderPtr"])
+            item = p.ptr(holder + OFF["kInvHolderItem"])
+            comps = p.components(item) if item else {}
+            if "Mods" not in comps:
+                continue
+            mods = comps["Mods"]
+            base = p.ptr(comps["Base"] + OFF["kBaseInner"]) if "Base" in comps else 0
+            name = p.dat_string(p.ptr(base + OFF["kBaseInfoNamePtr"])) if base else "?"
+            print(f"inventory {kind} slot {p.i32(holder + OFF['kInvHolderSlot'])} {name} "
+                  f"rarity {p.i32(mods + OFF['kModsRarity'])}")
+            for off in range(OFF["kModsImplicits"], 0x168, 0x18):
+                if (lst := mod_list(mods + off)) is not None:
+                    print(f"    {names.get(off, f'+{off:#x}')}: " + ", ".join(lst))
+
+
 def cmd_dump(p: Poe, args) -> None:
     addr = int(args.addr, 16)
     raw = p.read(addr, args.bytes)
@@ -1301,6 +1350,10 @@ def main() -> None:
     x.add_argument("name", help="writes layouts/<name>.json and layouts/<name>.walk")
     x.add_argument("--force", action="store_true", help="replace an existing layout")
     x.set_defaults(fn=cmd_export_layout)
+    md = sub.add_parser("mods")
+    md.add_argument("inventory", type=int, nargs="?",
+                    help="only this Inventories.dat type (11: flasks)")
+    md.set_defaults(fn=cmd_mods)
     d = sub.add_parser("dump")
     d.add_argument("addr")
     d.add_argument("bytes", type=lambda v: int(v, 0), nargs="?", default=0x100)

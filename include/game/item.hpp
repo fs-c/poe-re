@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace poe {
 
@@ -21,6 +22,22 @@ inline constexpr const char* kRarityNames[] = {"Normal", "Magic", "Rare",
 // Localized base type name from the Base component ("Holy Chainmail").
 // Empty when unreadable.
 std::string read_item_type_name(const Game& game, std::uintptr_t base);
+
+// One mod rolled on an item: its Mods.dat Id and its rolled values.
+struct ItemMod {
+    std::string id;
+    std::vector<std::int32_t> values;
+
+    bool operator==(const ItemMod&) const = default;
+};
+
+struct ItemMods {
+    std::vector<ItemMod> implicits;
+    std::vector<ItemMod> explicits;
+};
+
+// The mods of an item's Mods component; empty when unreadable.
+std::optional<ItemMods> read_item_mods(const Game& game, std::uintptr_t mods);
 
 // An item lying on the ground: a WorldItem entity whose component points at
 // the item entity.

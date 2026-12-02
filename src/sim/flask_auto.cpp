@@ -6,7 +6,7 @@ namespace poe::sim {
 namespace {
 using Clock = std::chrono::steady_clock;
 
-// What one Watch looks after: a flask by its label, or, kept up, the buff
+// What one Watch looks after: a flask by its key, or, kept up, the buff
 // it applies (with every other flask kept up that applies it).
 std::string watch_key(const FlaskSlotSnapshot& slot, const FlaskRule& rule) {
     if (rule.mode == FlaskMode::KeepUp && slot.buff_def != 0) {
@@ -15,7 +15,7 @@ std::string watch_key(const FlaskSlotSnapshot& slot, const FlaskRule& rule) {
                       static_cast<unsigned long long>(slot.buff_def));
         return key;
     }
-    return "flask " + slot.name;
+    return "flask " + slot.key;
 }
 
 }  // namespace
@@ -35,8 +35,8 @@ std::vector<int> FlaskAutomator::tick(const Config& cfg,
     std::array<std::string, kFlaskSlots> keys{};
     for (const auto& slot : bar.slots) {
         const auto i = static_cast<std::size_t>(slot.index);
-        if (slot.occupied && slot.name.empty()) {
-            why[i] = "label not read";
+        if (slot.occupied && slot.key.empty()) {
+            why[i] = "mods unreadable";
         } else if (slot.occupied) {
             rules[i] = flask_rule(cfg, slot);
             keys[i] = watch_key(slot, rules[i]);

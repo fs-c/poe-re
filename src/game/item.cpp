@@ -25,7 +25,66 @@ std::string read_ptr_name(const Game& game,
                              game.read<std::uintptr_t>(obj + off).value_or(0));
 }
 
+// Enough for any item's list of mods, and any mod's values.
+constexpr std::size_t kMaxMods = 32;
+constexpr std::size_t kMaxModValues = 8;
+
+// A std::vector's [begin, end) as element count, when sane.
+std::optional<std::pair<std::uintptr_t, std::size_t>> read_vector(
+    const Game& game, std::uintptr_t vec, std::size_t stride, std::size_t max) {
+    const auto begin = game.read<std::uintptr_t>(vec);
+    const auto end = game.read<std::uintptr_t>(vec + 8);
+    if (!begin || !end || *end < *begin || (*end - *begin) % stride != 0 ||
+        (*end - *begin) / stride > max || (*end != *begin && !plausible_ptr(*begin))) {
+        return std::nullopt;
+    }
+    return std::pair{*begin, (*end - *begin) / stride};
+}
+
+std::optional<std::vector<ItemMod>> read_mod_list(const Game& game, std::uintptr_t vec) {
+    const auto list = read_vector(game, vec, off::kItemModStride, kMaxMods);
+    if (!list) {
+        return std::nullopt;
+    }
+    std::vector<ItemMod> mods;
+    for (std::size_t i = 0; i < list->second; ++i) {
+        const auto mod = list->first + i * off::kItemModStride;
+        const auto row = game.read<std::uintptr_t>(mod + off::kItemModRow);
+        const auto id_ptr = row && plausible_ptr(*row)
+                                ? game.read<std::uintptr_t>(*row + off::kModRowId)
+                                : std::nullopt;
+        const auto values = read_vector(game, mod + off::kItemModValues,
+                                        sizeof(std::int32_t), kMaxModValues);
+        ItemMod m;
+        m.id = id_ptr ? game.read_dat_string(*id_ptr) : std::string{};
+        if (m.id.empty() || !values) {
+            return std::nullopt;
+        }
+        for (std::size_t v = 0; v < values->second; ++v) {
+            const auto value = game.read<std::int32_t>(values->first + v * 4);
+            if (!value) {
+                return std::nullopt;
+            }
+            m.values.push_back(*value);
+        }
+        mods.push_back(std::move(m));
+    }
+    return mods;
+}
+
 }  // namespace
+
+std::optional<ItemMods> read_item_mods(const Game& game, std::uintptr_t mods) {
+    if (mods == 0) {
+        return std::nullopt;
+    }
+    auto implicits = read_mod_list(game, mods + off::kModsImplicits);
+    auto explicits = read_mod_list(game, mods + off::kModsExplicits);
+    if (!implicits || !explicits) {
+        return std::nullopt;
+    }
+    return ItemMods{std::move(*implicits), std::move(*explicits)};
+}
 
 std::string read_item_type_name(const Game& game, std::uintptr_t base) {
     if (base == 0) {

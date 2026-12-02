@@ -34,9 +34,9 @@ inline constexpr const char* kFlaskModeNames =
 inline constexpr Limits<float> kFlaskThreshold{0.05f, 0.95f};
 inline constexpr Limits<float> kFlaskRetrigger{0.25f, 8.0f};
 
-// The rule of one flask, by its label (same_flask).
+// The rule of one flask, by its key (same_flask).
 struct FlaskRule {
-    std::string name;
+    std::string key;
     FlaskMode mode = FlaskMode::Off;
     float threshold = 0.5f;    // OnLowLife / OnLowMana
     float retrigger_s = 1.0f;  // OnLowLife / OnLowMana: least time between uses
@@ -45,7 +45,7 @@ struct FlaskRule {
 
 // Until edited: life and hybrid flasks on low life, mana flasks on low mana,
 // everything else (utility flasks, tinctures) kept up. By English base names;
-// none for a flask whose label is not read yet.
+// none for a flask whose mods are unreadable.
 [[nodiscard]] FlaskRule default_flask_rule(const FlaskSlotSnapshot& slot);
 
 // ---- Skills ------------------------------------------------------------

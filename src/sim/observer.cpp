@@ -136,12 +136,12 @@ void Observer::tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_p
         for (const auto& slot : snap.flasks->slots) {
             const auto i = static_cast<std::size_t>(slot.index);
             const auto now = slot.occupied
-                                 ? std::pair<std::string, std::int32_t>{slot.name, slot.entity_id}
+                                 ? std::pair<std::string, std::int32_t>{slot.key, slot.entity_id}
                                  : std::pair<std::string, std::int32_t>{};
             if (now != flasks_[i]) {
                 flasks_[i] = now;
                 auto e = log.event("flask");
-                e.add("slot", slot.index + 1).add("name", slot.name);
+                e.add("slot", slot.index + 1).add("name", slot.name).add("key", slot.key);
                 e.add("base", slot.base_name).add("id", slot.entity_id);
                 log.write(std::move(e));
             }

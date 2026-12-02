@@ -256,6 +256,18 @@ inline constexpr std::uint32_t kModsDisplayNameCap = 0x58;
 // ObjectMagicProperties). Live values seen so far are 0, 1 and 2 only; Unique
 // is assumed. Items without a Mods component (currency) are Normal.
 inline constexpr std::uint32_t kModsRarity = 0xB4;
+// Mods component: std::vector<ItemMod> of the implicit and the explicit mods
+// (live: rings' and amulets' implicits, flasks' and gear's affixes). Five more
+// vectors follow up to +0x168, empty on every item seen (enchants among
+// them, unplaced).
+inline constexpr std::uint32_t kModsImplicits = 0xC0;
+inline constexpr std::uint32_t kModsExplicits = 0xD8;
+// ItemMod, 0x38 bytes: std::vector<int32> of its rolled values, and its
+// Mods.dat row, whose first field is the mod's Id ("FlaskChargesAddedIncreasePercent1").
+inline constexpr std::uint32_t kItemModStride = 0x38;
+inline constexpr std::uint32_t kItemModValues = 0x00;
+inline constexpr std::uint32_t kItemModRow = 0x28;
+inline constexpr std::uint32_t kModRowId = 0x00;
 
 // WorldItem component, on the ground entity Metadata/MiscellaneousObjects/
 // WorldItem (also has InteractionAction, Targetable, Render). +0x28 is the item
