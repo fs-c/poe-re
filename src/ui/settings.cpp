@@ -23,8 +23,37 @@ template <typename F>
 void fields(F& f, sim::Config& c, View& v) {
     f("Visible", v.panel);
     f("MapVisible", v.map);
-    f("MapAlpha", v.map_opacity);
-    f("MapCamera", v.map_camera);
+    auto& m = v.map_opts;
+    f("MapLayout", m.layout);
+    for (int i = 0; i < kMapLayouts; ++i) {
+        // Window, Overlay.
+        const char* layout = i == 0 ? "MapWindow" : "MapOverlay";
+        auto& look = m.looks[i];
+        char key[32];
+        std::snprintf(key, sizeof(key), "%sTurn", layout);
+        f(key, look.turn);
+        std::snprintf(key, sizeof(key), "%sZoom", layout);
+        f(key, look.zoom);
+        std::snprintf(key, sizeof(key), "%sBackdrop", layout);
+        f(key, look.backdrop);
+        std::snprintf(key, sizeof(key), "%sFill", layout);
+        f(key, look.fill);
+        std::snprintf(key, sizeof(key), "%sOutline", layout);
+        f(key, look.outline);
+    }
+    f("MapOutlineColor", m.outline_rgb);
+    f("MapOutlineWidth", m.outline_width);
+    f("MapMarks", m.marks);
+    f("MapBorder", m.border);
+    f("MapStatus", m.status);
+    f("MapCoverage", m.coverage);
+    f("MapAreas", m.areas);
+    f("MapRoute", m.route);
+    f("MapAutoPlay", m.autoplay);
+    f("MapRanges", m.ranges);
+    f("MapMonsters", m.monsters);
+    f("MapPois", m.pois);
+    f("MapLabels", m.labels);
     f("WorldOverlay", v.world);
     f("CellGrid", v.cell_grid);
     f("PauseEnabled", c.pause_at_low_health);
@@ -232,7 +261,6 @@ void read_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
 
 void apply_all(ImGuiContext*, ImGuiSettingsHandler*) {
     *g_view = g_loaded_view;
-    g_view->map_opacity = std::clamp(g_view->map_opacity, 0.2f, 1.0f);
     g_sim->set_config(g_loaded_cfg);
 }
 

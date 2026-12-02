@@ -1104,19 +1104,30 @@ void draw_overlay(IDXGISwapChain* swap) {
         poe::ui::mark_settings_dirty();
     }
     if (ImGui::IsKeyPressed(ImGuiKey_F11, false)) {
-        g_view.map = !g_view.map;
+        auto& map = g_view.map_opts;
+        if (ImGui::GetIO().KeyShift) {
+            map.layout = map.layout == poe::ui::MapLayout::Window
+                             ? poe::ui::MapLayout::Overlay
+                             : poe::ui::MapLayout::Window;
+            g_view.map = true;
+        } else {
+            g_view.map = !g_view.map;
+        }
         poe::ui::mark_settings_dirty();
     }
 
     const auto snap = g_sim.snapshot();
+    const auto live = g_view.world || g_view.cell_grid || g_view.map
+                          ? g_sim.live_view()
+                          : std::nullopt;
     if (g_view.world || g_view.cell_grid) {
-        poe::ui::draw_world(*snap, g_view, g_sim.live_view());
+        poe::ui::draw_world(*snap, g_view, live);
     }
     if (g_view.panel) {
         poe::ui::draw_panel(*snap, g_sim, g_view);
     }
     if (g_view.map) {
-        poe::ui::draw_map(*snap, g_sim, g_view);
+        poe::ui::draw_map(*snap, g_sim, g_view, live);
     }
     ImGui::Render();
 

@@ -690,10 +690,14 @@ bool settings_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, View& view) 
     tooltip("Outlines the location cells around the player (the unit all distances "
             "here are in; 23 to a terrain tile), in the game world and, when zoomed "
             "in far enough, on the map. The player's own cell is filled.");
+    if (ImGui::TreeNode("Map")) {
+        view_changed |= map_options(view.map_opts);
+        ImGui::TreePop();
+    }
     if (view_changed) {
         mark_settings_dirty();
     }
-    ImGui::TextDisabled("F9 auto-play · F10 this window · F11 map");
+    ImGui::TextDisabled("F9 auto-play · F10 this window · F11 map · Shift+F11 map layout");
     return changed;
 }
 
