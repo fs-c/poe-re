@@ -68,15 +68,19 @@ inline constexpr int kCellGridHalf = 5;
 // The main window: flasks, skills, auto-play, settings, debug.
 void draw_panel(const sim::FrameSnapshot& snap, sim::Sim& sim, View& view);
 
-// The area map. Mouse input passes through to the game unless Ctrl is held
-// (always, as the overlay), so it can stay up while playing. Ctrl+Shift+click
-// on the window sends auto-play there (Sim::go_to).
+// The map's ImGui windows, one per layout. Mouse input passes through them to
+// the game unless Ctrl is held.
+inline constexpr const char* kMapWindow = "Map";
+inline constexpr const char* kMapOverlayWindow = "Map overlay";
+
+// The area map, so it can stay up while playing. With Ctrl held it pans and
+// zooms, in either layout; Ctrl+Shift+click sends auto-play there (Sim::go_to).
 void draw_map(const sim::FrameSnapshot& snap, sim::Sim& sim, View& view,
               const std::optional<sim::Sim::LiveView>& live);
 
-// The map's saved options, for its menu and the Settings tab. True when one
-// changed.
-bool map_options(MapOptions& opts);
+// The panel's Map tab: whether and how the map is shown. True when a saved
+// option changed.
+bool map_tab(const sim::FrameSnapshot& snap, View& view);
 
 // Auto-play state on the ground of the game scene, behind the other windows.
 void draw_world(const sim::FrameSnapshot& snap, const View& view,

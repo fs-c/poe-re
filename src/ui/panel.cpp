@@ -688,8 +688,7 @@ bool settings_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, View& view) 
     }
 
     ImGui::SeparatorText("Overlay");
-    bool view_changed = ImGui::Checkbox("Map (F11)", &view.map);
-    view_changed |= ImGui::Checkbox("Draw auto-play in the game world", &view.world);
+    bool view_changed = ImGui::Checkbox("Draw auto-play in the game world", &view.world);
     tooltip("Rings on the ground (attack range, how far monsters are seen), marks "
             "on tracked monsters (red kill, orange on the way, grey given up) and "
             "the route ahead.");
@@ -697,10 +696,6 @@ bool settings_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, View& view) 
     tooltip("Outlines the location cells around the player (the unit all distances "
             "here are in; 23 to a terrain tile), in the game world and, when zoomed "
             "in far enough, on the map. The player's own cell is filled.");
-    if (ImGui::TreeNode("Map")) {
-        view_changed |= map_options(view.map_opts);
-        ImGui::TreePop();
-    }
     if (view_changed) {
         mark_settings_dirty();
     }
@@ -870,6 +865,12 @@ void draw_panel(const sim::FrameSnapshot& snap, sim::Sim& sim, View& view) {
         }
         if (ImGui::BeginTabItem("Auto-play")) {
             changed |= auto_play_tab(snap, cfg, sim);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Map")) {
+            if (map_tab(snap, view)) {
+                mark_settings_dirty();
+            }
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Settings")) {

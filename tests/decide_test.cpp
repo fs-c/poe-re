@@ -895,12 +895,13 @@ void test_activate() {
               "strongbox: over once quiet");
     }
     {
-        // A cursed treasure goes untargetable for its fight, then is clicked
-        // again, not before the fight is over.
+        // A chest an encounter holds shut (as the cursed treasures did) goes
+        // untargetable for its fight, then is clicked again, not before the
+        // fight is over.
         fresh();
         Activator a;
-        policy(MapPoiKind::Deepwater) = ActivatePolicy::On;
-        p.act.pois = {chest_poi(1, MapPoiKind::Deepwater, 6)};
+        policy(MapPoiKind::Heist) = ActivatePolicy::On;
+        p.act.pois = {chest_poi(1, MapPoiKind::Heist, 6)};
         p.act.pois[0].encounter = true;
         check(clicks(tick(a), 1), "cursed: first click");
         p.act.pois[0].targetable = false;

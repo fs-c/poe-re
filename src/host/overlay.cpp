@@ -268,7 +268,8 @@ bool imgui_hit_test(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
             y >= w->Pos.y + w->Size.y) {
             continue;
         }
-        const bool map = std::strcmp(w->Name, "Map") == 0;
+        const bool map = std::strcmp(w->Name, poe::ui::kMapWindow) == 0 ||
+                         std::strcmp(w->Name, poe::ui::kMapOverlayWindow) == 0;
         if ((w->Flags & ImGuiWindowFlags_NoInputs) != 0 && !map) {
             continue;
         }

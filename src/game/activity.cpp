@@ -41,12 +41,9 @@ constexpr std::wstring_view kChestsDir = L"Metadata/Chests/";
 
 // A path below Metadata/Chests/: league chests by their folder, the rest plain
 // chests (barrels, crates and pots too).
-std::optional<MapPoiKind> classify_chest(std::wstring_view rest) {
+MapPoiKind classify_chest(std::wstring_view rest) {
     if (has(rest, L"StrongBox")) {
         return MapPoiKind::Strongbox;
-    }
-    if (rest.starts_with(L"LeagueDeepwater/")) {
-        return MapPoiKind::Deepwater;
     }
     if (rest.starts_with(L"LeagueHeist/")) {
         return MapPoiKind::Heist;
@@ -54,29 +51,14 @@ std::optional<MapPoiKind> classify_chest(std::wstring_view rest) {
     return MapPoiKind::Chest;
 }
 
+// What the path alone tells: chests and bosses. Everything else is known by
+// its minimap icon (classify_icon).
 std::optional<MapPoiKind> classify_path(std::wstring_view path) {
     if (path.empty() || has(path, L"/Effects/")) {
         return std::nullopt;
     }
     if (path.starts_with(kChestsDir)) {
         return classify_chest(path.substr(kChestsDir.size()));
-    }
-    if (path == L"Metadata/MiscellaneousObjects/Monolith") {
-        return MapPoiKind::Essence;
-    }
-    if (has(path, L"AreaTransition") || has(path, L"Waypoint") ||
-        has(path, L"TownPortal") || has(path, L"MapPortal")) {
-        return MapPoiKind::Exit;
-    }
-    if (has(path, L"StrongBox") || has(path, L"Strongbox")) {
-        return MapPoiKind::Strongbox;
-    }
-    // Not the daemon monster a shrine has at its spot.
-    if (has(path, L"Shrine") && !has(path, L"/Monsters/")) {
-        return MapPoiKind::Shrine;
-    }
-    if (has(path, L"Stash") && !has(path, L"StashSkin")) {
-        return MapPoiKind::Stash;
     }
     if (has(path, L"/Monsters/")) {
         const auto slash = path.rfind(L'/');
@@ -88,16 +70,45 @@ std::optional<MapPoiKind> classify_path(std::wstring_view path) {
              has(path, L"UniqueBoss"))) {
             return MapPoiKind::Boss;
         }
-        return std::nullopt;
-    }
-    for (const auto* league :
-         {L"Monolith", L"Breach", L"Harvest", L"Expedition", L"Ritual", L"Legion",
-          L"Blight", L"Abyss", L"Delirium", L"Affliction", L"Incursion", L"Heist"}) {
-        if (has(path, league)) {
-            return MapPoiKind::League;
-        }
     }
     return std::nullopt;
+}
+
+// A MinimapIcons.dat id as a POI; nullopt for the icons of players, allies,
+// loot filter marks and map arrows. Any icon not named here is League.
+std::optional<MapPoiKind> classify_icon(std::string_view icon) {
+    using K = MapPoiKind;
+    if (icon.starts_with("LootFilter") || icon.ends_with("MapArrowL") ||
+        icon.ends_with("MapArrowR") || icon == "PCMapArrow") {
+        return std::nullopt;
+    }
+    static constexpr std::pair<std::string_view, std::optional<MapPoiKind>> kIcons[] = {
+        {"MyPlayer", std::nullopt},  {"PartyMember", std::nullopt},
+        {"PartyLeader", std::nullopt}, {"OtherPlayer", std::nullopt},
+        {"MissionAlly", std::nullopt}, {"Entrance", K::Exit},
+        {"EntrancePortal", K::Exit},  {"Portal", K::Exit},
+        {"VaalSideArea", K::Exit},    {"Labyrinth", K::Exit},
+        {"Waypoint", K::Waypoint},    {"YellowWaypoint", K::Waypoint},
+        {"DelveWaypoint", K::Waypoint}, {"Shrine", K::Shrine},
+        {"StashPlayer", K::Stash},    {"StashGuild", K::Stash},
+        {"Strongbox", K::Strongbox},  {"Essence", K::Essence},
+        {"HeistSumgglersCache", K::Heist}, {"NPC", K::Npc},
+        {"QuestObject", K::Quest},    {"QuestItem", K::Quest},
+        {"StoryGlyph", K::Quest},
+    };
+    for (const auto& [name, kind] : kIcons) {
+        if (icon == name) {
+            return kind;
+        }
+    }
+    return MapPoiKind::League;
+}
+
+// The MinimapIcons.dat id of the icon, empty when it cannot be read.
+std::string icon_id(const Game& game, std::uintptr_t minimap_icon) {
+    const auto row = game.read<std::uintptr_t>(minimap_icon + off::kMinimapIconRow);
+    const auto id = row && plausible_ptr(*row) ? game.read<std::uintptr_t>(*row) : std::nullopt;
+    return id && plausible_ptr(*id) ? game.read_dat_string(*id) : std::string{};
 }
 
 std::uintptr_t location(const Game& game, std::uintptr_t entity) {
@@ -282,7 +293,7 @@ const ActivityTracker::Kind* ActivityTracker::classify(const Game& game,
                                                        std::int32_t id, GridPoint at) {
     const auto add_poi = [&](MapPoiKind kind) {
         if (pois_.size() < kMaxPois || pois_.contains(id)) {
-            pois_[id] = {id, at, kind};
+            pois_[id] = {id, at, kind, {}};
         }
     };
     auto it = kinds_.find(id);
@@ -315,8 +326,17 @@ const ActivityTracker::Kind* ActivityTracker::classify(const Game& game,
         kind.scenery = kind.comps.get(Component::Monster) == 0 &&
                        kind.comps.get(Component::WorldItem) == 0 &&
                        (blockage == 0 || !read_door(game, id, at, blockage));
-        if (!pois_.contains(id) && kind.comps.get(Component::AreaTransition) != 0) {
-            add_poi(MapPoiKind::Exit);
+        // The icon names what the path does not; a chest or boss keeps its
+        // kind (a quest chest is still opened like a chest).
+        if (const auto icon = kind.comps.get(Component::MinimapIcon); icon != 0) {
+            std::string name = icon_id(game, icon);
+            const auto by_icon = classify_icon(name);
+            if (!pois_.contains(id) && by_icon) {
+                add_poi(*by_icon);
+            }
+            if (const auto poi = pois_.find(id); poi != pois_.end()) {
+                poi->second.icon = std::move(name);
+            }
         }
     }
     return &kind;

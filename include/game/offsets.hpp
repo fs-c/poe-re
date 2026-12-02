@@ -307,6 +307,11 @@ inline constexpr std::uint32_t kChestEncounter = 0x169;
 // the last also clearing Targetable+0x50. Confirmed live.
 inline constexpr std::uint32_t kTransitionableState = 0x120;
 
+// MinimapIcon, on everything the game's minimap shows an icon for: +0x20 is
+// its MinimapIcons.dat row, whose first field is the id string ("Waypoint",
+// "Entrance", "AuguryEncounter", ...). Confirmed live.
+inline constexpr std::uint32_t kMinimapIconRow = 0x20;
+
 // Targetable live component (GameObjectHandle_GetTargetableComponent
 // 0x140141dc0, same thunk as GetLife). Targetable_Dump (0x14161f7f0):
 // +0x50 is "Targetable", +0x5A is "Hidden from Player".

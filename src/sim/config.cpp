@@ -51,7 +51,6 @@ std::array<ActivateRule, kMapPoiKinds> default_activate_rules() {
     set(MapPoiKind::Chest, 1.0f, 0);
     set(MapPoiKind::Shrine, 5.0f, 0);
     set(MapPoiKind::Strongbox, 30.0f, 60);
-    set(MapPoiKind::Deepwater, 20.0f, 60);
     set(MapPoiKind::Heist, 20.0f, 60);
     set(MapPoiKind::Essence, 30.0f, 60);
     return rules;

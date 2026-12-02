@@ -93,13 +93,24 @@ void fields(F& f, sim::Config& c, View& v) {
         g("Rarity", r.min_rarity);
         g("Worth", r.worth);
     });
+    // By the kind's name, so new kinds leave the others' rules be.
     for (std::size_t i = 0; i < a.activate.size(); ++i) {
-        char key[32];
-        std::snprintf(key, sizeof(key), "Activate%zuPolicy", i);
+        const auto kind = static_cast<MapPoiKind>(i);
+        if (!activatable(kind)) {
+            continue;
+        }
+        std::string name;
+        for (const char* c = poi_name(kind); *c != '\0'; ++c) {
+            if (*c != ' ') {
+                name += *c;
+            }
+        }
+        char key[48];
+        std::snprintf(key, sizeof(key), "Activate-%s-Policy", name.c_str());
         f(key, a.activate[i].policy);
-        std::snprintf(key, sizeof(key), "Activate%zuStay", i);
+        std::snprintf(key, sizeof(key), "Activate-%s-Stay", name.c_str());
         f(key, a.activate[i].stay_s);
-        std::snprintf(key, sizeof(key), "Activate%zuWorth", i);
+        std::snprintf(key, sizeof(key), "Activate-%s-Worth", name.c_str());
         f(key, a.activate[i].worth);
     }
     f.list("Flask", c.flasks, [](auto& g, sim::FlaskRule& r) {

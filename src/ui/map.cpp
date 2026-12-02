@@ -4,6 +4,7 @@
 #include "game/grid.hpp"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 
 #include <algorithm>
 #include <array>
@@ -26,6 +27,8 @@ ImU32 poi_color(MapPoiKind kind) {
     switch (kind) {
         case MapPoiKind::Exit:
             return IM_COL32(220, 80, 220, 255);
+        case MapPoiKind::Waypoint:
+            return IM_COL32(90, 200, 255, 255);
         case MapPoiKind::Strongbox:
             return IM_COL32(230, 180, 50, 255);
         case MapPoiKind::Shrine:
@@ -38,14 +41,22 @@ ImU32 poi_color(MapPoiKind kind) {
             return IM_COL32(120, 170, 255, 255);
         case MapPoiKind::Chest:
             return IM_COL32(210, 190, 130, 255);
-        case MapPoiKind::Deepwater:
-            return IM_COL32(60, 190, 200, 255);
         case MapPoiKind::Heist:
             return IM_COL32(200, 120, 70, 255);
         case MapPoiKind::Essence:
             return IM_COL32(150, 110, 230, 255);
+        case MapPoiKind::Npc:
+            return IM_COL32(240, 240, 160, 255);
+        case MapPoiKind::Quest:
+            return IM_COL32(120, 230, 90, 255);
     }
     return IM_COL32(120, 170, 255, 255);
+}
+
+// League POIs by their icon (e.g. "AuguryEncounter"), the rest by kind.
+const char* poi_label(const MapPoi& poi) {
+    return poi.kind == MapPoiKind::League && !poi.icon.empty() ? poi.icon.c_str()
+                                                               : poi_name(poi.kind);
 }
 
 ImU32 with_alpha(int rgb, float alpha) {
@@ -862,7 +873,7 @@ void draw_body(ImDrawList* dl, const sim::FrameSnapshot& snap, const MapOptions&
                 dl->AddCircle(p, r + 1.5f, poi_color(poi.kind), 16, 1.5f);
             }
             if (opts.labels && poi.kind != MapPoiKind::Chest && !spent) {
-                const char* name = poi_name(poi.kind);
+                const char* name = poi_label(poi);
                 const ImVec2 at(p.x + r + 3.0f, p.y - ImGui::GetTextLineHeight() * 0.5f);
                 dl->AddText(ImVec2(at.x + 1.0f, at.y + 1.0f), IM_COL32(0, 0, 0, 200), name);
                 dl->AddText(at, poi_color(poi.kind), name);
@@ -893,52 +904,6 @@ const MapPoi* poi_under_mouse(const sim::FrameSnapshot& snap, const Xform& x) {
     return best;
 }
 
-void draw_menu(const WalkMap* walk, const sim::FrameSnapshot& snap, MapView& view,
-               MapOptions& opts) {
-    const ImVec2 frame = ImGui::GetWindowPos();
-    ImGui::SetCursorScreenPos(ImVec2(frame.x + 6.0f, frame.y + 6.0f));
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.05f, 0.06f, 0.07f, 0.92f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.16f, 0.18f, 0.20f, 0.95f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.24f, 0.26f, 0.30f, 1.0f));
-    if (ImGui::SmallButton("menu")) {
-        ImGui::OpenPopup("map_options");
-    }
-    ImGui::PopStyleColor(3);
-    if (!ImGui::BeginPopup("map_options")) {
-        return;
-    }
-    ImGui::TextDisabled("Hold Ctrl to pan, zoom, and open this menu; Ctrl+Shift+click to go there");
-    if (ImGui::Button("Fit") && walk != nullptr) {
-        view.follow = false;
-        view.zoom_at = {};
-        opts.look().zoom = 1.0f;
-        view.cx = static_cast<float>(walk->width) * 0.5f;
-        view.cy = static_cast<float>(walk->height) * 0.5f;
-        mark_settings_dirty();
-    }
-    ImGui::SameLine();
-    ImGui::Checkbox("follow the player", &view.follow);
-    if (map_options(opts)) {
-        mark_settings_dirty();
-    }
-    if (walk != nullptr) {
-        ImGui::TextDisabled("%d×%d tiles · %zu pois · %zu monsters", walk->tile_cols,
-                            walk->tile_rows, snap.activity.pois.size(),
-                            snap.activity.monsters.size());
-    }
-    for (const auto kind : {MapPoiKind::Exit, MapPoiKind::Strongbox, MapPoiKind::Shrine,
-                            MapPoiKind::Stash, MapPoiKind::Boss, MapPoiKind::League,
-                            MapPoiKind::Chest, MapPoiKind::Deepwater, MapPoiKind::Heist,
-                            MapPoiKind::Essence}) {
-        if (kind != MapPoiKind::Exit) {
-            ImGui::SameLine();
-        }
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(poi_color(kind)), "%s",
-                           poi_name(kind));
-    }
-    ImGui::EndPopup();
-}
-
 // The player in grid coordinates: as of now when the live view is read, else
 // the centre of the snapshot's cell.
 ImVec2 player_at(const sim::FrameSnapshot& snap, const std::optional<sim::Sim::LiveView>& live) {
@@ -949,69 +914,51 @@ ImVec2 player_at(const sim::FrameSnapshot& snap, const std::optional<sim::Sim::L
             static_cast<float>(snap.activity.pos.y) + 0.5f};
 }
 
-// The whole screen, about the player, under every window; no input.
-void draw_overlay(const sim::FrameSnapshot& snap, MapOptions& opts, bool cell_grid,
-                  const std::optional<sim::Sim::LiveView>& live) {
-    static MapView view;
-    const auto& walk = snap.activity.walk;
-    if (!walk || walk->width <= 0 || walk->height <= 0) {
-        return;
-    }
-    MapLook& look = opts.look();
-    const ImVec2 size = ImGui::GetIO().DisplaySize;
-    const ImVec2 player = player_at(snap, live);
-    // Where the game draws the player, so the map's player sits on it.
-    ImVec2 anchor(size.x * 0.5f, size.y * 0.5f);
-    if (live) {
-        const CameraSnapshot& cam = live->camera;
-        ImVec2 p;
-        if (cam.project(live->x, live->y, cam.ground_z, size.x, size.y, &p.x, &p.y)) {
-            anchor = p;
-        }
-    }
-    view.follow = true;
-    const Xform x = step_view(view, look, *walk, size, anchor, player,
-                              turn_matrix(look.turn, snap, live));
-    ImDrawList* dl = ImGui::GetBackgroundDrawList();
-    draw_body(dl, snap, opts, look, terrain_of(walk), x, ImVec2(0.0f, 0.0f), size, player,
-              cell_grid);
-    if (opts.status) {
-        const Status s = status_of(snap.explore, snap.pilot);
-        const float w = ImGui::CalcTextSize(s.state).x + ImGui::CalcTextSize(s.progress).x + 36.0f;
-        const float h = ImGui::GetTextLineHeight() + 4.0f;
-        const float left = (size.x - w) * 0.5f;
-        draw_status(dl, s, ImVec2(left, 4.0f), ImVec2(left + w, 4.0f + h));
-    }
-}
+// Each layout's pan and zoom.
+MapView g_views[kMapLayouts];
 
-// A window to place and size: Ctrl to pan, zoom, move and go somewhere.
-void draw_window(const sim::FrameSnapshot& snap, sim::Sim& sim, MapOptions& opts,
-                 bool cell_grid, const std::optional<sim::Sim::LiveView>& live) {
-    static MapView view;
+// One window either way, click-through unless Ctrl is held: a window to place
+// and size, or the whole screen about the player behind every other window.
+// With Ctrl: drag to pan, wheel to zoom, double-click to follow the player
+// again, Shift+click to go there; right-drag moves the window.
+void draw_map_window(const sim::FrameSnapshot& snap, sim::Sim& sim, MapOptions& opts,
+                     bool cell_grid, const std::optional<sim::Sim::LiveView>& live) {
+    const bool overlay = opts.layout == MapLayout::Overlay;
+    MapView& view = g_views[static_cast<int>(opts.layout)];
     const bool ctrl = ImGui::GetIO().KeyCtrl;
     const ImVec2 display = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowSize(ImVec2(300.0f, 300.0f), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowPos(ImVec2((std::max)(display.x - 320.0f, 20.0f), 20.0f),
-                            ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSizeConstraints(
-        ImVec2(160.0f, 160.0f),
-        ImVec2((std::max)(display.x, 160.0f), (std::max)(display.y, 160.0f)));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, opts.border ? 1.0f : 0.0f);
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.62f, 0.70f, 0.62f, 0.6f));
     ImGuiWindowFlags flags =
         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar |
         ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoCollapse |
         ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoFocusOnAppearing |
         ImGuiWindowFlags_NoNav;
-    // Clicks pass through unless Ctrl is held. The options popup is its own
-    // window, so it still takes input after it is opened.
     if (!ctrl) {
         flags |= ImGuiWindowFlags_NoInputs;
     }
-    const bool open = ImGui::Begin("Map", nullptr, flags);
+    if (overlay) {
+        flags |= ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
+                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus;
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(display);
+    } else {
+        ImGui::SetNextWindowSize(ImVec2(300.0f, 300.0f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowPos(ImVec2((std::max)(display.x - 320.0f, 20.0f), 20.0f),
+                                ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSizeConstraints(
+            ImVec2(160.0f, 160.0f),
+            ImVec2((std::max)(display.x, 160.0f), (std::max)(display.y, 160.0f)));
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize,
+                        !overlay && opts.border ? 1.0f : 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.62f, 0.70f, 0.62f, 0.6f));
+    const bool open = ImGui::Begin(overlay ? kMapOverlayWindow : kMapWindow, nullptr, flags);
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor();
+    if (overlay) {
+        // Under every other window, for input as for drawing.
+        ImGui::BringWindowToDisplayBack(ImGui::GetCurrentWindow());
+    }
     if (!open) {
         ImGui::End();
         return;
@@ -1022,28 +969,46 @@ void draw_window(const sim::FrameSnapshot& snap, sim::Sim& sim, MapOptions& opts
     const ImVec2 size((std::max)(avail.x, 32.0f), (std::max)(avail.y, 32.0f));
     const ImVec2 end(origin.x + size.x, origin.y + size.y);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImGui::SetNextItemAllowOverlap();
     ImGui::InvisibleButton("##mapview", size,
                            ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
     const bool hovered = ImGui::IsItemHovered();
     const bool active = ImGui::IsItemActive();
+    const Status status = status_of(snap.explore, snap.pilot);
+    const float status_h = ImGui::GetTextLineHeight() + 4.0f;
+    // The window's status line runs along its bottom; the overlay's sits at the
+    // top of the screen, as wide as its text.
+    ImVec2 status_min(origin.x, end.y - status_h);
+    ImVec2 status_max = end;
+    if (overlay) {
+        const float w =
+            ImGui::CalcTextSize(status.state).x + ImGui::CalcTextSize(status.progress).x + 36.0f;
+        status_min = ImVec2((size.x - w) * 0.5f, 4.0f);
+        status_max = ImVec2(status_min.x + w, status_min.y + status_h);
+    }
 
     const auto& walk = snap.activity.walk;
-    float status_h = 0.0f;
-    if (opts.status) {
-        status_h = ImGui::GetTextLineHeight() + 4.0f;
-    }
     if (walk && walk->width > 0 && walk->height > 0) {
         MapLook& look = opts.look();
-        const ImVec2 anchor(origin.x + size.x * 0.5f, origin.y + size.y * 0.5f);
-        const auto m = turn_matrix(look.turn, snap, live);
         const ImVec2 player = player_at(snap, live);
+        // The overlay puts the map's player where the game draws the player.
+        ImVec2 anchor(origin.x + size.x * 0.5f, origin.y + size.y * 0.5f);
+        if (overlay && live) {
+            const CameraSnapshot& cam = live->camera;
+            ImVec2 p;
+            if (cam.project(live->x, live->y, cam.ground_z, display.x, display.y, &p.x, &p.y)) {
+                anchor = p;
+            }
+        }
+        const auto m = turn_matrix(look.turn, snap, live);
         if (hovered && ImGui::GetIO().MouseWheel != 0.0f) {
             // Following zooms about the player; otherwise about the mouse.
             look.zoom *= ImGui::GetIO().MouseWheel < 0.0f ? 1.0f / 1.25f : 1.25f;
             view.zoom_at = ImVec2(ImGui::GetIO().MousePos.x - anchor.x,
                                   ImGui::GetIO().MousePos.y - anchor.y);
             mark_settings_dirty();
+        }
+        if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            view.follow = true;
         }
         if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
             const Xform at{anchor, view.cx, view.cy, view.zoom > 0.0f ? view.zoom : 1.0f, m};
@@ -1066,15 +1031,15 @@ void draw_window(const sim::FrameSnapshot& snap, sim::Sim& sim, MapOptions& opts
         draw_body(dl, snap, opts, look, terrain_of(walk), x, origin, end, player, cell_grid);
         if (hovered) {
             if (const MapPoi* poi = poi_under_mouse(snap, x); poi != nullptr) {
-                ImGui::SetTooltip("%s", poi_name(poi->kind));
+                ImGui::SetTooltip("%s", poi_label(*poi));
             }
         }
-    } else {
+    } else if (!overlay) {
         dl->AddRectFilled(origin, end, IM_COL32(12, 12, 14, 160));
         dl->AddText(ImVec2(origin.x + 8.0f, origin.y + 28.0f), IM_COL32(220, 220, 220, 230),
                     "walk grid unreadable");
     }
-    if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Right)) {
+    if (!overlay && active && ImGui::IsMouseDragging(ImGuiMouseButton_Right)) {
         ImVec2 pos = ImGui::GetWindowPos();
         pos.x += ImGui::GetIO().MouseDelta.x;
         pos.y += ImGui::GetIO().MouseDelta.y;
@@ -1082,41 +1047,56 @@ void draw_window(const sim::FrameSnapshot& snap, sim::Sim& sim, MapOptions& opts
     }
 
     if (opts.status) {
-        draw_status(dl, status_of(snap.explore, snap.pilot), ImVec2(origin.x, end.y - status_h),
-                    end);
+        draw_status(dl, status, status_min, status_max);
     }
-    if (ctrl && ImGui::IsWindowHovered()) {
-        const char* hint = "drag pan    right-drag move    wheel zoom    shift-click go";
-        const ImVec2 text(origin.x + 8.0f, end.y - status_h - 18.0f);
+    if (ctrl && hovered) {
+        const char* hint = overlay ? "drag pan    wheel zoom    double-click follow    shift-click go"
+                                   : "drag pan    right-drag move    wheel zoom    "
+                                     "double-click follow    shift-click go";
+        const ImVec2 text(origin.x + 8.0f, overlay ? status_max.y + 6.0f : origin.y + 6.0f);
         const ImVec2 ts = ImGui::CalcTextSize(hint);
         dl->AddRectFilled(ImVec2(text.x - 4.0f, text.y - 1.0f),
                           ImVec2(text.x + ts.x + 4.0f, text.y + ts.y + 1.0f),
                           IM_COL32(8, 8, 10, 170));
         dl->AddText(text, IM_COL32(235, 235, 235, 230), hint);
     }
-    // The menu shows while Ctrl is held (and while it is open).
-    if (ctrl || ImGui::IsPopupOpen("map_options")) {
-        draw_menu(walk ? walk.get() : nullptr, snap, view, opts);
-    }
     ImGui::End();
 }
 
 }  // namespace
 
-bool map_options(MapOptions& o) {
-    bool changed = false;
-    ImGui::PushItemWidth(ImGui::GetFontSize() * 12.0f);
+bool map_tab(const sim::FrameSnapshot& snap, View& view) {
+    MapOptions& o = view.map_opts;
+    bool changed = ImGui::Checkbox("show (F11)", &view.map);
+    ImGui::SameLine();
     int layout = static_cast<int>(o.layout);
     changed |= ImGui::RadioButton("window", &layout, static_cast<int>(MapLayout::Window));
-    tooltip("A window to place: hold Ctrl to pan, zoom, move it and open its menu.");
+    tooltip("A window to place: hold Ctrl to pan, zoom, move it, and Ctrl+Shift+click "
+            "to send auto-play there.");
     ImGui::SameLine();
     changed |= ImGui::RadioButton("overlay", &layout, static_cast<int>(MapLayout::Overlay));
     tooltip("The whole screen about the player, under the other windows and "
-            "click-through, like the game's own map. Shift+F11 switches.");
+            "click-through unless Ctrl is held, like the game's own map. Shift+F11 "
+            "switches.");
     o.layout = static_cast<MapLayout>(layout);
 
+    const auto* walk = snap.activity.walk.get();
+    MapView& nav = g_views[layout];
+    if (ImGui::Button("fit the area") && walk != nullptr) {
+        nav.follow = false;
+        nav.zoom_at = {};
+        o.look().zoom = 1.0f;
+        nav.cx = static_cast<float>(walk->width) * 0.5f;
+        nav.cy = static_cast<float>(walk->height) * 0.5f;
+        changed = true;
+    }
+    ImGui::SameLine();
+    ImGui::Checkbox("follow the player", &nav.follow);
+    tooltip("Panning stops following; Ctrl+double-click on the map follows again.");
+
+    ImGui::PushItemWidth(ImGui::GetFontSize() * 12.0f);
     MapLook& look = o.look();
-    ImGui::TextDisabled("as the %s:", o.layout == MapLayout::Window ? "window" : "overlay");
+    ImGui::SeparatorText(o.layout == MapLayout::Window ? "As the window" : "As the overlay");
     int turn = static_cast<int>(look.turn);
     if (ImGui::Combo("up", &turn, "north\0turns with the camera\0as the game draws it\0")) {
         look.turn = static_cast<MapTurn>(turn);
@@ -1134,7 +1114,7 @@ bool map_options(MapOptions& o) {
     changed |= percent_slider("walls", &look.outline, {0.0f, 1.0f}, "%.0f%%");
     tooltip("The outline of walkable ground. 0 leaves it out.");
 
-    ImGui::TextDisabled("both layouts:");
+    ImGui::SeparatorText("Both layouts");
     float rgb[3] = {static_cast<float>((o.outline_rgb >> 16) & 0xFF) / 255.0f,
                     static_cast<float>((o.outline_rgb >> 8) & 0xFF) / 255.0f,
                     static_cast<float>(o.outline_rgb & 0xFF) / 255.0f};
@@ -1158,8 +1138,14 @@ bool map_options(MapOptions& o) {
         }
     };
     box("monsters", &o.monsters, "Filled awake, hollow asleep (as last seen).", false);
-    box("POIs", &o.pois, "Exits, chests, shrines, league mechanics, doors.", true);
-    box("POI names", &o.labels, "Beside every POI that is not a plain chest.", false);
+    box("POIs", &o.pois,
+        "Everything the game's minimap has an icon for (exits, waypoints, NPCs, "
+        "quest objects, league mechanics, ...), chests, bosses, doors.",
+        true);
+    box("POI names", &o.labels,
+        "Beside every POI that is not a plain chest; league mechanics by their "
+        "minimap icon.",
+        false);
     box("route", &o.route, "Auto-play's tour, the path ahead, and where it is sent.", true);
     box("auto-play", &o.autoplay,
         "Where it aims, its focus, tracked monsters, loot and chests on offer, "
@@ -1171,16 +1157,27 @@ bool map_options(MapOptions& o) {
     box("ranges", &o.ranges, "How far the client knows of and wakes entities.", true);
     box("status line", &o.status, "Auto-play's state and progress.", false);
     box("window frame", &o.border, "", true);
+
+    if (walk != nullptr) {
+        ImGui::TextDisabled("%d×%d tiles · %zu pois · %zu monsters", walk->tile_cols,
+                            walk->tile_rows, snap.activity.pois.size(),
+                            snap.activity.monsters.size());
+    }
+    for (std::size_t i = 0; i < kMapPoiKinds; ++i) {
+        const auto kind = static_cast<MapPoiKind>(i);
+        if (i % 6 != 0) {
+            ImGui::SameLine();
+        }
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(poi_color(kind)), "%s",
+                           poi_name(kind));
+    }
+    ImGui::TextDisabled("F11 map · Shift+F11 layout · Ctrl on the map to pan and zoom");
     return changed;
 }
 
 void draw_map(const sim::FrameSnapshot& snap, sim::Sim& sim, View& view,
               const std::optional<sim::Sim::LiveView>& live) {
-    if (view.map_opts.layout == MapLayout::Overlay) {
-        draw_overlay(snap, view.map_opts, view.cell_grid, live);
-    } else {
-        draw_window(snap, sim, view.map_opts, view.cell_grid, live);
-    }
+    draw_map_window(snap, sim, view.map_opts, view.cell_grid, live);
 }
 
 }  // namespace poe::ui

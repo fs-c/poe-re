@@ -109,27 +109,34 @@ struct WalkMap {
     }
 };
 
+// What a POI is. Everything with an icon on the game's minimap is one (its
+// MinimapIcon names the kind); besides, every chest (Metadata/Chests/, most
+// without an icon) and bosses.
 enum class MapPoiKind : std::uint8_t {
-    Exit = 0,
+    Exit = 0,  // area transitions, portals, side areas
+    Waypoint,
     Strongbox,
     Shrine,
     Stash,
     Boss,
-    League,  // Essence, Breach, Harvest, Ritual, ...
+    // Every other minimap icon: league mechanics, crafting benches, ... (named
+    // by the icon, MapPoi::icon).
+    League,
     // Any openable container that is no special mechanic: chests, barrels,
     // crates, pots.
     Chest,
-    Deepwater,  // coral nests, cursed treasures, Brinerot chests
-    Heist,      // smuggler's caches
-    Essence,    // the Monolith: clicked three times
+    Heist,    // smuggler's caches
+    Essence,  // the Monolith: clicked three times
+    Npc,
+    Quest,  // quest objects and items, story glyphs
 };
 inline constexpr std::size_t kMapPoiKinds =
-    static_cast<std::size_t>(MapPoiKind::Essence) + 1;
+    static_cast<std::size_t>(MapPoiKind::Quest) + 1;
 
 // What auto-play can click open. The state of these POIs is read live.
 [[nodiscard]] constexpr bool activatable(MapPoiKind kind) {
     return kind == MapPoiKind::Strongbox || kind == MapPoiKind::Chest ||
-           kind == MapPoiKind::Deepwater || kind == MapPoiKind::Heist ||
+           kind == MapPoiKind::Heist ||
            kind == MapPoiKind::Essence || kind == MapPoiKind::Shrine;
 }
 
@@ -143,6 +150,8 @@ inline constexpr std::size_t kMapPoiKinds =
     switch (kind) {
         case MapPoiKind::Exit:
             return "exit";
+        case MapPoiKind::Waypoint:
+            return "waypoint";
         case MapPoiKind::Strongbox:
             return "strongbox";
         case MapPoiKind::Shrine:
@@ -155,12 +164,14 @@ inline constexpr std::size_t kMapPoiKinds =
             return "league";
         case MapPoiKind::Chest:
             return "chest";
-        case MapPoiKind::Deepwater:
-            return "deepwater chest";
         case MapPoiKind::Heist:
             return "heist cache";
         case MapPoiKind::Essence:
             return "essence";
+        case MapPoiKind::Npc:
+            return "NPC";
+        case MapPoiKind::Quest:
+            return "quest";
     }
     return "poi";
 }
@@ -169,6 +180,8 @@ struct MapPoi {
     std::int32_t id = 0;
     GridPoint at{};
     MapPoiKind kind = MapPoiKind::Exit;
+    // Its MinimapIcons.dat id (e.g. "AuguryEncounter"), empty when it has none.
+    std::string icon;
     // Activatable kinds, as of the last pass: the client lets you click it, it
     // has been opened, an encounter holds it shut (see kChestEncounter), and
     // for an essence how many clicks it has had (kTransitionableState).

@@ -39,6 +39,7 @@ enum class Component : std::uint8_t {
     TriggerableBlockage,
     Chest,
     Transitionable,
+    MinimapIcon,
     Count
 };
 
@@ -55,6 +56,7 @@ inline constexpr std::array<std::string_view,
         "Animated",       "Targetable",
         "WorldItem",       "TriggerableBlockage",
         "Chest",          "Transitionable",
+        "MinimapIcon",
 };
 
 std::optional<GameObjectHandle> read_handle(const Game& game,

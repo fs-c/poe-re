@@ -27,6 +27,7 @@ tools/deploy.sh pull           # the event log and layouts back into the repo
 
 `poe-load` runs on the guest desktop; starting another one replaces it (the
 old one unloads the DLL first). F9 starts auto-play, F10 shows the panel, F11
-the map, Shift+F11 switches it between a window (hold Ctrl to pan, zoom and open
-its menu) and a full-screen overlay about the player, like the game's own map
-(options in the panel's Settings tab). Settings are saved in `%APPDATA%\poe-re\imgui.ini`.
+the map, Shift+F11 switches it between a window and a full-screen overlay about
+the player, like the game's own map. Either way it is click-through unless Ctrl
+is held: then drag pans, the wheel zooms, double-click follows the player again
+and Shift+click sends auto-play there (options in the panel's Map tab). Settings are saved in `%APPDATA%\poe-re\imgui.ini`.
