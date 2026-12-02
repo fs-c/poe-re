@@ -194,7 +194,7 @@ void Observer::tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_p
         auto e = log.event("poi");
         e.add("what", fresh ? "appear" : "changed").add("id", poi.id);
         e.add("kind", poi_name(poi.kind)).add("icon", poi.icon).add("pos", poi.at);
-        e.add("targetable", poi.targetable).add("opened", poi.opened);
+        e.add("hidden", poi.hidden).add("targetable", poi.targetable).add("opened", poi.opened);
         e.add("encounter", poi.encounter).add("progress", static_cast<std::int32_t>(poi.progress));
         log.write(std::move(e));
     }

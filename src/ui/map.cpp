@@ -27,6 +27,8 @@ ImU32 poi_color(MapPoiKind kind) {
     switch (kind) {
         case MapPoiKind::Exit:
             return IM_COL32(220, 80, 220, 255);
+        case MapPoiKind::Portal:
+            return IM_COL32(160, 120, 255, 255);
         case MapPoiKind::Waypoint:
             return IM_COL32(90, 200, 255, 255);
         case MapPoiKind::Strongbox:
@@ -49,6 +51,8 @@ ImU32 poi_color(MapPoiKind kind) {
             return IM_COL32(240, 240, 160, 255);
         case MapPoiKind::Quest:
             return IM_COL32(120, 230, 90, 255);
+        case MapPoiKind::Lore:
+            return IM_COL32(170, 215, 215, 255);
     }
     return IM_COL32(120, 170, 255, 255);
 }
@@ -866,17 +870,24 @@ void draw_body(ImDrawList* dl, const sim::FrameSnapshot& snap, const MapOptions&
             const bool boss = poi.kind == MapPoiKind::Boss;
             const float r = boss ? (std::max)(mark * 1.35f, 3.5f) : (std::max)(mark, 2.5f);
             const ImVec2 p = x.centre(poi.at);
-            // An opened chest or finished essence is spent.
+            // An opened chest or finished essence is spent; a hidden one is
+            // known but not there yet: a faint ring.
             const bool spent = activatable(poi.kind) && (poi.opened || !poi.targetable);
-            dl->AddCircleFilled(p, r, spent ? IM_COL32(110, 110, 110, 160) : poi_color(poi.kind));
+            const ImU32 color = poi.hidden ? (poi_color(poi.kind) & 0x00FFFFFF) | 0x80000000
+                                           : poi_color(poi.kind);
+            if (poi.hidden) {
+                dl->AddCircle(p, r, color, 16, 1.5f);
+            } else {
+                dl->AddCircleFilled(p, r, spent ? IM_COL32(110, 110, 110, 160) : color);
+            }
             if (boss) {
-                dl->AddCircle(p, r + 1.5f, poi_color(poi.kind), 16, 1.5f);
+                dl->AddCircle(p, r + 1.5f, color, 16, 1.5f);
             }
             if (opts.labels && poi.kind != MapPoiKind::Chest && !spent) {
                 const char* name = poi_label(poi);
                 const ImVec2 at(p.x + r + 3.0f, p.y - ImGui::GetTextLineHeight() * 0.5f);
                 dl->AddText(ImVec2(at.x + 1.0f, at.y + 1.0f), IM_COL32(0, 0, 0, 200), name);
-                dl->AddText(at, poi_color(poi.kind), name);
+                dl->AddText(at, color, name);
             }
         }
     }
@@ -1031,7 +1042,8 @@ void draw_map_window(const sim::FrameSnapshot& snap, sim::Sim& sim, MapOptions& 
         draw_body(dl, snap, opts, look, terrain_of(walk), x, origin, end, player, cell_grid);
         if (hovered) {
             if (const MapPoi* poi = poi_under_mouse(snap, x); poi != nullptr) {
-                ImGui::SetTooltip("%s", poi_label(*poi));
+                ImGui::SetTooltip("%s%s", poi_label(*poi),
+                                  poi->hidden ? " (not shown by the game yet)" : "");
             }
         }
     } else if (!overlay) {
@@ -1139,8 +1151,9 @@ bool map_tab(const sim::FrameSnapshot& snap, View& view) {
     };
     box("monsters", &o.monsters, "Filled awake, hollow asleep (as last seen).", false);
     box("POIs", &o.pois,
-        "Everything the game's minimap has an icon for (exits, waypoints, NPCs, "
-        "quest objects, league mechanics, ...), chests, bosses, doors.",
+        "Everything the game's minimap has an icon for (exits, portals, waypoints, "
+        "NPCs, quest objects, lore, league mechanics, ...), chests, bosses, doors. "
+        "A faint ring: the game knows of it but does not show it yet.",
         true);
     box("POI names", &o.labels,
         "Beside every POI that is not a plain chest; league mechanics by their "

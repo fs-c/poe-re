@@ -113,7 +113,8 @@ struct WalkMap {
 // MinimapIcon names the kind); besides, every chest (Metadata/Chests/, most
 // without an icon) and bosses.
 enum class MapPoiKind : std::uint8_t {
-    Exit = 0,  // area transitions, portals, side areas
+    Exit = 0,  // area transitions, side areas
+    Portal,    // portals: town portals, trial return portals, ...
     Waypoint,
     Strongbox,
     Shrine,
@@ -128,10 +129,11 @@ enum class MapPoiKind : std::uint8_t {
     Heist,    // smuggler's caches
     Essence,  // the Monolith: clicked three times
     Npc,
-    Quest,  // quest objects and items, story glyphs
+    Quest,  // quest objects and items
+    Lore,   // story glyphs, plaques: clicked, they read out lore
 };
 inline constexpr std::size_t kMapPoiKinds =
-    static_cast<std::size_t>(MapPoiKind::Quest) + 1;
+    static_cast<std::size_t>(MapPoiKind::Lore) + 1;
 
 // What auto-play can click open. The state of these POIs is read live.
 [[nodiscard]] constexpr bool activatable(MapPoiKind kind) {
@@ -150,6 +152,8 @@ inline constexpr std::size_t kMapPoiKinds =
     switch (kind) {
         case MapPoiKind::Exit:
             return "exit";
+        case MapPoiKind::Portal:
+            return "portal";
         case MapPoiKind::Waypoint:
             return "waypoint";
         case MapPoiKind::Strongbox:
@@ -172,6 +176,8 @@ inline constexpr std::size_t kMapPoiKinds =
             return "NPC";
         case MapPoiKind::Quest:
             return "quest";
+        case MapPoiKind::Lore:
+            return "lore";
     }
     return "poi";
 }
@@ -182,6 +188,10 @@ struct MapPoi {
     MapPoiKind kind = MapPoiKind::Exit;
     // Its MinimapIcons.dat id (e.g. "AuguryEncounter"), empty when it has none.
     std::string icon;
+    // Its minimap icon is hidden: the game knows of it but does not show it
+    // yet (a portal that opens once the area is done). As of the last pass
+    // that read it.
+    bool hidden = false;
     // Activatable kinds, as of the last pass: the client lets you click it, it
     // has been opened, an encounter holds it shut (see kChestEncounter), and
     // for an essence how many clicks it has had (kTransitionableState).
@@ -193,7 +203,7 @@ struct MapPoi {
     // The state a click can change, to tell whether one took.
     [[nodiscard]] unsigned state() const {
         return (targetable ? 1u : 0u) | (opened ? 2u : 0u) | (encounter ? 4u : 0u) |
-               (static_cast<unsigned>(progress) << 3);
+               (hidden ? 8u : 0u) | (static_cast<unsigned>(progress) << 4);
     }
 };
 
@@ -297,9 +307,10 @@ class ActivityTracker {
     // its components cannot be read.
     const Kind* classify(const Game& game, std::uintptr_t entity, std::int32_t id,
                          GridPoint at);
-    // Reads the state of the activatable POIs: all on a map pass, else the
-    // ones within kAwakeRange.
-    void refresh_clickables(const Game& game, bool map_pass);
+    // Reads the state of the POIs (whether hidden; for the activatable ones
+    // also what a click changes): all on a map pass, else the ones within
+    // kAwakeRange.
+    void refresh_pois(const Game& game, bool map_pass);
     // Learns the door on first sight; else just whether it is closed. False
     // when it cannot be read.
     bool read_door(const Game& game, std::int32_t id, GridPoint at,

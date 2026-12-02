@@ -75,10 +75,11 @@ std::optional<MapPoiKind> classify_path(std::wstring_view path) {
 }
 
 // A MinimapIcons.dat id as a POI; nullopt for the icons of players, allies,
-// loot filter marks and map arrows. Any icon not named here is League.
+// loot filter marks and map arrows, and for an id that could not be read. Any
+// other icon not named here is League.
 std::optional<MapPoiKind> classify_icon(std::string_view icon) {
     using K = MapPoiKind;
-    if (icon.starts_with("LootFilter") || icon.ends_with("MapArrowL") ||
+    if (icon.empty() || icon.starts_with("LootFilter") || icon.ends_with("MapArrowL") ||
         icon.ends_with("MapArrowR") || icon == "PCMapArrow") {
         return std::nullopt;
     }
@@ -86,7 +87,7 @@ std::optional<MapPoiKind> classify_icon(std::string_view icon) {
         {"MyPlayer", std::nullopt},  {"PartyMember", std::nullopt},
         {"PartyLeader", std::nullopt}, {"OtherPlayer", std::nullopt},
         {"MissionAlly", std::nullopt}, {"Entrance", K::Exit},
-        {"EntrancePortal", K::Exit},  {"Portal", K::Exit},
+        {"EntrancePortal", K::Portal}, {"Portal", K::Portal},
         {"VaalSideArea", K::Exit},    {"Labyrinth", K::Exit},
         {"Waypoint", K::Waypoint},    {"YellowWaypoint", K::Waypoint},
         {"DelveWaypoint", K::Waypoint}, {"Shrine", K::Shrine},
@@ -94,7 +95,7 @@ std::optional<MapPoiKind> classify_icon(std::string_view icon) {
         {"Strongbox", K::Strongbox},  {"Essence", K::Essence},
         {"HeistSumgglersCache", K::Heist}, {"NPC", K::Npc},
         {"QuestObject", K::Quest},    {"QuestItem", K::Quest},
-        {"StoryGlyph", K::Quest},
+        {"StoryGlyph", K::Lore},
     };
     for (const auto& [name, kind] : kIcons) {
         if (icon == name) {
@@ -107,8 +108,10 @@ std::optional<MapPoiKind> classify_icon(std::string_view icon) {
 // The MinimapIcons.dat id of the icon, empty when it cannot be read.
 std::string icon_id(const Game& game, std::uintptr_t minimap_icon) {
     const auto row = game.read<std::uintptr_t>(minimap_icon + off::kMinimapIconRow);
-    const auto id = row && plausible_ptr(*row) ? game.read<std::uintptr_t>(*row) : std::nullopt;
-    return id && plausible_ptr(*id) ? game.read_dat_string(*id) : std::string{};
+    // A MinimapIcons.dat row is 4-aligned at best, its id string 2-aligned:
+    // neither is a plausible_ptr.
+    const auto id = row && *row != 0 ? game.read<std::uintptr_t>(*row) : std::nullopt;
+    return id && *id != 0 ? game.read_dat_string(*id) : std::string{};
 }
 
 std::uintptr_t location(const Game& game, std::uintptr_t entity) {
@@ -479,8 +482,8 @@ bool ActivityTracker::scan(const Game& game, const GameObjectHandle& player,
     for (const auto& [id, door] : doors_) {
         snap.doors.push_back(door);
     }
-    // The POIs, the activatable ones with their state as of this pass.
-    refresh_clickables(game, map_pass);
+    // The POIs, with their state as of this pass.
+    refresh_pois(game, map_pass);
     snap.pois.clear();
     for (const auto& [id, poi] : pois_) {
         snap.pois.push_back(poi);
@@ -488,18 +491,22 @@ bool ActivityTracker::scan(const Game& game, const GameObjectHandle& player,
     return true;
 }
 
-void ActivityTracker::refresh_clickables(const Game& game, bool map_pass) {
+void ActivityTracker::refresh_pois(const Game& game, bool map_pass) {
     for (auto it = pois_.begin(); it != pois_.end();) {
         auto& [id, poi] = *it;
-        if (!activatable(poi.kind) ||
-            (!map_pass && square_dist(poi.at, snap_.pos) > kAwakeRange)) {
+        if (!map_pass && square_dist(poi.at, snap_.pos) > kAwakeRange) {
             ++it;
             continue;
         }
         const auto kind = kinds_.find(id);
         // The entity is gone (broken, freed): the slot names another one by
-        // now. It is learned again if it is still in the lists.
+        // now. An activatable POI is learned again if it is still in the
+        // lists; the others are remembered as last read.
         if (kind == kinds_.end() || entity_id(game, kind->second.address) != id) {
+            if (!activatable(poi.kind)) {
+                ++it;
+                continue;
+            }
             if (kind != kinds_.end()) {
                 kinds_.erase(kind);
             }
@@ -515,6 +522,12 @@ void ActivityTracker::refresh_clickables(const Game& game, bool map_pass) {
             const auto base = comps.get(type);
             return base != 0 ? game.read<std::uint8_t>(base + offset) : std::nullopt;
         };
+        if (const auto hidden = read_u8(Component::MinimapIcon, off::kMinimapIconHidden)) {
+            poi.hidden = *hidden != 0;
+        }
+        if (!activatable(poi.kind)) {
+            continue;
+        }
         const auto on = read_u8(Component::Targetable, off::kTargetableIsTargetable);
         if (!on) {
             continue;

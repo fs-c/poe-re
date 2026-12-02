@@ -334,9 +334,14 @@ inline constexpr std::uint32_t kChestEncounter = 0x169;
 inline constexpr std::uint32_t kTransitionableState = 0x120;
 
 // MinimapIcon, on everything the game's minimap shows an icon for: +0x20 is
-// its MinimapIcons.dat row (4-aligned, not 8), whose first field is the id string ("Waypoint",
-// "Entrance", "AuguryEncounter", ...). Confirmed live.
+// its MinimapIcons.dat row (4-aligned, not 8), whose first field is the id
+// string (2-aligned: "Waypoint", "Entrance", "AuguryEncounter", ...).
+// Confirmed live. +0x3C u8 is 1 while the icon is hidden: set from the
+// entity type (MinimapIcon_Create, 0x1e89020), then by the server
+// (MinimapIcon_ReadNet, 0x1e8a000); seen live on a trial's return portal
+// before the trial is done.
 inline constexpr std::uint32_t kMinimapIconRow = 0x20;
+inline constexpr std::uint32_t kMinimapIconHidden = 0x3C;
 
 // Targetable live component (GameObjectHandle_GetTargetableComponent
 // 0x140141dc0, same thunk as GetLife). Targetable_Dump (0x14161f7f0):
