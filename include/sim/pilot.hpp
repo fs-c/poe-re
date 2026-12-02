@@ -25,7 +25,6 @@ enum class PilotHold {
     None,
     Manual,  // the player is in control
     Paused,  // the game is paused (escape menu)
-    Watch,   // the player plays on their own: decide, but do nothing
 };
 
 struct PilotSnapshot {

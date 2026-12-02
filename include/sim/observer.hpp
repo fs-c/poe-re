@@ -1,0 +1,72 @@
+#pragma once
+
+#include "game/event_log.hpp"
+#include "sim/snapshot.hpp"
+
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+
+namespace poe::sim {
+
+// Input that reached the game window: the player's own (auto-play's moves and
+// clicks go through the game, not the window).
+struct InputEvent {
+    enum class Kind : std::uint8_t { Key, KeyUp, Down, Up, Move, Wheel };
+    Kind kind = Kind::Key;
+    // A virtual key, a mouse button (1 left, 2 right, 3 middle, 4+ side), or
+    // the wheel's notches.
+    int code = 0;
+    // Client pixels; mouse only.
+    int x = 0;
+    int y = 0;
+    // The overlay took it.
+    bool ui = false;
+};
+
+// An "input" event. Window thread.
+void log_input(EventLog& log, const InputEvent& e);
+
+// Writes to the event log what each tick's snapshot shows changing:
+//   player    the player's cell, at most every kMoveEvery
+//   vitals    life, mana and energy shield, when one crosses a 5% step of its
+//             max or a max changes
+//   action    the action the player is doing (its SkillId), and whether it
+//             is a skill being used
+//   buff      a buff gained or lost by the player
+//   item      a ground item first read, or gone (as the tracker sees them:
+//             with its name and rarity)
+//   poi       a POI found or its state changed (opened, an encounter, ...)
+//   door      a door found, opened or closed
+//   walk      the area's walk grid, once per area, as a side file
+//             walk-<hash>.bin (poe_mem.py export-layout's packing)
+//   autoplay  auto-play started or stopped, and the Pilot's mode changing
+class Observer {
+   public:
+    static constexpr auto kMoveEvery = std::chrono::milliseconds(100);
+
+    void tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_point now,
+              EventLog& log);
+
+   private:
+    void reset(int area);
+
+    int area_ = -1;
+    GridPoint pos_{-1, -1};
+    std::chrono::steady_clock::time_point moved_at_{};
+    // Life, mana, ES: current in 5% steps of max, and max.
+    std::array<int, 6> vitals_{};
+    std::int16_t skill_ = 0;
+    bool using_ = false;
+    std::unordered_map<std::string, int> buffs_;
+    std::unordered_map<std::int32_t, GroundItem> items_;
+    std::unordered_map<std::int32_t, unsigned> pois_;
+    std::unordered_map<std::int32_t, bool> doors_;
+    bool walk_written_ = false;
+    bool running_ = false;
+    PilotMode mode_ = PilotMode::Off;
+};
+
+}  // namespace poe::sim

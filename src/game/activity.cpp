@@ -102,24 +102,6 @@ std::uintptr_t location(const Game& game, std::uintptr_t entity) {
     return loc && plausible_ptr(*loc) ? *loc : 0;
 }
 
-// The entity's cell; empty when unset (not placed yet).
-std::optional<GridPoint> read_cell(const Game& game, std::uintptr_t entity) {
-    constexpr auto kUnset = static_cast<std::int32_t>(0x80000000u);
-    const auto flags = game.read<std::uint8_t>(entity + off::kGameObjectFlags);
-    const auto loc = location(game, entity);
-    const auto cell = flags && (*flags & 1) == 0 && loc != 0
-                          ? game.read<GridPoint>(loc + off::kLocationGridX)
-                          : std::nullopt;
-    if (!cell || cell->x == kUnset || cell->y == kUnset) {
-        return std::nullopt;
-    }
-    return cell;
-}
-
-std::int32_t entity_id(const Game& game, std::uintptr_t entity) {
-    return game.read<std::int32_t>(entity + off::kGameObjectId).value_or(0);
-}
-
 std::optional<std::uint16_t> alliance(const Game& game, std::uintptr_t entity) {
     const auto loc = location(game, entity);
     return loc != 0 ? game.read<std::uint16_t>(loc + off::kLocationAlliance)
@@ -153,13 +135,6 @@ std::uint8_t rarity_at(const Game& game, std::uintptr_t omp) {
     return rarity && *rarity >= kRarityNormal && *rarity <= kRarityUnique
                ? static_cast<std::uint8_t>(*rarity)
                : kRarityNormal;
-}
-
-std::uintptr_t read_session_area(const Game& game, std::uintptr_t session) {
-    const auto area = session != 0
-                          ? game.read<std::uintptr_t>(session + session_area_offset())
-                          : std::nullopt;
-    return area && plausible_ptr(*area) ? *area : 0;
 }
 
 std::shared_ptr<WalkMap> read_walk_map(const Game& game, std::uintptr_t area,
@@ -220,6 +195,30 @@ void read_debuffs(const Game& game, const GameObjectHandle& handle, Monster& m) 
 }
 
 }  // namespace
+
+std::optional<GridPoint> read_cell(const Game& game, std::uintptr_t entity) {
+    constexpr auto kUnset = static_cast<std::int32_t>(0x80000000u);
+    const auto flags = game.read<std::uint8_t>(entity + off::kGameObjectFlags);
+    const auto loc = location(game, entity);
+    const auto cell = flags && (*flags & 1) == 0 && loc != 0
+                          ? game.read<GridPoint>(loc + off::kLocationGridX)
+                          : std::nullopt;
+    if (!cell || cell->x == kUnset || cell->y == kUnset) {
+        return std::nullopt;
+    }
+    return cell;
+}
+
+std::int32_t entity_id(const Game& game, std::uintptr_t entity) {
+    return game.read<std::int32_t>(entity + off::kGameObjectId).value_or(0);
+}
+
+std::uintptr_t read_session_area(const Game& game, std::uintptr_t session) {
+    const auto area = session != 0
+                          ? game.read<std::uintptr_t>(session + session_area_offset())
+                          : std::nullopt;
+    return area && plausible_ptr(*area) ? *area : 0;
+}
 
 void ActivityTracker::reset() {
     *this = ActivityTracker{};

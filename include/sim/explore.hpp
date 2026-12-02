@@ -131,11 +131,6 @@ class Explorer {
     // still is not being stuck.
     void hold() { stuck_since_ = {}; }
 
-    // The player walks on their own while the Pilot only watches: progress
-    // along the leg as they go, a new leg from wherever they have gone. Never
-    // stuck, never a detour.
-    void watch(GridPoint pos);
-
     // The rest of the leg from the player's place on it, as far as `reach`
     // cells of walking. Empty when there is no leg.
     [[nodiscard]] std::vector<GridPoint> ahead(float reach) const;

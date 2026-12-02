@@ -531,16 +531,7 @@ bool auto_play_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& s
         ImGui::TextDisabled("%s", explore.note.c_str());
     }
     auto& a = cfg.auto_play;
-    bool changed = ImGui::Checkbox("Record runs", &a.record);
-    tooltip("Writes every tick (position, health, action, the monsters, items and "
-            "chests around, your keys and clicks, every task scored, what was "
-            "chosen and the route, the debug log) to recordings/ beside the DLL, "
-            "for tools/trace.py. Without auto-play it watches you play: decides "
-            "what it would do, and does nothing. A few MB a minute.");
-    if (!snap.recording.empty()) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", snap.recording.c_str());
-    }
+    bool changed = false;
     if (ImGui::CollapsingHeader("Debug")) {
         auto_play_debug(snap);
     }
@@ -657,7 +648,7 @@ bool auto_play_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& s
 
 // ---- Settings -----------------------------------------------------------
 
-bool settings_tab(sim::Config& cfg, View& view) {
+bool settings_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, View& view) {
     bool changed = ImGui::Checkbox("Energy shield counts against mana",
                                    &cfg.es_counts_against_mana);
     tooltip("Your energy shield is spent against mana, not life: health is life "
@@ -676,6 +667,21 @@ bool settings_tab(sim::Config& cfg, View& view) {
     }
     tooltip("Flask and skill buffs are recast within N(0, this) of when they "
             "end, cut at three times it.");
+
+    ImGui::SeparatorText("Event log");
+    changed |= ImGui::Checkbox("Write the event log", &cfg.event_log);
+    tooltip("Everything observed (areas, every entity appearing and going, deaths, "
+            "the player's position, vitals, actions and buffs, items, chests, doors, "
+            "your keys and clicks, auto-play, the debug log) as JSON lines in "
+            "events/ beside the DLL, for tools/events.py.");
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
+    changed |= ImGui::SliderInt("Keep at most", &cfg.event_log_cap_mb,
+                                sim::kEventLogCap.min, sim::kEventLogCap.max, "%d MB",
+                                ImGuiSliderFlags_Logarithmic);
+    tooltip("The oldest files are deleted to stay under this.");
+    if (!snap.event_log.empty()) {
+        ImGui::TextDisabled("%s", snap.event_log.c_str());
+    }
 
     ImGui::SeparatorText("Overlay");
     bool view_changed = ImGui::Checkbox("Map (F11)", &view.map);
@@ -848,7 +854,7 @@ void draw_panel(const sim::FrameSnapshot& snap, sim::Sim& sim, View& view) {
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Settings")) {
-            changed |= settings_tab(cfg, view);
+            changed |= settings_tab(snap, cfg, view);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Debug")) {

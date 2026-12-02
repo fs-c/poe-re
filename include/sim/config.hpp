@@ -143,9 +143,6 @@ struct AutoPlayConfig {
     // how long it waits after the player's own input.
     int radius = 175;
     float manual_pause_s = 1.0f;
-    // Write the run down for tools/trace.py (Recorder): auto-play's or the
-    // player's own, with auto-play deciding on the side.
-    bool record = false;
     // ActiveSkills ids of the movement skills it uses; empty walks.
     std::string travel_id;
     std::string blink_id;
@@ -183,6 +180,8 @@ struct AutoPlayConfig {
 inline constexpr Limits<int> kNearRange{4, 80};
 inline constexpr Limits<float> kJitter{0.0f, 0.4f};
 inline constexpr Limits<float> kPauseThreshold{0.05f, 0.8f};
+// Megabytes the event log's directory may hold.
+inline constexpr Limits<int> kEventLogCap{64, 16384};
 
 struct Config {
     std::vector<FlaskRule> flasks;
@@ -203,6 +202,10 @@ struct Config {
     int near_range = 16;
     // Keep-up recasts land within N(0, jitter) seconds of the expiry.
     float jitter_s = 0.08f;
+    // Write everything observed to the event log (EventLog), keeping at most
+    // event_log_cap_mb of it.
+    bool event_log = true;
+    int event_log_cap_mb = 1024;
 };
 
 // Every value into its limits; rules without a key are dropped.

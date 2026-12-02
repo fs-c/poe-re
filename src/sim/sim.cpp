@@ -15,8 +15,8 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 constexpr std::size_t kMaxQueued = 8;
-// Input events held between two ticks.
-constexpr std::size_t kMaxInputs = 4096;
+// The mouse moving is logged at most this often.
+constexpr auto kInputMoveEvery = std::chrono::milliseconds(50);
 // A tick slower than this is logged (at most every kSlowLogEvery) with its
 // parts; the panel shows the slowest of the last kPeakHold.
 constexpr float kSlowTickMs = 4.0f;
@@ -48,7 +48,6 @@ void Sim::reset() {
     explorer_.reset();
     pilot_.reset();
     auto_play_ = false;
-    watched_ = false;
 }
 
 void Sim::publish(FrameSnapshot snap) {
@@ -92,14 +91,15 @@ void Sim::note_manual_input() {
     }
 }
 
-void Sim::note_input(InputEvent e) {
-    if (!recording_.load(std::memory_order_relaxed)) {
-        return;
+void Sim::note_input(const InputEvent& e) {
+    if (e.kind == InputEvent::Kind::Move) {
+        const auto now = Clock::now();
+        if (now - input_moved_ < kInputMoveEvery) {
+            return;
+        }
+        input_moved_ = now;
     }
-    std::lock_guard<std::mutex> lock(mu_);
-    if (inputs_.size() < kMaxInputs) {
-        inputs_.push_back(e);
-    }
+    log_input(events_, e);
 }
 
 void Sim::use_flask(int slot) {
@@ -171,15 +171,14 @@ void Sim::tick(const std::function<void()>& request_pause) {
     Config cfg;
     bool toggle = false;
     std::optional<GridPoint> go_to;
-    std::vector<InputEvent> inputs;
     {
         std::lock_guard<std::mutex> lock(mu_);
         cfg = cfg_;
         toggle = std::exchange(toggle_auto_play_, false);
         go_to = std::exchange(go_to_, std::nullopt);
-        inputs.swap(inputs_);
     }
-    recording_.store(cfg.auto_play.record, std::memory_order_relaxed);
+    events_.configure(cfg.event_log,
+                      static_cast<std::uint64_t>(cfg.event_log_cap_mb) << 20);
     if (player->life) {
         player->life->es_counts_against_mana = cfg.es_counts_against_mana;
     }
@@ -211,6 +210,8 @@ void Sim::tick(const std::function<void()>& request_pause) {
     const auto activity_from = Clock::now();
     snap.activity =
         activity_.update(game_, player->handle, player->session, cfg.near_range, now);
+    census_.tick(game_, read_session_area(game_, player->session), snap.activity.pos, now,
+                 events_);
     snap.times.activity = ms(activity_from, Clock::now());
     if (snap.buffs) {
         snap.flasks = read_flask_bar(game_, player->session, *snap.buffs);
@@ -253,21 +254,12 @@ void Sim::tick(const std::function<void()>& request_pause) {
     if (go_to) {
         auto_play_ = true;
         explorer_.go_to(*go_to);
+        auto e = events_.event("go_to");
+        e.add("pos", *go_to);
+        events_.write(std::move(e));
     }
-    // While recording without auto-play, the Explorer and the Pilot still run
-    // (the Pilot decides, does not act), so the recording has what auto-play
-    // would have done beside what the player did.
-    const bool watching = !auto_play_ && cfg.auto_play.record;
-    if (watching) {
-        // Once: it ends itself when the area is explored or has no floor.
-        if (!std::exchange(watched_, true)) {
-            explorer_.start();
-        }
-    } else {
-        watched_ = false;
-        if (!auto_play_ && explorer_.running()) {
-            explorer_.stop();
-        }
+    if (!auto_play_ && explorer_.running()) {
+        explorer_.stop();
     }
     float manual_left_s = 0.0f;
     if (const auto at = manual_at_.load(std::memory_order_relaxed);
@@ -285,8 +277,7 @@ void Sim::tick(const std::function<void()>& request_pause) {
     explorer_.update(cfg.auto_play.radius, snap.activity, pilot_.model(move), now);
     // The Explorer ends auto-play when the area is explored.
     auto_play_ = auto_play_ && explorer_.running();
-    const PilotHold hold = snap.paused          ? PilotHold::Paused
-                           : watching           ? PilotHold::Watch
+    const PilotHold hold = snap.paused            ? PilotHold::Paused
                            : manual_left_s > 0.0f ? PilotHold::Manual
                                                   : PilotHold::None;
     const auto pilot_from = Clock::now();
@@ -296,7 +287,8 @@ void Sim::tick(const std::function<void()>& request_pause) {
     snap.explore = explorer_.snapshot();
     snap.explore.running = auto_play_;
     snap.explore.manual_left_s = snap.paused ? 0.0f : manual_left_s;
-    recorder_.tick(cfg.auto_play, snap, now, inputs);
+    observer_.tick(snap, now, events_);
+    snap.event_log = events_.path();
     const auto done = Clock::now();
     auto& t = snap.times;
     t.player = ms(started, explore_from) - t.activity;

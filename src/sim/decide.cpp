@@ -63,8 +63,6 @@ const char* pilot_mode_name(PilotMode mode) {
             return "game paused";
         case PilotMode::Manual:
             return "manual control";
-        case PilotMode::Watching:
-            return "watching";
         case PilotMode::Waiting:
             return "waiting";
         case PilotMode::Leave:

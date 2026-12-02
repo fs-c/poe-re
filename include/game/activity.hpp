@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -304,5 +305,14 @@ class ActivityTracker {
     std::chrono::steady_clock::time_point next_map_{};
     std::chrono::steady_clock::time_point next_walk_{};
 };
+
+// An entity's cell (location cells); empty when unset (not placed yet).
+[[nodiscard]] std::optional<GridPoint> read_cell(const Game& game, std::uintptr_t entity);
+// GameObject id (kGameObjectId), 0 when unreadable. Seen live: ids from
+// 0xC0000000 up (as unsigned) are the client's own entities (scenery,
+// effects, projectiles), lower ones the server's.
+[[nodiscard]] std::int32_t entity_id(const Game& game, std::uintptr_t entity);
+// The session's Area*, 0 when there is none.
+[[nodiscard]] std::uintptr_t read_session_area(const Game& game, std::uintptr_t session);
 
 }  // namespace poe

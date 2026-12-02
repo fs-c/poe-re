@@ -21,7 +21,8 @@ tools/deploy.sh test           # build, run sim-test in the guest
 tools/deploy.sh                # build, unload the old overlay, load the new one
 tools/deploy.sh unload
 tools/deploy.sh mem roots      # tools/poe_mem.py against the live game
-tools/deploy.sh pull           # recordings and layouts back into the repo
+tools/deploy.sh events range   # tools/events.py over the event log in the guest
+tools/deploy.sh pull           # the event log and layouts back into the repo
 ```
 
 `poe-load` runs on the guest desktop; starting another one replaces it (the

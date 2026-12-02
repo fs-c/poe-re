@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace poe {
 
@@ -78,6 +79,11 @@ struct ComponentSet {
 };
 
 ComponentSet read_components(const Game& game, const GameObjectHandle& handle);
+
+// The type name of every component on the object (Positioned, Life, ...), in
+// the map's order; ones whose name cannot be read are left out.
+std::vector<std::string> read_component_names(const Game& game,
+                                              const GameObjectHandle& handle);
 
 // One component, 0 when the object has none.
 [[nodiscard]] inline std::uintptr_t component(const Game& game,

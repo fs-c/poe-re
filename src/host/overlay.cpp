@@ -1,5 +1,6 @@
 #include "host/overlay.hpp"
 
+#include "game/event_log.hpp"
 #include "game/log.hpp"
 #include "game/offsets.hpp"
 #include "sim/sim.hpp"
@@ -69,7 +70,10 @@ ResizeBuffersFn orig_resize[2]{};
 ResizeBuffers1Fn orig_resize1[2]{};
 
 poe::Game g_game;
-poe::sim::Sim g_sim{g_game};
+// Started and stopped with the overlay (its thread cannot be joined from
+// DllMain's static destructors).
+poe::EventLog g_events;
+poe::sim::Sim g_sim{g_game, g_events};
 poe::ui::View g_view;
 
 bool g_imgui = false;
@@ -299,13 +303,12 @@ bool is_manual_input(UINT msg, WPARAM wparam) {
     }
 }
 
-// The recording's view of a message: key presses (not their auto-repeats),
+// The event log's view of a message: key presses (not their auto-repeats),
 // mouse buttons, the mouse moving and the wheel.
 std::optional<sim::InputEvent> input_event(UINT msg, WPARAM wparam, LPARAM lparam,
                                            bool ui) {
     using Kind = sim::InputEvent::Kind;
     sim::InputEvent e;
-    e.at = std::chrono::steady_clock::now();
     e.ui = ui;
     switch (msg) {
         case WM_KEYDOWN:
@@ -339,7 +342,7 @@ std::optional<sim::InputEvent> input_event(UINT msg, WPARAM wparam, LPARAM lpara
             e.kind = Kind::Up;
             break;
         case WM_MOUSEWHEEL:
-            // Screen coordinates, which the recording has no use for.
+            // Screen coordinates, which the log has no use for.
             e.kind = Kind::Wheel;
             e.code = GET_WHEEL_DELTA_WPARAM(wparam) / WHEEL_DELTA;
             return e;
@@ -1352,6 +1355,7 @@ bool install_overlay() {
         dbg("game image unreadable");
         return false;
     }
+    g_events.start(poe::default_event_dir());
 
     if (!g_cs_ready) {
         InitializeCriticalSection(&g_gpu_cs);
@@ -1424,6 +1428,8 @@ void uninstall_overlay() {
     }
     orig_wndproc = nullptr;
     g_hwnd = nullptr;
+    // No tick or window message reaches the log any more.
+    g_events.stop();
 
     if (g_imgui) {
         if (g_api == Api::Dx12) {

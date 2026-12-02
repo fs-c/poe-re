@@ -63,6 +63,7 @@ set(POE_SIM_PURE_SOURCES
     src/sim/keep_up.cpp
     src/sim/loot.cpp
     src/sim/skill_auto.cpp
+    src/game/event_log.cpp
 )
 
 set(POE_INPROC_SOURCES
@@ -74,13 +75,14 @@ set(POE_INPROC_SOURCES
     src/game/flask.cpp
     src/game/item.cpp
     src/game/activity.cpp
+    src/game/census.cpp
     src/game/buffs.cpp
     src/game/skills.cpp
     src/game/actions.cpp
     ${POE_SIM_PURE_SOURCES}
     src/sim/mover.cpp
     src/sim/pilot.cpp
-    src/sim/recorder.cpp
+    src/sim/observer.cpp
     src/sim/sim.cpp
     src/ui/panel.cpp
     src/ui/map.cpp
@@ -108,6 +110,7 @@ set(POE_TEST_SOURCES
     tests/explore_plan_test.cpp
     tests/automation_test.cpp
     tests/decide_test.cpp
+    tests/event_log_test.cpp
 )
 add_executable(sim-test ${POE_TEST_SOURCES})
 poe_target(sim-test)

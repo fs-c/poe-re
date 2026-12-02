@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build on Linux, run in the Windows guest (`win-vm`). The guest mirrors the
 # repo at ~/poe-re (build/, tools/, include/game/offsets.hpp, layouts/), so
-# paths beside the DLL (build/recordings) and poe_mem.py's ROOT hold there too.
+# paths beside the DLL (build/events) and poe_mem.py's ROOT hold there too.
 #
 # Usage: tools/deploy.sh [COMMAND] [ARG...]
 #
@@ -12,7 +12,8 @@
 #   mem ARG...     run tools/poe_mem.py in the guest against the live game
 #   py SCRIPT [ARG...]  run a Python script in the guest with tools/ importable
 #                  (`from poe_mem import Poe`), for one-off probes
-#   pull           copy the guest's recordings and layouts back into the repo
+#   events ARG...  run tools/events.py in the guest, over the event log there
+#   pull           copy the guest's event log and layouts back into the repo
 #   exe [DIR]      copy the game's PathOfExileSteam.exe to DIR (default build/)
 #
 # CONFIG=Debug selects the debug build (default Release).
@@ -72,10 +73,11 @@ case "$cmd" in
     mem)    sync_tools; guest "$PY tools/poe_mem.py $*; exit \$LASTEXITCODE" ;;
     py)     sync_tools; win-vm cp "$1" "win:$GUEST_DIR/build/probe.py" >/dev/null; shift
             guest "\$env:PYTHONPATH='tools'; $PY build/probe.py $*; exit \$LASTEXITCODE" ;;
-    pull)   mkdir -p "$ROOT/build/recordings" "$ROOT/layouts"
-            win-vm cp -r "win:$GUEST_DIR/build/recordings/." "$ROOT/build/recordings/" || true
+    events) sync_tools; guest "uv run -q --python 3.13 tools/events.py $*; exit \$LASTEXITCODE" ;;
+    pull)   mkdir -p "$ROOT/build/events" "$ROOT/layouts"
+            win-vm cp -r "win:$GUEST_DIR/build/events/." "$ROOT/build/events/" || true
             win-vm cp -r "win:$GUEST_DIR/layouts/." "$ROOT/layouts/" || true ;;
     exe)    win-vm cp "win:$GAME_EXE" "${1:-$ROOT/build}/" ;;
-    -h|--help|help) sed -n '2,19p' "$0" ;;
+    -h|--help|help) sed -n '2,20p' "$0" ;;
     *)      echo "deploy: unknown command: $cmd (try --help)" >&2; exit 2 ;;
 esac

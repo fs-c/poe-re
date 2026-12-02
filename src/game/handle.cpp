@@ -7,7 +7,11 @@
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <mutex>
 #include <span>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace poe {
 namespace {
@@ -154,10 +158,11 @@ static_assert(sizeof(ComponentMapEntry) == off::kComponentMapEntrySize);
 static_assert(offsetof(ComponentMapEntry, key) == off::kComponentMapKey);
 static_assert(offsetof(ComponentMapEntry, slot) == off::kComponentMapSlot);
 
-ComponentSet read_components(const Game& game, const GameObjectHandle& handle) {
-    ComponentSet out{};
+// The entity's component map; its entry count, 0 when unreadable.
+static std::size_t read_component_entries(const Game& game, const GameObjectHandle& handle,
+                                   ComponentMapEntry (&entries)[kMaxComponentMapEntries]) {
     if (handle.address == 0 || handle.game_object == 0 || handle.slots == 0) {
-        return out;
+        return 0;
     }
     const auto begin = game.read<std::uintptr_t>(
         handle.game_object + off::kGameObjectComponentMap);
@@ -165,22 +170,27 @@ ComponentSet read_components(const Game& game, const GameObjectHandle& handle) {
         handle.game_object + off::kGameObjectComponentMapEnd);
     if (!begin || !end || !plausible_ptr(*begin) || !plausible_ptr(*end) ||
         *end < *begin) {
-        return out;
+        return 0;
     }
     const auto bytes = *end - *begin;
     const auto n = bytes / off::kComponentMapEntrySize;
     if (bytes % off::kComponentMapEntrySize != 0 || n == 0 ||
         n > kMaxComponentMapEntries) {
-        return out;
+        return 0;
     }
-    ComponentMapEntry entries[kMaxComponentMapEntries];
     if (!game.read(*begin, entries, static_cast<std::size_t>(n) * sizeof(entries[0]))) {
-        return out;
+        return 0;
     }
+    return static_cast<std::size_t>(n);
+}
 
+ComponentSet read_components(const Game& game, const GameObjectHandle& handle) {
+    ComponentSet out{};
+    ComponentMapEntry entries[kMaxComponentMapEntries];
+    const std::size_t n = read_component_entries(game, handle, entries);
     const auto& keys = g_learned.keys;
     for (std::size_t t = 0; t < keys.size(); ++t) {
-        for (std::uint64_t i = 0; i < n; ++i) {
+        for (std::size_t i = 0; i < n; ++i) {
             if (entries[i].key != keys[t] || entries[i].slot < 0) {
                 continue;
             }
@@ -189,6 +199,33 @@ ComponentSet read_components(const Game& game, const GameObjectHandle& handle) {
             out.ptr[t] = ptr.value_or(0);
             break;
         }
+    }
+    return out;
+}
+
+std::vector<std::string> read_component_names(const Game& game,
+                                              const GameObjectHandle& handle) {
+    // A key is the address of its type name's literal: the same for the life
+    // of the process.
+    static std::mutex mu;
+    static std::unordered_map<std::uintptr_t, std::string> names;
+    ComponentMapEntry entries[kMaxComponentMapEntries];
+    const std::size_t n = read_component_entries(game, handle, entries);
+    std::vector<std::string> out;
+    out.reserve(n);
+    std::lock_guard<std::mutex> lock(mu);
+    for (std::size_t i = 0; i < n; ++i) {
+        auto it = names.find(entries[i].key);
+        if (it == names.end()) {
+            auto name = game.pointer_in_image(entries[i].key)
+                            ? game.read_ascii(entries[i].key, 64)
+                            : std::nullopt;
+            if (!name) {
+                continue;
+            }
+            it = names.emplace(entries[i].key, std::move(*name)).first;
+        }
+        out.push_back(it->second);
     }
     return out;
 }

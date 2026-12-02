@@ -13,7 +13,7 @@ namespace poe {
 // DebugView Include filter: *[poe-re]*
 inline constexpr char kDbgTag[] = "[poe-re]";
 
-// Also handed every line (without the tag) while set: the auto-play Recorder.
+// Also handed every line (without the tag) while set: the event log.
 // Any thread.
 inline std::atomic<void (*)(const char* line)> g_dbg_sink{nullptr};
 

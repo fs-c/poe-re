@@ -216,9 +216,6 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
                                                           : Lock::Free;
     const GridPoint here = activity.pos;
     const GridPoint pos = travelling ? mover_.lands_at() : here;
-    if (hold == PilotHold::Watch) {
-        route.watch(here);
-    }
     refresh_fields(route, pos);
 
     World w{cfg, activity, *route.nav(), now, pos, around_, ahead_, s.model};
@@ -263,12 +260,6 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
         }
     }
     s.decision = arbiter_.choose(std::move(tasks), lock, now);
-    if (hold == PilotHold::Watch) {
-        // The route follows the player instead (Explorer::watch).
-        s.mode = PilotMode::Watching;
-        s.note = s.decision.why;
-        return s;
-    }
     if (s.decision.chosen < 0) {
         s.mode = PilotMode::Waiting;
         s.note = s.decision.why;

@@ -79,7 +79,6 @@ enum class PilotMode : std::uint8_t {
     Off,      // auto-play is not running
     Paused,   // the game is paused
     Manual,   // the player is in control
-    Watching,  // the player plays; it decides what it would do, and does not do it
     Waiting,// it cannot act yet (see the note)
     Leave,
     Attack,

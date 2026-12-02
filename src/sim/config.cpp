@@ -68,6 +68,7 @@ void sanitize(Config& cfg) {
     }
     clamp(cfg.min_mana, kMinMana);
     clamp(cfg.pause_threshold, kPauseThreshold);
+    clamp(cfg.event_log_cap_mb, kEventLogCap);
     clamp(cfg.near_range, kNearRange);
     clamp(cfg.jitter_s, kJitter);
 

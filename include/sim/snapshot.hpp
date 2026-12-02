@@ -23,7 +23,7 @@ struct TickTimes {
     float activity = 0.0f;  // monsters, items, POIs, doors, walk grid
     float explore = 0.0f;
     float pilot = 0.0f;
-    float publish = 0.0f;  // the route's snapshot and the recording
+    float publish = 0.0f;  // the route's snapshot and the event log
     float total = 0.0f;
     // The slowest total lately.
     float peak = 0.0f;
@@ -45,8 +45,8 @@ struct FrameSnapshot {
     std::vector<SkillStatus> skill_status;
     bool paused = false;
     std::string action_note;
-    // The auto-play recording being written (Recorder), empty when none.
-    std::string recording;
+    // The event log file being written, empty when none.
+    std::string event_log;
     TickTimes times;
 };
 

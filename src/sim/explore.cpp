@@ -458,22 +458,6 @@ std::pair<std::size_t, long long> Explorer::nearest_on_leg(GridPoint pos) const 
     return {nearest, nearest_d};
 }
 
-void Explorer::watch(GridPoint pos) {
-    if (!running_ || path_.empty()) {
-        return;
-    }
-    const auto [nearest, nearest_d] = nearest_on_leg(pos);
-    if (nearest_d > sq(kOffPath)) {
-        // Gone elsewhere: the leg is planned again from where they are.
-        drop_path();
-        return;
-    }
-    path_i_ = nearest;
-    if (dist_sq(pos, path_.back()) <= sq(kArrive)) {
-        leave_stop(StopState::Reached);
-    }
-}
-
 std::optional<GridPoint> Explorer::follow(GridPoint pos, int cap, bool carried,
                                           const DistanceField& around,
                                           Clock::time_point now) {
