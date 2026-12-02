@@ -79,6 +79,7 @@ set(POE_INPROC_SOURCES
     src/game/buffs.cpp
     src/game/skills.cpp
     src/game/actions.cpp
+    src/game/game_ui.cpp
     ${POE_SIM_PURE_SOURCES}
     src/sim/mover.cpp
     src/sim/pilot.cpp

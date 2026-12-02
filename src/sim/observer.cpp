@@ -70,6 +70,23 @@ void Observer::tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_p
     if (log.area() != area_) {
         reset(log.area());
     }
+    if (snap.game_ui) {
+        std::pair<bool, std::vector<std::string>> ui{snap.game_ui->state_above, {}};
+        for (const auto& panel : snap.game_ui->panels) {
+            const auto& e = panel.element;
+            char text[64];
+            std::snprintf(text, sizeof(text), "%d@%.0f,%.0f %.0fx%.0f", panel.index, e.x, e.y,
+                          e.w, e.h);
+            ui.second.emplace_back(text);
+        }
+        if (ui != ui_) {
+            ui_ = std::move(ui);
+            auto e = log.event("ui");
+            e.add("state", ui_.first).add("panels", ui_.second);
+            log.write(std::move(e));
+        }
+    }
+
     const auto& activity = snap.activity;
     if (!activity.valid) {
         return;

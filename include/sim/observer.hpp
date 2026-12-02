@@ -9,6 +9,8 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace poe::sim {
 
@@ -48,6 +50,9 @@ void log_input(EventLog& log, const InputEvent& e);
 //   walk      the area's walk grid, once per area, as a side file
 //             walk-<hash>.bin (poe_mem.py export-layout's packing)
 //   autoplay  auto-play started or stopped, and the Pilot's mode changing
+//   ui        the game's menus: a game state above the in-game one (the Esc
+//             menu, `state`) and the open panels, each as "<index under the
+//             UI root>@x,y wxh" (UI reference space, 1600 high)
 class Observer {
    public:
     static constexpr auto kMoveEvery = std::chrono::milliseconds(100);
@@ -73,6 +78,7 @@ class Observer {
     bool walk_written_ = false;
     bool running_ = false;
     PilotMode mode_ = PilotMode::Off;
+    std::pair<bool, std::vector<std::string>> ui_;  // state above, panels
 };
 
 }  // namespace poe::sim

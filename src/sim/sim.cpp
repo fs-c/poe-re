@@ -185,6 +185,7 @@ void Sim::tick(const std::function<void()>& request_pause) {
     snap.status = "in an instance";
     snap.player = player;
     snap.camera = read_camera(game_, player->the_game);
+    snap.game_ui = read_game_ui(game_, player->the_game, player->ingame_state);
     if (player->session != session_) {
         reset();
         session_ = player->session;

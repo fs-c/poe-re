@@ -134,6 +134,27 @@ inline constexpr std::uint32_t kTheGameTickStackCap = 0x38;
 inline constexpr std::uint32_t kTheGameStateReentrancy = 0x40;
 inline constexpr std::uint32_t kTheGameStateDirty = 0x48;
 inline constexpr std::uint32_t kGameStateVfuncOpen = 0x48;
+// UI elements (from EscapeMenuController_Open and its add-child, RVA 0x18FA740;
+// position and size seen live). +0xB8 points back at the element itself;
+// +0xC0/+0xC8 is the vector of children; +0x1E0 the parent; +0x1E8 the flags.
+// Position (relative to the parent) +0x144/+0x148 and size +0x268/+0x26C are
+// floats in a 2560x1600 reference space. Flags: 0x800 visible, 0x40000 a
+// panel (every side panel, the full-screen ones like the passive tree, the
+// centred dialogs; no HUD part). Both confirmed live (poe_mem.py ui-watch:
+// inventory, character, passive tree, stash, settings, events). 0x80000 is
+// set on the built Esc menu (RVA 0x18F5430 sets it).
+inline constexpr std::uint32_t kUiElementSelf = 0xB8;
+inline constexpr std::uint32_t kUiElementChildren = 0xC0;
+inline constexpr std::uint32_t kUiElementChildrenEnd = 0xC8;
+inline constexpr std::uint32_t kUiElementParent = 0x1E0;
+inline constexpr std::uint32_t kUiElementFlags = 0x1E8;
+inline constexpr std::uint32_t kUiElementPos = 0x144;
+inline constexpr std::uint32_t kUiElementSize = 0x268;
+inline constexpr std::uint32_t kUiFlagVisible = 0x800;
+inline constexpr std::uint32_t kUiFlagPanel = 0x40000;
+// InGameState+0x10C0: the root of the in-game UI (every HUD part and panel
+// below it; 199 children). +0xD48..+0xE98 point at particular ones.
+inline constexpr std::uint32_t kInGameStateUiRoot = 0x10C0;
 // EscapeMenuController_Open (RVA 0xCF2790) stores the built menu here.
 inline constexpr std::uint32_t kEscapeMenuWidget = 0xA20;
 // ClientInstanceSession pause refcount. Open/Close inc/dec; 0→1 sends opcode

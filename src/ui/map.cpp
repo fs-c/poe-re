@@ -1177,6 +1177,10 @@ bool map_tab(const sim::FrameSnapshot& snap, View& view) {
 
 void draw_map(const sim::FrameSnapshot& snap, sim::Sim& sim, View& view,
               const std::optional<sim::Sim::LiveView>& live) {
+    // Out of the way of the game's menus, and so not taking their clicks.
+    if (snap.game_ui && snap.game_ui->menu_open()) {
+        return;
+    }
     draw_map_window(snap, sim, view.map_opts, view.cell_grid, live);
 }
 

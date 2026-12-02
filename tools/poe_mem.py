@@ -75,6 +75,17 @@ BOUND_TABLE_SLOTS = OFF["kBoundSkillTableSlots"]
 BOUND_SLOT_SKILL = OFF["kBoundSkillSlotSkill"]
 BOUND_SLOTS = OFF["kBoundSkillSlots"]
 
+UI_SELF = OFF["kUiElementSelf"]
+UI_CHILDREN = OFF["kUiElementChildren"]
+UI_CHILDREN_END = OFF["kUiElementChildrenEnd"]
+UI_PARENT = OFF["kUiElementParent"]
+UI_FLAGS = OFF["kUiElementFlags"]
+UI_POS = OFF["kUiElementPos"]
+UI_SIZE = OFF["kUiElementSize"]
+INGAME_UI_ROOT = OFF["kInGameStateUiRoot"]
+THE_GAME_STACK_BEGIN = OFF["kTheGameStateStackBegin"]
+THE_GAME_STACK_END = OFF["kTheGameStateStackEnd"]
+
 PLAYER_HANDLE = OFF["kPlayerHandle"]
 HANDLE_OBJECT_REF = OFF["kHandleObjectRef"]
 HANDLE_SLOTS = OFF["kHandleComponentSlots"]
@@ -1299,6 +1310,96 @@ def cmd_dump(p: Poe, args) -> None:
         print(f"+{off:04x} {hexs:<48} {text}")
 
 
+def cmd_ui_watch(p: Poe, args) -> None:
+    """What the game's UI does as you open and close its menus: every element
+    of the in-game UI tree (to --depth below the root) whose flags change, the
+    game state stack's depth (the Esc menu is a state of its own), and the
+    pointer fields of the UI root's parent that point at elements (the one
+    under the mouse is among them). Start it, then at your own pace open and
+    close the inventory, passive tree, Esc menu, stash, ..., and hover over
+    game UI; each change is printed with the time."""
+    out = open(args.out, "w", encoding="utf-8") if args.out else None
+
+    def emit(text: str) -> None:
+        print(text, flush=True)
+        if out:
+            out.write(text + "\n")
+
+    def is_element(a: int) -> bool:
+        return a != 0 and a % 8 == 0 and p.ptr(a + UI_SELF) == a
+
+    def children(e: int) -> list[int]:
+        b, n = p.ptr(e + UI_CHILDREN), p.ptr(e + UI_CHILDREN_END)
+        if not b or n < b or (n - b) // 8 > 4096:
+            return []
+        raw = p.read(b, n - b) or b""
+        return [int.from_bytes(raw[i:i + 8], "little") for i in range(0, len(raw), 8)]
+
+    def tree() -> tuple[int, dict[int, tuple[str, int]]]:
+        """Root, and {element: (path of child indices, flags)}."""
+        root = p.ptr(p.ingame_state() + INGAME_UI_ROOT)
+        found: dict[int, tuple[str, int]] = {}
+        todo = [(root, "root", 0)]
+        while todo:
+            e, path, depth = todo.pop()
+            found[e] = (path, p.u32(e + UI_FLAGS) or 0)
+            if depth < args.depth:
+                todo += [(c, f"{path}/{i}", depth + 1) for i, c in enumerate(children(e))]
+        return root, found
+
+    def describe(e: int) -> str:
+        x, y = p.f32(e + UI_POS) or 0.0, p.f32(e + UI_POS + 4) or 0.0
+        w, h = p.f32(e + UI_SIZE) or 0.0, p.f32(e + UI_SIZE + 4) or 0.0
+        return f"{e:#x} at ({x:.0f},{y:.0f}) {w:.0f}x{h:.0f} kids {len(children(e))}"
+
+    def stack_depth() -> int:
+        tg = p.the_game()
+        return ((p.ptr(tg + THE_GAME_STACK_END) - p.ptr(tg + THE_GAME_STACK_BEGIN)) // 16)
+
+    def pointers(owner: int) -> dict[int, int]:
+        raw = p.read(owner, 0x800) or b""
+        out = {}
+        for off in range(0, len(raw), 8):
+            v = int.from_bytes(raw[off:off + 8], "little")
+            if is_element(v):
+                out[off] = v
+        return out
+
+    t0 = time.perf_counter()
+    root, known = tree()
+    ui_parent = p.ptr(root + UI_PARENT)
+    depth = stack_depth()
+    ptrs = pointers(ui_parent) if is_element(ui_parent) else {}
+    emit(f"watching {args.seconds:.0f}s: {len(known)} elements, state stack {depth}, "
+         f"root {root:#x}, its parent {ui_parent:#x} ({len(ptrs)} element fields)")
+    while (t := time.perf_counter() - t0) < args.seconds:
+        if (d := stack_depth()) != depth:
+            emit(f"{t:7.2f}s state stack {depth} -> {d}")
+            depth = d
+        new_root, now = tree()
+        if new_root != root:
+            emit(f"{t:7.2f}s new UI root {new_root:#x}")
+            root, known = new_root, now
+            continue
+        for e, (path, flags) in now.items():
+            old = known.get(e)
+            if old is None:
+                emit(f"{t:7.2f}s new {path} flags {flags:#010x} {describe(e)}")
+            elif old[1] != flags:
+                emit(f"{t:7.2f}s {path} flags {old[1]:#010x} -> {flags:#010x} "
+                     f"(+{flags & ~old[1]:#x} -{old[1] & ~flags:#x}) {describe(e)}")
+        known = now
+        if ptrs or is_element(ui_parent):
+            cur = pointers(ui_parent)
+            for off in sorted(set(cur) | set(ptrs)):
+                if cur.get(off) != ptrs.get(off):
+                    target = cur.get(off, 0)
+                    where = known[target][0] if target in known else "?"
+                    emit(f"{t:7.2f}s root parent +{off:#x} -> {target:#x} ({where})")
+            ptrs = cur
+        time.sleep(args.interval / 1000.0)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1358,6 +1459,12 @@ def main() -> None:
     d.add_argument("addr")
     d.add_argument("bytes", type=lambda v: int(v, 0), nargs="?", default=0x100)
     d.set_defaults(fn=cmd_dump)
+    u = sub.add_parser("ui-watch")
+    u.add_argument("seconds", type=float, nargs="?", default=120.0)
+    u.add_argument("--depth", type=int, default=2, help="levels below the UI root")
+    u.add_argument("--interval", type=float, default=50.0, help="ms between samples")
+    u.add_argument("--out", help="also write the output to this file")
+    u.set_defaults(fn=cmd_ui_watch)
     o = sub.add_parser("aobs")
     o.add_argument("--exe", default=EXE_PATH)
     o.set_defaults(fn=cmd_aobs, offline=True)

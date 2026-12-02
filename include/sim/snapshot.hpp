@@ -3,6 +3,7 @@
 #include "game/activity.hpp"
 #include "game/buffs.hpp"
 #include "game/flask.hpp"
+#include "game/game_ui.hpp"
 #include "game/player.hpp"
 #include "game/skills.hpp"
 #include "sim/explore.hpp"
@@ -34,6 +35,8 @@ struct FrameSnapshot {
     std::string status = "waiting for the game";
     std::optional<PlayerSnapshot> player;
     std::optional<CameraSnapshot> camera;
+    // The game's own menus; unknown when unreadable.
+    std::optional<GameUiSnapshot> game_ui;
     std::optional<BuffsSnapshot> buffs;
     std::optional<FlaskBarSnapshot> flasks;
     std::optional<SkillsSnapshot> skills;

@@ -73,7 +73,8 @@ void draw_panel(const sim::FrameSnapshot& snap, sim::Sim& sim, View& view);
 inline constexpr const char* kMapWindow = "Map";
 inline constexpr const char* kMapOverlayWindow = "Map overlay";
 
-// The area map, so it can stay up while playing. With Ctrl held it pans and
+// The area map, so it can stay up while playing; hidden while one of the
+// game's menus is open (FrameSnapshot::game_ui), so their clicks reach them. With Ctrl held it pans and
 // zooms, in either layout; Ctrl+Shift+click sends auto-play there (Sim::go_to).
 void draw_map(const sim::FrameSnapshot& snap, sim::Sim& sim, View& view,
               const std::optional<sim::Sim::LiveView>& live);
