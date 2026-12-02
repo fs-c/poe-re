@@ -93,8 +93,9 @@ bool flasks_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& sim)
     }
 
     ImGui::SeparatorText("Flasks");
-    tooltip("Flasks of one base are one flask: one setting, used from one slot "
-            "at a time.");
+    tooltip("A flask is known by its label (base and affixes): flasks with one "
+            "label are one flask, one setting, used from one slot at a time. "
+            "Flasks kept up that apply one effect take turns.");
     if (!snap.flasks) {
         ImGui::TextDisabled("flask bar unreadable");
         return changed;
@@ -107,7 +108,8 @@ bool flasks_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& sim)
             ImGui::PopID();
             continue;
         }
-        ImGui::Text("[%d] %s", slot.index + 1, slot.name.c_str());
+        ImGui::Text("[%d] %s", slot.index + 1,
+                    slot.name.empty() ? slot.base_name.c_str() : slot.name.c_str());
         ImGui::SameLine();
         if (ImGui::SmallButton("use")) {
             sim.use_flask(slot.index);
@@ -129,6 +131,11 @@ bool flasks_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& sim)
         const auto first = std::find_if(slots.begin(), slots.end(), [&](const auto& s) {
             return s.index == slot.index || same_flask(s, slot);
         });
+        if (slot.name.empty()) {
+            ImGui::TextDisabled("label not read yet");
+            ImGui::PopID();
+            continue;
+        }
         if (first->index != slot.index) {
             ImGui::TextDisabled("same flask as [%d]", first->index + 1);
             ImGui::PopID();
@@ -772,8 +779,8 @@ void debug_tab(const sim::FrameSnapshot& snap, sim::Sim& sim) {
                 if (!slot.occupied) {
                     continue;
                 }
-                ImGui::TextDisabled("[%d] %s%s · def %p · id %d · %s", slot.index + 1,
-                                    slot.base_name.c_str(),
+                ImGui::TextDisabled("[%d] %s (%s)%s · def %p · id %d · %s", slot.index + 1,
+                                    slot.name.c_str(), slot.base_name.c_str(),
                                     slot.tincture ? " (tincture)" : "",
                                     reinterpret_cast<void*>(slot.buff_def),
                                     slot.entity_id,

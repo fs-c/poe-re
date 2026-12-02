@@ -63,10 +63,12 @@ void fill_slot(const Game& game, FlaskSlotSnapshot& slot, std::uintptr_t item) {
     }
     const auto comps = read_components(game, *handle);
     slot.base_name = read_item_type_name(game, comps.get(Component::Base));
-    slot.name = read_display_name(game, comps.get(Component::Mods));
-    if (slot.name.empty()) {
-        slot.name = slot.base_name;
-    }
+    const auto mods = comps.get(Component::Mods);
+    const auto rarity =
+        mods != 0 ? game.read<std::int32_t>(mods + off::kModsRarity) : std::nullopt;
+    // A normal flask's label is its base; others wait for the bar's label.
+    slot.name = rarity && *rarity == kRarityNormal ? slot.base_name
+                                                   : read_display_name(game, mods);
     slot.tincture = comps.get(Component::Tincture) != 0;
     slot.entity_id =
         game.read<std::int32_t>(handle->game_object + off::kGameObjectId)
@@ -94,23 +96,19 @@ void fill_slot(const Game& game, FlaskSlotSnapshot& slot, std::uintptr_t item) {
     }
 }
 
-// The buff that is this slot's effect: a timed one of its definition, else
-// one the item applied (tinctures drain on hit and are not timed like a
-// flask). The definition is preferred, then the longest left.
+// The buff that is this slot's effect: one its item applied (two life flasks
+// of one base apply buffs of one definition), timed unless a tincture's
+// (tinctures drain on hit). The longest left.
 const BuffSnapshot* slot_effect(const FlaskSlotSnapshot& slot,
                                 const BuffsSnapshot& buffs) {
     const BuffSnapshot* best = nullptr;
-    bool best_def = false;
     for (const auto& buff : buffs.buffs) {
-        const bool def = slot.buff_def != 0 && buff.definition == slot.buff_def;
-        const bool source = slot.entity_id != 0 && buff.source_id == slot.entity_id;
-        if (!(def || source) || (!slot.tincture && !buff.timed())) {
+        if (slot.entity_id == 0 || buff.source_id != slot.entity_id ||
+            (!slot.tincture && !buff.timed())) {
             continue;
         }
-        if (best == nullptr || (def && !best_def) ||
-            (def == best_def && buff.timer > best->timer)) {
+        if (best == nullptr || buff.timer > best->timer) {
             best = &buff;
-            best_def = def;
         }
     }
     return best;
@@ -153,7 +151,7 @@ std::optional<FlaskBarSnapshot> read_flask_bar(const Game& game,
             slot.effect_buff = effect->address;
         }
     }
-    // One flask, one effect: two Quicksilvers share one movement buff.
+    // One flask, one effect: two plain Quicksilvers share one movement buff.
     for (auto& slot : snap.slots) {
         for (const auto& other : snap.slots) {
             if (other.effect_active && same_flask(slot, other) &&

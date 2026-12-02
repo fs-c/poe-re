@@ -112,17 +112,17 @@ void Observer::tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_p
     }
 
     if (snap.buffs) {
-        std::unordered_map<std::string, int> now_buffs;
+        std::set<std::pair<std::string, std::int32_t>> now_buffs;
         for (const auto& b : snap.buffs->buffs) {
             if (!b.name.empty()) {
-                ++now_buffs[b.name];
+                now_buffs.emplace(b.name, b.source_id);
             }
         }
         const auto diff = [&](const auto& from, const auto& to, const char* what) {
-            for (const auto& [name, n] : from) {
-                if (!to.contains(name)) {
+            for (const auto& buff : from) {
+                if (!to.contains(buff)) {
                     auto e = log.event("buff");
-                    e.add("what", what).add("name", name);
+                    e.add("what", what).add("name", buff.first).add("source", buff.second);
                     log.write(std::move(e));
                 }
             }
@@ -130,6 +130,22 @@ void Observer::tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_p
         diff(now_buffs, buffs_, "gained");
         diff(buffs_, now_buffs, "lost");
         buffs_ = std::move(now_buffs);
+    }
+
+    if (snap.flasks) {
+        for (const auto& slot : snap.flasks->slots) {
+            const auto i = static_cast<std::size_t>(slot.index);
+            const auto now = slot.occupied
+                                 ? std::pair<std::string, std::int32_t>{slot.name, slot.entity_id}
+                                 : std::pair<std::string, std::int32_t>{};
+            if (now != flasks_[i]) {
+                flasks_[i] = now;
+                auto e = log.event("flask");
+                e.add("slot", slot.index + 1).add("name", slot.name);
+                e.add("base", slot.base_name).add("id", slot.entity_id);
+                log.write(std::move(e));
+            }
+        }
     }
 
     std::unordered_map<std::int32_t, GroundItem> items;

@@ -221,7 +221,7 @@ void Sim::tick(const std::function<void()>& request_pause) {
              flasks_.tick(cfg, *snap.flasks, life, snap.activity.near_hostiles(), now,
                           snap.flask_status)) {
             dbg("flask: %d (%s) used", slot + 1,
-                snap.flasks->slots[static_cast<std::size_t>(slot)].base_name.c_str());
+                snap.flasks->slots[static_cast<std::size_t>(slot)].name.c_str());
             ctl.actions.use_flask(*player, slot);
         }
     }

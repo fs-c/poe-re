@@ -99,12 +99,15 @@ void test_keep_up() {
 
 // ---- Flasks -------------------------------------------------------------
 
-FlaskSlotSnapshot flask(int index, const char* base, int charges = 60) {
+// A normal flask: its label is its base.
+FlaskSlotSnapshot flask(int index, const char* base, int charges = 60,
+                        const char* label = nullptr) {
     FlaskSlotSnapshot s;
     s.index = index;
     s.occupied = true;
-    s.name = base;
+    s.name = label != nullptr ? label : base;
     s.base_name = base;
+    s.entity_id = 100 + index;
     s.charges = charges;
     s.charges_max = 60;
     s.per_use = 20;
@@ -187,6 +190,74 @@ void test_flasks() {
         bar.slots[0].effect_active = false;
         check(a.tick(cfg, bar, &low, true, t0() + std::chrono::seconds(9), why).empty(),
               "off: never");
+    }
+    {
+        // Two life flasks of one base with other affixes are two flasks: a
+        // slow one against steady damage, an instant one as a safeguard.
+        FlaskBarSnapshot bar;
+        for (int i = 0; i < kFlaskSlots; ++i) {
+            bar.slots[static_cast<std::size_t>(i)].index = i;
+        }
+        const char* instant = "Bubbling Divine Life Flask";
+        const char* slow = "Saturated Divine Life Flask";
+        bar.slots[0] = flask(0, "Divine Life Flask", 60, instant);
+        bar.slots[1] = flask(1, "Divine Life Flask", 60, slow);
+        Config cfg;
+        cfg.flasks.push_back({instant, FlaskMode::OnLowLife, 0.3f, 1.0f});
+        cfg.flasks.push_back({slow, FlaskMode::OnLowLife, 0.7f, 1.0f});
+        check(default_flask_rule(bar.slots[0]).name == instant, "flask rule: by label");
+        FlaskAutomator a;
+        auto mid = life_at(0.5f);
+        auto low = life_at(0.2f);
+        auto used = a.tick(cfg, bar, &mid, true, t0(), why);
+        check(used.size() == 1 && used[0] == 1, "two life flasks: the slow one first");
+        check(std::string(why[0]) == "above threshold", "two life flasks: own thresholds");
+        bar.slots[1].effect_active = true;
+        bar.slots[1].effect_remaining = 5.0f;
+        used = a.tick(cfg, bar, &low, true, t0() + std::chrono::seconds(2), why);
+        check(used.size() == 1 && used[0] == 0,
+              "two life flasks: the instant one while the slow one is up");
+    }
+    {
+        // Two Quicksilvers with other affixes kept up keep up one effect:
+        // they take turns.
+        FlaskBarSnapshot bar;
+        for (int i = 0; i < kFlaskSlots; ++i) {
+            bar.slots[static_cast<std::size_t>(i)].index = i;
+        }
+        bar.slots[2] = flask(2, "Quicksilver Flask", 60, "Experimenter's Quicksilver Flask");
+        bar.slots[3] = flask(3, "Quicksilver Flask", 60, "Quicksilver Flask of Adrenaline");
+        bar.slots[2].buff_def = bar.slots[3].buff_def = 7;
+        Config cfg;
+        cfg.jitter_s = 0.0f;
+        cfg.flasks.push_back({bar.slots[2].name, FlaskMode::KeepUp, 0.5f, 1.0f, false});
+        cfg.flasks.push_back({bar.slots[3].name, FlaskMode::KeepUp, 0.5f, 1.0f, false});
+        FlaskAutomator a;
+        auto used = a.tick(cfg, bar, nullptr, false, t0(), why);
+        check(used.size() == 1 && used[0] == 2, "one buff kept up: one use");
+        bar.slots[2].effect_active = true;
+        bar.slots[2].effect_remaining = 4.0f;
+        bar.slots[2].effect_buff = 9;
+        check(a.tick(cfg, bar, nullptr, false, t0() + milliseconds(500), why).empty(),
+              "one buff kept up: held while the other's is up");
+        bar.slots[2].charges = 0;
+        bar.slots[2].effect_active = false;
+        used = a.tick(cfg, bar, nullptr, false, t0() + std::chrono::seconds(5), why);
+        check(used.size() == 1 && used[0] == 3, "one buff kept up: the next pays");
+    }
+    {
+        // A magic flask whose label is not read yet is left alone.
+        FlaskBarSnapshot bar;
+        for (int i = 0; i < kFlaskSlots; ++i) {
+            bar.slots[static_cast<std::size_t>(i)].index = i;
+        }
+        bar.slots[0] = flask(0, "Divine Life Flask", 60, "");
+        Config cfg;
+        FlaskAutomator a;
+        auto low = life_at(0.1f);
+        check(a.tick(cfg, bar, &low, true, t0(), why).empty() &&
+                  std::string(why[0]) == "label not read",
+              "unlabelled flask: left alone");
     }
 }
 
