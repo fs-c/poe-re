@@ -263,7 +263,7 @@ inline constexpr std::uint32_t kModsRarity = 0xB4;
 inline constexpr std::uint32_t kModsImplicits = 0xC0;
 inline constexpr std::uint32_t kModsExplicits = 0xD8;
 // ItemMod, 0x38 bytes: std::vector<int32> of its rolled values, and its
-// Mods.dat row, whose first field is the mod's Id ("FlaskChargesAddedIncreasePercent1").
+// Mods.dat row (4-aligned, not 8), whose first field is the mod's Id ("FlaskChargesAddedIncreasePercent1").
 inline constexpr std::uint32_t kItemModStride = 0x38;
 inline constexpr std::uint32_t kItemModValues = 0x00;
 inline constexpr std::uint32_t kItemModRow = 0x28;

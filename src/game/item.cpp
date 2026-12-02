@@ -50,7 +50,8 @@ std::optional<std::vector<ItemMod>> read_mod_list(const Game& game, std::uintptr
     for (std::size_t i = 0; i < list->second; ++i) {
         const auto mod = list->first + i * off::kItemModStride;
         const auto row = game.read<std::uintptr_t>(mod + off::kItemModRow);
-        const auto id_ptr = row && plausible_ptr(*row)
+        // A Mods.dat row is 4-aligned at best: not a plausible_ptr.
+        const auto id_ptr = row && *row != 0
                                 ? game.read<std::uintptr_t>(*row + off::kModRowId)
                                 : std::nullopt;
         const auto values = read_vector(game, mod + off::kItemModValues,
