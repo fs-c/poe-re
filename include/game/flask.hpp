@@ -16,18 +16,21 @@ struct FlaskSlotSnapshot {
     int index = -1;
     bool occupied = false;
     bool tincture = false;
-    // The label the flask bar shows (affixed for magic flasks), and the base
-    // type ("Quicksilver Flask").
+    // The label the flask bar shows, which names the flask: its base type
+    // ("Divine Life Flask"), with the affixes of a magic one, or a unique's
+    // name. Empty until the bar has labelled a magic or unique flask.
     std::string name;
     std::string base_name;
+    // Its item's entity id: the source of the buffs it applies.
     std::int32_t entity_id = 0;
-    // The buff its Flasks.dat row applies, 0 for tinctures.
+    // The buff its Flasks.dat row applies, 0 for tinctures. Flasks of one
+    // base share it.
     std::uintptr_t buff_def = 0;
     std::int32_t charges = 0;
     std::int32_t charges_max = 0;
     std::int32_t per_use = 0;
-    // Its effect is on the player, and how long it has left. Flasks of one
-    // base share it (see same_flask).
+    // Its effect (a buff its item applied) is on the player, and how long it
+    // has left. Slots of one flask share it (see same_flask).
     bool effect_active = false;
     float effect_remaining = 0.0f;
     std::uintptr_t effect_buff = 0;
@@ -43,12 +46,12 @@ struct FlaskSlotSnapshot {
     }
 };
 
-// Flasks (and tinctures) of the same base are one flask: one rule, one
-// effect, used from one slot at a time.
+// Flasks (and tinctures) with the same label are one flask: one rule, one
+// effect, used from one slot at a time. Two of one base with other affixes
+// (an instant and a slow life flask) are two.
 [[nodiscard]] inline bool same_flask(const FlaskSlotSnapshot& a,
                                      const FlaskSlotSnapshot& b) {
-    return a.occupied && b.occupied && !a.base_name.empty() &&
-           a.base_name == b.base_name;
+    return a.occupied && b.occupied && !a.name.empty() && a.name == b.name;
 }
 
 struct FlaskBarSnapshot {

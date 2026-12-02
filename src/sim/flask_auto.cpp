@@ -1,10 +1,23 @@
 #include "sim/flask_auto.hpp"
 
-#include <algorithm>
+#include <cstdio>
 
 namespace poe::sim {
 namespace {
 using Clock = std::chrono::steady_clock;
+
+// What one Watch looks after: a flask by its label, or, kept up, the buff
+// it applies (with every other flask kept up that applies it).
+std::string watch_key(const FlaskSlotSnapshot& slot, const FlaskRule& rule) {
+    if (rule.mode == FlaskMode::KeepUp && slot.buff_def != 0) {
+        char key[32];
+        std::snprintf(key, sizeof(key), "buff %llx",
+                      static_cast<unsigned long long>(slot.buff_def));
+        return key;
+    }
+    return "flask " + slot.name;
+}
+
 }  // namespace
 
 void FlaskAutomator::reset() {
@@ -18,27 +31,50 @@ std::vector<int> FlaskAutomator::tick(const Config& cfg,
                                       std::array<const char*, kFlaskSlots>& why) {
     std::vector<int> use;
     why.fill("");
+    std::array<FlaskRule, kFlaskSlots> rules{};
+    std::array<std::string, kFlaskSlots> keys{};
+    for (const auto& slot : bar.slots) {
+        const auto i = static_cast<std::size_t>(slot.index);
+        if (slot.occupied && slot.name.empty()) {
+            why[i] = "label not read";
+        } else if (slot.occupied) {
+            rules[i] = flask_rule(cfg, slot);
+            keys[i] = watch_key(slot, rules[i]);
+        }
+    }
+
     std::unordered_map<std::string, Watch> kept;
     for (const auto& first : bar.slots) {
-        if (!first.occupied || first.base_name.empty()) {
+        const auto& key = keys[static_cast<std::size_t>(first.index)];
+        // Each watch once, at its first slot.
+        if (key.empty() || kept.contains(key)) {
             continue;
         }
-        // Each flask once, at its first slot.
-        if (std::any_of(bar.slots.begin(), bar.slots.begin() + first.index,
-                        [&](const FlaskSlotSnapshot& s) { return same_flask(s, first); })) {
-            continue;
+        Watch& w = kept[key];
+        if (const auto it = watch_.find(key); it != watch_.end()) {
+            w = it->second;
         }
+        const auto& rule = rules[static_cast<std::size_t>(first.index)];
+        // Of its slots: the effect with the longest left, and the first
+        // allowed to pay.
+        const FlaskSlotSnapshot* effect = &first;
         const FlaskSlotSnapshot* payer = nullptr;
+        bool held = false;
         for (const auto& slot : bar.slots) {
-            if ((slot.index == first.index || same_flask(slot, first)) &&
-                payer == nullptr && slot.can_pay()) {
+            const auto i = static_cast<std::size_t>(slot.index);
+            if (keys[i] != key) {
+                continue;
+            }
+            if (slot.effect_active && (!effect->effect_active ||
+                                       slot.effect_remaining > effect->effect_remaining)) {
+                effect = &slot;
+            }
+            const bool waits =
+                rule.mode == FlaskMode::KeepUp && rules[i].near_enemies && !enemies_near;
+            held |= waits && slot.can_pay();
+            if (payer == nullptr && slot.can_pay() && !waits) {
                 payer = &slot;
             }
-        }
-        const auto rule = flask_rule(cfg, first);
-        Watch& w = kept[first.base_name];
-        if (const auto it = watch_.find(first.base_name); it != watch_.end()) {
-            w = it->second;
         }
 
         const char* state = "";
@@ -49,17 +85,16 @@ std::vector<int> FlaskAutomator::tick(const Config& cfg,
                 state = "off";
                 break;
             case FlaskMode::KeepUp: {
-                const bool gated = rule.near_enemies && !enemies_near;
                 // A tincture is a toggle: there is no expiry to anticipate.
                 go = w.keep_up.tick(
-                    {first.effect_active, first.effect_remaining, first.effect_buff},
-                    payer != nullptr && !gated, first.tincture ? 0.0f : cfg.jitter_s,
-                    false, rng_, now);
-                state = go                 ? w.keep_up.why()
-                        : first.effect_active ? "up"
-                        : payer == nullptr ? "no charges"
-                        : gated            ? "no enemies near"
-                                           : w.keep_up.why();
+                    {effect->effect_active, effect->effect_remaining, effect->effect_buff},
+                    payer != nullptr, first.tincture ? 0.0f : cfg.jitter_s, false, rng_,
+                    now);
+                state = go                     ? w.keep_up.why()
+                        : effect->effect_active ? "up"
+                        : payer == nullptr && held ? "no enemies near"
+                        : payer == nullptr     ? "no charges"
+                                               : w.keep_up.why();
                 break;
             }
             case FlaskMode::OnLowLife:
@@ -74,7 +109,7 @@ std::vector<int> FlaskAutomator::tick(const Config& cfg,
                     state = "pool unreadable";
                 } else if (pool->unreserved_ratio() > rule.threshold) {
                     state = "above threshold";
-                } else if (first.effect_active) {
+                } else if (effect->effect_active) {
                     state = "up";
                 } else if (payer == nullptr) {
                     state = "no charges";
@@ -92,7 +127,7 @@ std::vector<int> FlaskAutomator::tick(const Config& cfg,
             use.push_back(payer->index);
         }
         for (const auto& slot : bar.slots) {
-            if (slot.index == first.index || same_flask(slot, first)) {
+            if (keys[static_cast<std::size_t>(slot.index)] == key) {
                 why[static_cast<std::size_t>(slot.index)] = state;
             }
         }
