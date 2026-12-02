@@ -13,9 +13,9 @@
 
 namespace poe::sim {
 
-// Uses flasks by their rules. Flasks with one label are one flask
+// Uses flasks by their rules. Flasks with one key (base and mods) are one flask
 // (same_flask): one rule, one effect, used from the first of their slots that
-// can pay. A flask whose label is not read yet is left alone.
+// can pay. A flask whose mods are unreadable is left alone.
 //   KeepUp     a flask is recast around its effect's expiry (KeepUp); a
 //              tincture is used while its effect is off. With
 //              `near_enemies`, only while enemies are near. Flasks kept up
@@ -41,7 +41,7 @@ class FlaskAutomator {
         std::chrono::steady_clock::time_point last_use{};
     };
 
-    std::unordered_map<std::string, Watch> watch_;  // by label, or buff kept up
+    std::unordered_map<std::string, Watch> watch_;  // by flask key, or buff kept up
     std::mt19937 rng_{std::random_device{}()};
 };
 

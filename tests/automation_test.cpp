@@ -99,14 +99,18 @@ void test_keep_up() {
 
 // ---- Flasks -------------------------------------------------------------
 
-// A normal flask: its label is its base.
+// A flask with explicit mods of these Ids.
 FlaskSlotSnapshot flask(int index, const char* base, int charges = 60,
-                        const char* label = nullptr) {
+                        std::initializer_list<const char*> mods = {}) {
     FlaskSlotSnapshot s;
     s.index = index;
     s.occupied = true;
-    s.name = label != nullptr ? label : base;
+    s.name = base;
     s.base_name = base;
+    for (const char* id : mods) {
+        s.mods.explicits.push_back({id, {50}});
+    }
+    s.key = flask_key(s.base_name, s.mods);
     s.entity_id = 100 + index;
     s.charges = charges;
     s.charges_max = 60;
@@ -192,20 +196,27 @@ void test_flasks() {
               "off: never");
     }
     {
-        // Two life flasks of one base with other affixes are two flasks: a
-        // slow one against steady damage, an instant one as a safeguard.
+        // Two life flasks of one base with other mods are two flasks: a slow
+        // one against steady damage, an instant one as a safeguard.
         FlaskBarSnapshot bar;
         for (int i = 0; i < kFlaskSlots; ++i) {
             bar.slots[static_cast<std::size_t>(i)].index = i;
         }
-        const char* instant = "Bubbling Divine Life Flask";
-        const char* slow = "Saturated Divine Life Flask";
-        bar.slots[0] = flask(0, "Divine Life Flask", 60, instant);
-        bar.slots[1] = flask(1, "Divine Life Flask", 60, slow);
+        bar.slots[0] = flask(0, "Divine Life Flask", 60, {"FlaskInstantRecoveryOnLowLife1"});
+        bar.slots[1] = flask(1, "Divine Life Flask", 60,
+                             {"FlaskExtraLifeCostsMana1", "FlaskIncreasedHealingCharges1"});
+        check(bar.slots[1].key ==
+                  "Divine Life Flask: FlaskExtraLifeCostsMana1, FlaskIncreasedHealingCharges1",
+              "flask key: base and sorted mod ids");
+        auto reordered = flask(4, "Divine Life Flask", 0,
+                               {"FlaskIncreasedHealingCharges1", "FlaskExtraLifeCostsMana1"});
+        reordered.mods.explicits[0].values = {99};
+        check(same_flask(reordered, bar.slots[1]), "same flask: whatever the order and rolls");
+        check(!same_flask(bar.slots[0], bar.slots[1]), "same flask: not with other mods");
         Config cfg;
-        cfg.flasks.push_back({instant, FlaskMode::OnLowLife, 0.3f, 1.0f});
-        cfg.flasks.push_back({slow, FlaskMode::OnLowLife, 0.7f, 1.0f});
-        check(default_flask_rule(bar.slots[0]).name == instant, "flask rule: by label");
+        cfg.flasks.push_back({bar.slots[0].key, FlaskMode::OnLowLife, 0.3f, 1.0f});
+        cfg.flasks.push_back({bar.slots[1].key, FlaskMode::OnLowLife, 0.7f, 1.0f});
+        check(default_flask_rule(bar.slots[0]).key == bar.slots[0].key, "flask rule: by key");
         FlaskAutomator a;
         auto mid = life_at(0.5f);
         auto low = life_at(0.2f);
@@ -219,19 +230,19 @@ void test_flasks() {
               "two life flasks: the instant one while the slow one is up");
     }
     {
-        // Two Quicksilvers with other affixes kept up keep up one effect:
+        // Two Quicksilvers with other mods kept up keep up one effect:
         // they take turns.
         FlaskBarSnapshot bar;
         for (int i = 0; i < kFlaskSlots; ++i) {
             bar.slots[static_cast<std::size_t>(i)].index = i;
         }
-        bar.slots[2] = flask(2, "Quicksilver Flask", 60, "Experimenter's Quicksilver Flask");
-        bar.slots[3] = flask(3, "Quicksilver Flask", 60, "Quicksilver Flask of Adrenaline");
+        bar.slots[2] = flask(2, "Quicksilver Flask", 60, {"FlaskIncreasedDuration2"});
+        bar.slots[3] = flask(3, "Quicksilver Flask", 60, {"FlaskBuffMovementSpeedWhileHealing1"});
         bar.slots[2].buff_def = bar.slots[3].buff_def = 7;
         Config cfg;
         cfg.jitter_s = 0.0f;
-        cfg.flasks.push_back({bar.slots[2].name, FlaskMode::KeepUp, 0.5f, 1.0f, false});
-        cfg.flasks.push_back({bar.slots[3].name, FlaskMode::KeepUp, 0.5f, 1.0f, false});
+        cfg.flasks.push_back({bar.slots[2].key, FlaskMode::KeepUp, 0.5f, 1.0f, false});
+        cfg.flasks.push_back({bar.slots[3].key, FlaskMode::KeepUp, 0.5f, 1.0f, false});
         FlaskAutomator a;
         auto used = a.tick(cfg, bar, nullptr, false, t0(), why);
         check(used.size() == 1 && used[0] == 2, "one buff kept up: one use");
@@ -246,18 +257,19 @@ void test_flasks() {
         check(used.size() == 1 && used[0] == 3, "one buff kept up: the next pays");
     }
     {
-        // A magic flask whose label is not read yet is left alone.
+        // A flask whose mods are unreadable is left alone.
         FlaskBarSnapshot bar;
         for (int i = 0; i < kFlaskSlots; ++i) {
             bar.slots[static_cast<std::size_t>(i)].index = i;
         }
-        bar.slots[0] = flask(0, "Divine Life Flask", 60, "");
+        bar.slots[0] = flask(0, "Divine Life Flask");
+        bar.slots[0].key.clear();
         Config cfg;
         FlaskAutomator a;
         auto low = life_at(0.1f);
         check(a.tick(cfg, bar, &low, true, t0(), why).empty() &&
-                  std::string(why[0]) == "label not read",
-              "unlabelled flask: left alone");
+                  std::string(why[0]) == "mods unreadable",
+              "flask without mods read: left alone");
     }
 }
 

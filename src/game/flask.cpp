@@ -64,11 +64,14 @@ void fill_slot(const Game& game, FlaskSlotSnapshot& slot, std::uintptr_t item) {
     const auto comps = read_components(game, *handle);
     slot.base_name = read_item_type_name(game, comps.get(Component::Base));
     const auto mods = comps.get(Component::Mods);
-    const auto rarity =
-        mods != 0 ? game.read<std::int32_t>(mods + off::kModsRarity) : std::nullopt;
-    // A normal flask's label is its base; others wait for the bar's label.
-    slot.name = rarity && *rarity == kRarityNormal ? slot.base_name
-                                                   : read_display_name(game, mods);
+    slot.name = read_display_name(game, mods);
+    if (slot.name.empty()) {
+        slot.name = slot.base_name;
+    }
+    if (auto read = read_item_mods(game, mods); read && !slot.base_name.empty()) {
+        slot.mods = std::move(*read);
+        slot.key = flask_key(slot.base_name, slot.mods);
+    }
     slot.tincture = comps.get(Component::Tincture) != 0;
     slot.entity_id =
         game.read<std::int32_t>(handle->game_object + off::kGameObjectId)
@@ -151,7 +154,7 @@ std::optional<FlaskBarSnapshot> read_flask_bar(const Game& game,
             slot.effect_buff = effect->address;
         }
     }
-    // One flask, one effect: two plain Quicksilvers share one movement buff.
+    // One flask, one effect: two alike Quicksilvers share one movement buff.
     for (auto& slot : snap.slots) {
         for (const auto& other : snap.slots) {
             if (other.effect_active && same_flask(slot, other) &&

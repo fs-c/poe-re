@@ -75,7 +75,7 @@ void fields(F& f, sim::Config& c, View& v) {
         f(key, a.activate[i].worth);
     }
     f.list("Flask", c.flasks, [](auto& g, sim::FlaskRule& r) {
-        g("Name", r.name);
+        g("Key", r.key);
         g("Mode", r.mode);
         g("Threshold", r.threshold);
         g("Retrigger", r.retrigger_s);

@@ -28,10 +28,10 @@ void drop_keyless(std::vector<Rule>& rules, Key Rule::*key) {
 
 FlaskRule default_flask_rule(const FlaskSlotSnapshot& slot) {
     FlaskRule rule;
-    if (slot.name.empty()) {
+    if (slot.key.empty()) {
         return rule;
     }
-    rule.name = slot.name;
+    rule.key = slot.key;
     const auto has = [&](const char* s) {
         return slot.base_name.find(s) != std::string::npos;
     };
@@ -58,7 +58,7 @@ std::array<ActivateRule, kMapPoiKinds> default_activate_rules() {
 }
 
 void sanitize(Config& cfg) {
-    drop_keyless(cfg.flasks, &FlaskRule::name);
+    drop_keyless(cfg.flasks, &FlaskRule::key);
     for (auto& r : cfg.flasks) {
         clamp_enum(r.mode, FlaskMode::OnLowMana);
         clamp(r.threshold, kFlaskThreshold);
@@ -107,7 +107,7 @@ void sanitize(Config& cfg) {
 
 FlaskRule flask_rule(const Config& cfg, const FlaskSlotSnapshot& slot) {
     for (const auto& r : cfg.flasks) {
-        if (!slot.name.empty() && r.name == slot.name) {
+        if (!slot.key.empty() && r.key == slot.key) {
             return r;
         }
     }
@@ -125,7 +125,7 @@ SkillRule skill_rule(const Config& cfg, std::string_view id) {
 
 FlaskRule& edit_flask_rule(Config& cfg, const FlaskSlotSnapshot& slot) {
     for (auto& r : cfg.flasks) {
-        if (r.name == slot.name) {
+        if (r.key == slot.key) {
             return r;
         }
     }
