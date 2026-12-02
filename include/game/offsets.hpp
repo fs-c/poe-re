@@ -141,8 +141,12 @@ inline constexpr std::uint32_t kGameStateVfuncOpen = 0x48;
 // floats in a 2560x1600 reference space. Flags: 0x800 visible, 0x40000 a
 // panel (every side panel, the full-screen ones like the passive tree, the
 // centred dialogs; no HUD part). Both confirmed live (poe_mem.py ui-watch:
-// inventory, character, passive tree, stash, settings, events). 0x80000 is
-// set on the built Esc menu (RVA 0x18F5430 sets it).
+// inventory, character, passive tree, stash, settings, events). 0x80000
+// takes mouse input (RVA 0x18F5430 sets it; the Esc menu sets it on its menu,
+// the skill bar loses it under the passive tree): among the UI root's
+// children, the first such with a size is the world's (clicks there go to the
+// game world); league windows open above it with a full-screen backdrop, both
+// taking input but not marked as panels (confirmed live, two league menus).
 inline constexpr std::uint32_t kUiElementSelf = 0xB8;
 inline constexpr std::uint32_t kUiElementChildren = 0xC0;
 inline constexpr std::uint32_t kUiElementChildrenEnd = 0xC8;
@@ -152,6 +156,7 @@ inline constexpr std::uint32_t kUiElementPos = 0x144;
 inline constexpr std::uint32_t kUiElementSize = 0x268;
 inline constexpr std::uint32_t kUiFlagVisible = 0x800;
 inline constexpr std::uint32_t kUiFlagPanel = 0x40000;
+inline constexpr std::uint32_t kUiFlagInput = 0x80000;
 // InGameState+0x10C0: the root of the in-game UI (every HUD part and panel
 // below it; 199 children). +0xD48..+0xE98 point at particular ones.
 inline constexpr std::uint32_t kInGameStateUiRoot = 0x10C0;
@@ -329,7 +334,7 @@ inline constexpr std::uint32_t kChestEncounter = 0x169;
 inline constexpr std::uint32_t kTransitionableState = 0x120;
 
 // MinimapIcon, on everything the game's minimap shows an icon for: +0x20 is
-// its MinimapIcons.dat row, whose first field is the id string ("Waypoint",
+// its MinimapIcons.dat row (4-aligned, not 8), whose first field is the id string ("Waypoint",
 // "Entrance", "AuguryEncounter", ...). Confirmed live.
 inline constexpr std::uint32_t kMinimapIconRow = 0x20;
 

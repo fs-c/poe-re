@@ -61,11 +61,17 @@ std::optional<GameUiSnapshot> read_game_ui(const Game& game, std::uintptr_t the_
     GameUiSnapshot snap;
     snap.state_above = *top != *controller;
     const auto children = ui_children(game, *root);
+    bool above_world = false;
     for (std::size_t i = 0; i < children.size(); ++i) {
         const auto element = read_ui_element(game, children[i]);
-        if (element && element->visible() && element->panel()) {
+        if (!element || !element->visible()) {
+            continue;
+        }
+        const bool input = element->takes_input() && element->has_area();
+        if (element->panel() || (input && above_world)) {
             snap.panels.push_back({static_cast<int>(i), *element});
         }
+        above_world |= input;
     }
     return snap;
 }

@@ -22,6 +22,8 @@ struct UiElement {
 
     [[nodiscard]] bool visible() const { return (flags & off::kUiFlagVisible) != 0; }
     [[nodiscard]] bool panel() const { return (flags & off::kUiFlagPanel) != 0; }
+    [[nodiscard]] bool takes_input() const { return (flags & off::kUiFlagInput) != 0; }
+    [[nodiscard]] bool has_area() const { return w > 0.0f && h > 0.0f; }
 };
 
 [[nodiscard]] std::optional<UiElement> read_ui_element(const Game& game,
@@ -38,9 +40,10 @@ struct GameUiSnapshot {
         int index = 0;  // among the in-game UI root's children
         UiElement element;
     };
-    // The open panels: visible children of the in-game UI root that the game
-    // marks as panels (inventory, character, passive tree, stash beside the
-    // inventory, settings, events, ...).
+    // The open windows, visible children of the in-game UI root: those the
+    // game marks as panels (inventory, character, passive tree, stash beside
+    // the inventory, settings, events, ...), and those above the world's own
+    // input element that take input too (league windows and their backdrop).
     std::vector<Panel> panels;
 
     [[nodiscard]] bool menu_open() const { return state_above || !panels.empty(); }
