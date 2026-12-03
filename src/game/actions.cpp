@@ -15,12 +15,20 @@
 namespace poe {
 namespace {
 
+template <typename Fn>
+void run_fn(void* fn) {
+    (*static_cast<Fn*>(fn))();
+}
+
 // Runs `fn` and catches a fault in it (the game's code, or our pointer work
-// on its structures). Nothing in this frame needs unwinding.
+// on its structures). Nothing in this frame needs unwinding. `fn` is called
+// through a pointer the compiler cannot see through: clang keeps a __try only
+// around calls that may raise, so inlined pointer work would go unguarded.
 template <typename Fn>
 bool seh_call(Fn& fn, DWORD* code) {
+    void (*volatile run)(void*) = &run_fn<Fn>;
     __try {
-        fn();
+        run(&fn);
         return true;
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
         return false;

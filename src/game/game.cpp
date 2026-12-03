@@ -15,9 +15,14 @@
 namespace poe {
 namespace {
 
+// Called through a pointer the compiler cannot see through: clang keeps a
+// __try only around calls that may raise, and drops it (and inlines the copy
+// unguarded) around a memcpy it knows.
+void* (*volatile g_copy)(void*, const void*, std::size_t) = std::memcpy;
+
 bool safe_copy_seh(const void* src, void* dst, std::size_t bytes) {
     __try {
-        std::memcpy(dst, src, bytes);
+        g_copy(dst, src, bytes);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;

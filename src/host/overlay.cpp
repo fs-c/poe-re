@@ -27,8 +27,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <format>
 #include <iterator>
 #include <optional>
+#include <string>
 #include <thread>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hwnd,
@@ -469,16 +471,89 @@ void tick_sim() {
     g_sim.tick(request_pause);
 }
 
+// What an exception filter keeps of the exception, for the log.
+struct SehInfo {
+    DWORD code = 0;
+    const void* at = nullptr;  // the faulting instruction
+    ULONG_PTR access = 0;      // access violation: 0 read, 1 write, 8 execute
+    ULONG_PTR data = 0;        // access violation: the address accessed
+    DWORD64 callers[6]{};      // return addresses, innermost first
+};
+
+// The return addresses above the faulting frame, unwound from its context.
+void unwind_callers(CONTEXT ctx, DWORD64 (&out)[6]) {
+    for (auto& ret : out) {
+        DWORD64 image = 0;
+        auto* const fn = RtlLookupFunctionEntry(ctx.Rip, &image, nullptr);
+        if (fn == nullptr) {
+            // A leaf function: the return address is on top of the stack.
+            ctx.Rip = *reinterpret_cast<const DWORD64*>(ctx.Rsp);
+            ctx.Rsp += 8;
+        } else {
+            void* handler_data = nullptr;
+            DWORD64 frame = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, ctx.Rip, fn, &ctx, &handler_data,
+                             &frame, nullptr);
+        }
+        if (ctx.Rip == 0) {
+            return;
+        }
+        ret = ctx.Rip;
+    }
+}
+
+int seh_keep(const EXCEPTION_POINTERS* ep, SehInfo& out) {
+    const EXCEPTION_RECORD& r = *ep->ExceptionRecord;
+    out.code = r.ExceptionCode;
+    out.at = r.ExceptionAddress;
+    if (r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r.NumberParameters >= 2) {
+        out.access = r.ExceptionInformation[0];
+        out.data = r.ExceptionInformation[1];
+    }
+    __try {
+        unwind_callers(*ep->ContextRecord, out.callers);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+// "<module>+0x<rva>" for a code address.
+std::string code_name(const void* p) {
+    const HMODULE mod = module_from_addr(p);
+    if (mod == nullptr) {
+        return std::format("{}", p);
+    }
+    char path[MAX_PATH]{};
+    GetModuleFileNameA(mod, path, MAX_PATH);
+    return std::format("{}+0x{:x}", file_base(path),
+                       reinterpret_cast<std::uintptr_t>(p) -
+                           reinterpret_cast<std::uintptr_t>(mod));
+}
+
+// "<what> raised <code> at <module>+<rva> (<access> <address>) from <callers>".
+void log_seh(const char* what, const SehInfo& seh) {
+    std::string from;
+    for (const DWORD64 ret : seh.callers) {
+        if (ret != 0) {
+            from += " " + code_name(reinterpret_cast<const void*>(ret));
+        }
+    }
+    dbg("%s raised seh=%08X at %s (%s 0x%llx) from%s", what, seh.code,
+        code_name(seh.at).c_str(),
+        seh.access == 1 ? "write" : seh.access == 8 ? "execute" : "read",
+        static_cast<unsigned long long>(seh.data), from.c_str());
+}
+
 void hk_area_tick(void* area, float dt) {
     orig_area_tick(area, dt);
     if (g_unloading.load() || g_in_sim_tick.exchange(true)) {
         return;
     }
-    DWORD seh = 0;
+    SehInfo seh;
     __try {
         tick_sim();
-    } __except (seh = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
-        dbg("sim tick raised seh=%08X", seh);
+    } __except (seh_keep(GetExceptionInformation(), seh)) {
+        log_seh("sim tick", seh);
     }
     g_in_sim_tick.store(false);
 }
