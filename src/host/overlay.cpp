@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <vector>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -31,6 +32,7 @@
 #include <iterator>
 #include <optional>
 #include <string>
+#include <utility>
 #include <thread>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hwnd,
@@ -88,6 +90,16 @@ std::atomic<bool> g_scan_run{false};
 std::thread g_scan_thread;
 std::atomic<bool> g_ui_mouse{false};
 std::atomic<bool> g_area_tick_hooked{false};
+// How long prepare_overlay took, and its debug lines (for the event log).
+float g_prepare_ms = 0.0f;
+std::vector<std::string> g_prepare_lines;
+
+void buffer_prepare_line(const char* line) {
+    if (g_prepare_lines.size() < 1000) {
+        g_prepare_lines.emplace_back(line);
+    }
+}
+bool g_prepared = false;
 std::atomic<bool> g_in_sim_tick{false};
 
 using AreaTickFn = void (*)(void* area, float dt);
@@ -439,20 +451,50 @@ LRESULT CALLBACK overlay_wndproc(HWND hwnd,
     return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
 
+// A hook found while preparing. MinHook copies the target's first bytes into
+// the trampoline, so hooks are created only once a previous overlay has taken
+// its own out (start_overlay).
+struct PlannedHook {
+    void* target;
+    void* detour;
+    void** orig;
+    std::string name;  // copied: callers pass a buffer of their own
+};
+std::vector<PlannedHook> g_planned;
+// start_overlay ran: hooks are created as they are found.
+bool g_started = false;
+
+bool create_hook(const PlannedHook& h) {
+    const MH_STATUS st = MH_CreateHook(h.target, h.detour, h.orig);
+    if (st == MH_OK) {
+        dbg_mod(h.name.c_str(), h.target);
+        return true;
+    }
+    dbg("hook %s failed (%d)", h.name.c_str(), static_cast<int>(st));
+    return false;
+}
+
+// `orig` is some hook's trampoline.
+bool claimed(void* const* orig) {
+    return std::any_of(g_planned.begin(), g_planned.end(),
+                       [&](const PlannedHook& h) { return h.orig == orig; });
+}
+
+// Before start_overlay, planned; after it, created (not enabled).
 bool hook_fn(void* target, void* detour, void** orig, const char* name) {
     if (target == nullptr) {
         return false;
     }
-    const MH_STATUS st = MH_CreateHook(target, detour, orig);
-    if (st == MH_OK) {
-        dbg_mod(name, target);
-        return true;
+    if (std::any_of(g_planned.begin(), g_planned.end(),
+                    [&](const PlannedHook& h) { return h.target == target; })) {
+        return true;  // both dummies share the function
     }
-    if (st == MH_ERROR_ALREADY_CREATED) {
-        return true;
+    const PlannedHook h{target, detour, orig, name};
+    if (g_started && !create_hook(h)) {
+        return false;
     }
-    dbg("hook %s failed (%d)", name, static_cast<int>(st));
-    return false;
+    g_planned.push_back(h);
+    return true;
 }
 
 // The escape menu belongs to the window thread (it changes TheGame's state
@@ -587,12 +629,15 @@ bool hook_area_tick(const poe::Game& game) {
                  reinterpret_cast<void**>(&orig_area_tick), "Area_Tick")) {
         return false;
     }
+    g_area_tick_hooked.store(true);
+    if (!g_started) {
+        return true;  // created with the rest
+    }
     const MH_STATUS en = MH_EnableHook(target);
     if (en != MH_OK && en != MH_ERROR_ENABLED) {
         dbg("Area_Tick enable failed (%d)", static_cast<int>(en));
         return false;
     }
-    g_area_tick_hooked.store(true);
     report(Status::Hooked);
     dbg("Area_Tick hooked %p", target);
     return true;
@@ -604,12 +649,13 @@ bool hook_area_tick(const poe::Game& game) {
 template <typename Fn>
 bool hook_slot(void** vt, UINT index, Fn (&orig)[2], Fn detour0, Fn detour1,
                const char* name) {
-    const int i = orig[0] == nullptr ? 0 : 1;
-    if (vt == nullptr || orig[i] != nullptr) {
-        return orig[0] != nullptr;
+    const auto slot = [&](int i) { return reinterpret_cast<void**>(&orig[i]); };
+    const int i = claimed(slot(0)) ? 1 : 0;
+    if (vt == nullptr || claimed(slot(i))) {
+        return claimed(slot(0));
     }
-    return hook_fn(vt[index], reinterpret_cast<void*>(i == 0 ? detour0 : detour1),
-                   reinterpret_cast<void**>(&orig[i]), name);
+    return hook_fn(vt[index], reinterpret_cast<void*>(i == 0 ? detour0 : detour1), slot(i),
+                   name);
 }
 
 void release_drawn_buffers();
@@ -1376,7 +1422,7 @@ bool hook_d3d11_dummy(HWND dummy) {
     context->Release();
     device->Release();
     swap->Release();
-    return orig_present[0] != nullptr;
+    return claimed(reinterpret_cast<void**>(&orig_present[0]));
 }
 
 bool hook_d3d12_dummy(HWND dummy) {
@@ -1429,7 +1475,7 @@ bool hook_d3d12_dummy(HWND dummy) {
     factory->Release();
     queue->Release();
     device->Release();
-    return orig_present[0] != nullptr;
+    return claimed(reinterpret_cast<void**>(&orig_present[0]));
 }
 
 // The AOB scans, until everything is found, then the Area_Tick hook that
@@ -1449,52 +1495,88 @@ void scan_loop() {
 
 }  // namespace
 
-bool install_overlay() {
-    dbg("install begin pid=%lu vulkan=%d d3d12=%d steamov=%d",
-        GetCurrentProcessId(), GetModuleHandleW(L"vulkan-1.dll") != nullptr,
-        GetModuleHandleW(L"d3d12.dll") != nullptr,
-        GetModuleHandleW(L"GameOverlayRenderer64.dll") != nullptr);
-
+bool prepare_overlay() {
+    // Its debug lines wait for the event log, which opens at start.
+    struct Buffered {
+        Buffered() { g_dbg_sink.store(&buffer_prepare_line, std::memory_order_release); }
+        ~Buffered() { g_dbg_sink.store(nullptr, std::memory_order_release); }
+    } buffered;
+    const auto from = std::chrono::steady_clock::now();
     if (!g_game.init()) {
         dbg("game image unreadable");
         return false;
     }
-    g_events.start(poe::default_event_dir());
-
     if (!g_cs_ready) {
         InitializeCriticalSection(&g_gpu_cs);
         g_cs_ready = true;
     }
-
     HWND dummy = make_dummy_hwnd();
     if (dummy == nullptr) {
         dbg("dummy hwnd failed");
         return false;
     }
-
-    MH_STATUS mh = MH_Initialize();
-    if (mh != MH_OK && mh != MH_ERROR_ALREADY_INITIALIZED) {
-        dbg("MH_Initialize failed (%d)", static_cast<int>(mh));
-        DestroyWindow(dummy);
-        return false;
-    }
-    g_mh = true;
-    g_unloading.store(false);
-
+    g_planned.clear();
     const bool dx11 = hook_d3d11_dummy(dummy);
     const bool dx12 = hook_d3d12_dummy(dummy);
     DestroyWindow(dummy);
     UnregisterClassW(L"poe-overlay-dx", GetModuleHandleW(nullptr));
-
     if (!dx11 && !dx12) {
-        dbg("no Present hook installed");
+        dbg("no Present to hook");
         return false;
+    }
+    g_sim.scan();
+    if (g_sim.ready()) {
+        hook_area_tick(g_game);
+    }
+    g_prepare_ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - from)
+                       .count();
+    g_prepared = true;
+    report(Status::Prepared);
+    return true;
+}
+
+bool start_overlay() {
+    if (g_started || !g_prepared) {
+        return false;
+    }
+    const auto from = std::chrono::steady_clock::now();
+    g_events.start(poe::default_event_dir());
+    for (const auto& line : std::exchange(g_prepare_lines, {})) {
+        dbg("prepare: %s", line.c_str());
+    }
+    const auto log_ms =
+        std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - from).count();
+    dbg("start pid=%lu vulkan=%d d3d12=%d steamov=%d", GetCurrentProcessId(),
+        GetModuleHandleW(L"vulkan-1.dll") != nullptr, GetModuleHandleW(L"d3d12.dll") != nullptr,
+        GetModuleHandleW(L"GameOverlayRenderer64.dll") != nullptr);
+    const MH_STATUS mh = MH_Initialize();
+    if (mh != MH_OK && mh != MH_ERROR_ALREADY_INITIALIZED) {
+        dbg("MH_Initialize failed (%d)", static_cast<int>(mh));
+        report(Status::Failed, "MH_Initialize failed");
+        return false;
+    }
+    g_mh = true;
+    g_unloading.store(false);
+    g_started = true;
+    for (const auto& h : g_planned) {
+        if (!create_hook(h)) {
+            report(Status::Failed, "a hook could not be created");
+            return false;
+        }
     }
     if (MH_EnableHook(MH_ALL_HOOKS) != MH_OK) {
         dbg("MH_EnableHook failed");
+        report(Status::Failed, "MH_EnableHook failed");
         return false;
     }
-    dbg("hooks enabled");
+    dbg("hooks enabled (prepared in %.0f ms; started in %.0f ms, the event log %.0f ms)",
+        g_prepare_ms,
+        std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - from).count(),
+        log_ms);
+    if (g_area_tick_hooked.load()) {
+        report(Status::Hooked);
+        return true;
+    }
     report(Status::Scanning);
     g_scan_run.store(true);
     g_scan_thread = std::thread(scan_loop);
@@ -1502,6 +1584,9 @@ bool install_overlay() {
 }
 
 void uninstall_overlay() {
+    if (g_started) {
+        dbg("uninstall");
+    }
     g_unloading.store(true);
     g_scan_run.store(false);
     if (g_scan_thread.joinable()) {
@@ -1510,9 +1595,9 @@ void uninstall_overlay() {
     if (g_cs_ready) {
         EnterCriticalSection(&g_gpu_cs);
     }
-    for (int i = 0; i < 100 && (g_drawing.load() || g_in_sim_tick.load());
-         ++i) {
-        Sleep(10);
+    // A draw or a tick in flight finishes (the next one sees g_unloading).
+    for (int i = 0; i < 1000 && (g_drawing.load() || g_in_sim_tick.load()); ++i) {
+        Sleep(1);
     }
 
     if (g_mh) {
@@ -1526,6 +1611,9 @@ void uninstall_overlay() {
     std::fill(std::begin(orig_resize1), std::end(orig_resize1), nullptr);
     orig_area_tick = nullptr;
     g_area_tick_hooked.store(false);
+    g_planned.clear();
+    g_started = false;
+    g_prepared = false;
 
     if (g_hwnd != nullptr && orig_wndproc != nullptr && IsWindow(g_hwnd)) {
         SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC,

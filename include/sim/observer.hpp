@@ -82,6 +82,14 @@ class Observer {
     std::set<std::pair<std::string, std::int32_t>> buffs_;  // name, source
     std::array<std::pair<std::string, std::int32_t>, kFlaskSlots> flasks_{};  // key, id
     std::unordered_map<std::int32_t, GroundItem> items_;
+
+   public:
+    // The ground items it knows of (after resume, those of the log).
+    [[nodiscard]] const std::unordered_map<std::int32_t, GroundItem>& items() const {
+        return items_;
+    }
+
+   private:
     std::unordered_map<std::int32_t, unsigned> pois_;
     std::unordered_map<std::int32_t, bool> doors_;
     bool walk_written_ = false;

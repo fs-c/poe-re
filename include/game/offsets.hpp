@@ -175,11 +175,13 @@ inline constexpr std::uint32_t kSessionPauseCount = 0xD39C;
 // {area*, dt} — not the UI thread. Do not mutate TheGame's state stack
 // from this hook.
 // EntityManager is embedded at Area+0xA48. Awake std::map at manager+0x10
-// (Area+0xA58). Unique via MOVSS [RSP+10],XMM1 + 0x98 frame.
+// (Area+0xA58). Unique via the pushes, the 0x98 frame, MOVAPS [RSP+80],XMM6
+// and MOV RDI,RCX after its first instruction (MOVSS [RSP+10],XMM1), which is
+// left out: an overlay hooking it (one loaded before, during a reload) writes
+// a jump over it.
 inline constexpr std::string_view kAreaTickAob =
-    "F3 0F 11 4C 24 10 55 53 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 E1 48 "
-    "81 "
-    "EC 98 00 00 00";
+    "?? ?? ?? ?? ?? ?? 55 53 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 E1 48 "
+    "81 EC 98 00 00 00 0F 29 B4 24 80 00 00 00 48 8B F9";
 inline constexpr std::uint32_t kAreaEntityManager = 0xA48;
 inline constexpr std::uint32_t kEntityMgrAwakeMap = 0x10;
 inline constexpr std::uint32_t kEntityMgrAwakeSize = 0x18;

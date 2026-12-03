@@ -603,6 +603,18 @@ const ActivitySnapshot& ActivityTracker::update(
     return snap_;
 }
 
+void ActivityTracker::remember(std::uintptr_t area,
+                               const std::unordered_map<std::int32_t, GroundItem>& items) {
+    if (area != area_) {
+        reset();
+        area_ = area;
+    }
+    for (const auto& [id, item] : items) {
+        items_.try_emplace(id, item);
+        logged_items_.insert(id);
+    }
+}
+
 void ActivityTracker::scan_and_log(const Game& game, const GameObjectHandle& player,
                                    std::uintptr_t area,
                                    std::chrono::steady_clock::time_point now) {

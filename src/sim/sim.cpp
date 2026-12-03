@@ -239,10 +239,18 @@ void Sim::tick(const std::function<void()>& request_pause) {
     snap.camera = read_camera(game_, player->the_game);
     snap.game_ui = read_game_ui(game_, player->the_game, player->ingame_state);
     if (player->session != session_) {
+        // Another area: this tick only forgets the last. The first one after
+        // a load (a reload's) goes on, so no tick is lost.
+        const bool fresh = session_ == 0;
         reset();
         session_ = player->session;
-        publish(std::move(snap));
-        return;
+        if (!fresh) {
+            publish(std::move(snap));
+            return;
+        }
+        if (resume_ && read_session_area(game_, player->session) == resume_->address) {
+            activity_.remember(resume_->address, observer_.items());
+        }
     }
     const LifeSnapshot* life = player->life ? &*player->life : nullptr;
     const Controls ctl{actions_, *player};

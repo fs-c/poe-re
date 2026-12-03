@@ -278,6 +278,10 @@ struct ActivitySnapshot {
 class ActivityTracker {
    public:
     void reset();
+    // Items known in `area` from before a reload: further out than the
+    // lists read, they stay as last seen.
+    void remember(std::uintptr_t area,
+                  const std::unordered_map<std::int32_t, GroundItem>& items);
     const ActivitySnapshot& update(const Game& game,
                                    const GameObjectHandle& player,
                                    std::uintptr_t session, int near_range,

@@ -5,13 +5,18 @@
 
 namespace poe::overlay {
 
-inline constexpr wchar_t kIpcName[] = L"Local\\poe-inproc-slot";
+// Each DLL's slot, named after its file (two are loaded during a reload), in
+// the game's session. The loader (elevated, on the same desktop) copies its
+// DLL's to kStatusName, which an SSH session can see too.
+inline constexpr wchar_t kIpcPrefix[] = L"Local\\poe-inproc-slot-";
+inline constexpr wchar_t kStatusName[] = L"Global\\poe-re-status";
 
 // How far the overlay has come, for `poe-load --status`.
 enum class Status : LONG {
     None = 0,
-    Installing,  // hooking Present
-    Scanning,    // AOB scans, until the Sim has all it needs
+    Installing,  // loaded, preparing
+    Prepared,    // what to hook is found; hooks once started (IpcSlot::start)
+    Scanning,    // hooked; AOB scans, until the Sim has all it needs
     Hooked,      // Area_Tick hooked: waiting for an area to tick
     Ticking,     // a Sim tick ran through
     Failed,      // the install gave up (see note)
@@ -23,6 +28,8 @@ enum class Status : LONG {
             return "none";
         case Status::Installing:
             return "installing";
+        case Status::Prepared:
+            return "prepared";
         case Status::Scanning:
             return "scanning";
         case Status::Hooked:
@@ -39,6 +46,7 @@ enum class Status : LONG {
 struct IpcSlot {
     HMODULE module = nullptr;
     LPTHREAD_START_ROUTINE unload = nullptr;
+    LPTHREAD_START_ROUTINE start = nullptr;
     volatile LONG status = 0;  // Status
     volatile LONG faults = 0;  // Sim ticks that raised
     char build[96]{};          // kBuildId
@@ -46,7 +54,12 @@ struct IpcSlot {
     char note[256]{};          // the last fault or failure
 };
 
-bool install_overlay();
+// The overlay comes up in two steps, so that a reload switches over in one
+// short step: prepare finds what to hook (the D3D methods, the AOB scans)
+// while an older overlay still runs; start, once that one has taken its hooks
+// out, opens the event log and hooks.
+bool prepare_overlay();
+bool start_overlay();
 void uninstall_overlay();
 
 // Into the IpcSlot. `note` (may be null) replaces the note.
