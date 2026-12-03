@@ -73,9 +73,6 @@ void fill_slot(const Game& game, FlaskSlotSnapshot& slot, std::uintptr_t item) {
         slot.key = flask_key(slot.base_name, slot.mods);
     }
     slot.tincture = comps.get(Component::Tincture) != 0;
-    slot.entity_id =
-        game.read<std::int32_t>(handle->game_object + off::kGameObjectId)
-            .value_or(0);
     if (const auto flask = comps.get(Component::Flask)) {
         if (const auto type = game.read<std::uintptr_t>(flask + off::kFlaskTypePtr);
             type && *type != 0) {
@@ -99,15 +96,15 @@ void fill_slot(const Game& game, FlaskSlotSnapshot& slot, std::uintptr_t item) {
     }
 }
 
-// The buff that is this slot's effect: one its item applied (two life flasks
-// of one base apply buffs of one definition), timed unless a tincture's
-// (tinctures drain on hit). The longest left.
+// The buff that is this slot's effect: a timed one of its Flasks.dat buff,
+// the longest left. Flasks of one base apply one buff, so they share it (two
+// Quicksilvers, one movement buff). A flask's buffs have the player as their
+// source, not the item (an item has no entity id).
 const BuffSnapshot* slot_effect(const FlaskSlotSnapshot& slot,
                                 const BuffsSnapshot& buffs) {
     const BuffSnapshot* best = nullptr;
     for (const auto& buff : buffs.buffs) {
-        if (slot.entity_id == 0 || buff.source_id != slot.entity_id ||
-            (!slot.tincture && !buff.timed())) {
+        if (slot.buff_def == 0 || buff.definition != slot.buff_def || !buff.timed()) {
             continue;
         }
         if (best == nullptr || buff.timer > best->timer) {
@@ -152,18 +149,6 @@ std::optional<FlaskBarSnapshot> read_flask_bar(const Game& game,
             slot.effect_active = true;
             slot.effect_remaining = effect->timer;
             slot.effect_buff = effect->address;
-        }
-    }
-    // One flask, one effect: two alike Quicksilvers share one movement buff.
-    for (auto& slot : snap.slots) {
-        for (const auto& other : snap.slots) {
-            if (other.effect_active && same_flask(slot, other) &&
-                (!slot.effect_active ||
-                 other.effect_remaining > slot.effect_remaining)) {
-                slot.effect_active = true;
-                slot.effect_remaining = other.effect_remaining;
-                slot.effect_buff = other.effect_buff;
-            }
         }
     }
     return snap;

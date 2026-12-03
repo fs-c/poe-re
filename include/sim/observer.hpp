@@ -80,7 +80,7 @@ class Observer {
     std::int16_t skill_ = 0;
     bool using_ = false;
     std::set<std::pair<std::string, std::int32_t>> buffs_;  // name, source
-    std::array<std::pair<std::string, std::int32_t>, kFlaskSlots> flasks_{};  // key, id
+    std::array<std::string, kFlaskSlots> flasks_{};  // key
     std::unordered_map<std::int32_t, GroundItem> items_;
 
    public:

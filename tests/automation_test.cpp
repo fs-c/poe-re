@@ -111,7 +111,6 @@ FlaskSlotSnapshot flask(int index, const char* base, int charges = 60,
         s.mods.explicits.push_back({id, {50}});
     }
     s.key = flask_key(s.base_name, s.mods);
-    s.entity_id = 100 + index;
     s.charges = charges;
     s.charges_max = 60;
     s.per_use = 20;

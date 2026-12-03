@@ -115,8 +115,7 @@ void Observer::resume(const std::vector<std::string>& lines) {
         } else if (ev == "flask") {
             const auto slot = l->integer("slot").value_or(0) - 1;
             if (slot >= 0 && slot < kFlaskSlots) {
-                flasks_[static_cast<std::size_t>(slot)] = {
-                    l->str("key").value_or(""), static_cast<std::int32_t>(l->integer("id").value_or(0))};
+                flasks_[static_cast<std::size_t>(slot)] = l->str("key").value_or("");
             }
         } else if (ev == "item") {
             const auto id = static_cast<std::int32_t>(l->integer("id").value_or(0));
@@ -250,14 +249,12 @@ void Observer::tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_p
     if (snap.flasks) {
         for (const auto& slot : snap.flasks->slots) {
             const auto i = static_cast<std::size_t>(slot.index);
-            const auto now = slot.occupied
-                                 ? std::pair<std::string, std::int32_t>{slot.key, slot.entity_id}
-                                 : std::pair<std::string, std::int32_t>{};
+            const auto now = slot.occupied ? slot.key : std::string{};
             if (now != flasks_[i]) {
                 flasks_[i] = now;
                 auto e = log.event("flask");
                 e.add("slot", slot.index + 1).add("name", slot.name).add("key", slot.key);
-                e.add("base", slot.base_name).add("id", slot.entity_id);
+                e.add("base", slot.base_name);
                 log.write(std::move(e));
             }
         }

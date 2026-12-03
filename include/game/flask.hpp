@@ -29,16 +29,14 @@ struct FlaskSlotSnapshot {
     // Flask: FlaskExtraLifeCostsMana1, FlaskInstantRecoveryOnLowLife1"),
     // whatever their rolls. Empty when its mods are unreadable.
     std::string key;
-    // Its item's entity id: the source of the buffs it applies.
-    std::int32_t entity_id = 0;
-    // The buff its Flasks.dat row applies, 0 for tinctures. Flasks of one
-    // base share it.
+    // The buff its Flasks.dat row applies: a utility flask's; 0 for life,
+    // mana and hybrid flasks and tinctures. Flasks of one base share it.
     std::uintptr_t buff_def = 0;
     std::int32_t charges = 0;
     std::int32_t charges_max = 0;
     std::int32_t per_use = 0;
-    // Its effect (a buff its item applied) is on the player, and how long it
-    // has left. Slots of one flask share it (see same_flask).
+    // Its effect (a buff of buff_def) is on the player, and how long it has
+    // left. Slots of one base share it; none is seen without a buff_def.
     bool effect_active = false;
     float effect_remaining = 0.0f;
     std::uintptr_t effect_buff = 0;

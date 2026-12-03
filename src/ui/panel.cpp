@@ -774,11 +774,10 @@ void debug_tab(const sim::FrameSnapshot& snap, sim::Sim& sim) {
                 if (!slot.occupied) {
                     continue;
                 }
-                ImGui::TextDisabled("[%d] %s%s · def %p · id %d · %s", slot.index + 1,
+                ImGui::TextDisabled("[%d] %s%s · def %p · %s", slot.index + 1,
                                     slot.base_name.c_str(),
                                     slot.tincture ? " (tincture)" : "",
                                     reinterpret_cast<void*>(slot.buff_def),
-                                    slot.entity_id,
                                     slot.effect_active ? "effect up" : "effect down");
                 for (const auto* list : {&slot.mods.implicits, &slot.mods.explicits}) {
                     for (const auto& m : *list) {
