@@ -36,10 +36,11 @@ void log_input(EventLog& log, const InputEvent& e);
 //   player    the player's cell, at most every kMoveEvery
 //   vitals    life, mana and energy shield, when one crosses a 5% step of its
 //             max or a max changes
-//   action    the action the player is doing (its SkillId), and whether it
-//             is a skill being used
+//   action    the action the player is doing (its SkillId), whether it is a
+//             skill being used, and the player's cell then (so a movement
+//             skill's takeoff and landing)
 //   buff      a buff gained or lost by the player, with the entity id of
-//             what applied it (`source`)
+//             what applied it (`source`); gained, a timed one's `duration`
 //   flask     a flask bar slot's flask changed: its label, key (base and
 //             mods), base and item entity id (the `source` of the buffs it
 //             applies)

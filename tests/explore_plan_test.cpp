@@ -578,7 +578,24 @@ void test_max_len() {
 
 }  // namespace
 
+void test_learned() {
+    Learned l{28.0f};
+    l.add(40.0f);
+    l.add(41.0f);
+    check(l.value() == 28.0f, "learned: the default until three samples");
+    l.add(42.0f);
+    check(l.value() == 41.0f, "learned: the median of the samples");
+    l.add(5.0f);  // cut short
+    l.add(5.0f);
+    check(l.value() >= 40.0f, "learned: a minority of bad samples does not move it");
+    for (std::size_t i = 0; i < Learned::kSamples; ++i) {
+        l.add(30.0f);
+    }
+    check(l.value() == 30.0f, "learned: old samples age out");
+}
+
 void test_explore_plan() {
+    test_learned();
     test_line_and_path();
     test_straighten();
     test_order();

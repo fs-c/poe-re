@@ -418,6 +418,50 @@ class Poe(Proc):
             if name and name.isidentifier():
                 self.component_keys.setdefault(name, key)
 
+    # --- game files and stats ---------------------------------------------
+
+    def dat_file(self, name: str) -> int:
+        """The loaded file object of `name` ("Data/Stats.dat") in the resource
+        cache, 0 when it is not loaded."""
+        cache_global = self.rip_rel(
+            self.find_unique(OFF["kResourceCacheAob"], "ResourceCache") + OFF["kResourceCacheAobStore"],
+            3, 7)
+        cache = self.ptr(cache_global)
+        for shard in range(OFF["kResourceCacheShards"]):
+            at = cache + shard * OFF["kResourceCacheShardStride"]
+            begin, end = self.ptr(at), self.ptr(at + 8)
+            for e in range(begin, end, OFF["kResourceCacheEntryStride"]):
+                f = self.ptr(e + OFF["kResourceCacheEntryObject"])
+                if f and self.u64(f + OFF["kDatFileNameLength"]) == len(name) and \
+                        self.dat_string(self.ptr(f + OFF["kDatFileName"]), len(name)) == name:
+                    return f
+        return 0
+
+    def stat_names(self) -> list[str]:
+        """Data/Stats.dat Ids by row: a stat's id is its row + 1."""
+        if getattr(self, "_stat_names", None) is None:
+            f = self.dat_file("Data/Stats.dat")
+            if not f:
+                raise SystemExit("Data/Stats.dat is not loaded")
+            table = self.ptr(f + OFF["kDatFileTable"])
+            begin, end = self.ptr(table + OFF["kDatTableRowsBegin"]), self.ptr(table + OFF["kDatTableRowsEnd"])
+            size = OFF["kStatsDatRowSize"]
+            rows = self.read(begin, end - begin)
+            self._stat_names = [self.dat_string(struct.unpack_from("<Q", rows, i)[0], 96)
+                                for i in range(0, len(rows), size)]
+        return self._stat_names
+
+    def stats(self, container: int) -> list[tuple[str, int]]:
+        """A stat container's (Id, value) pairs, sorted by stat id."""
+        b = self.ptr(container + OFF["kStatContainerPairsBegin"])
+        e = self.ptr(container + OFF["kStatContainerPairsEnd"])
+        if not b or e <= b or e - b > 8 * 8192:
+            return []
+        names = self.stat_names()
+        vals = struct.unpack(f"<{(e - b) // 4}i", self.read(b, e - b))
+        return [(names[i - 1] if 0 < i <= len(names) else f"#{i}", v)
+                for i, v in zip(vals[0::2], vals[1::2])]
+
     # --- roots -------------------------------------------------------------
 
     def session(self) -> int:
@@ -719,6 +763,21 @@ def cmd_skills(p: Poe, _args) -> None:
         print(f"[{s['slot']:2}] {s['id_name'] or '?':28} id {s['id'] & 0xFFFF:#06x} "
               f"key {s['flags']:#06x} usable {s['usable']} suppressed {s['suppressed']}{cd_text}")
         print(f"     types: {', '.join(s['types'])}")
+
+
+def cmd_stats(p: Poe, args) -> None:
+    """The game's final stats: the player's (Stats component), then each
+    bound skill's (as its tooltip shows them). --grep keeps the stats whose
+    Id contains it."""
+    def show(title: str, container: int) -> None:
+        pairs = [(n, v) for n, v in p.stats(container) if not args.grep or args.grep in n]
+        print(f"== {title} ({len(pairs)})")
+        for n, v in pairs:
+            print(f"    {v:10}  {n}")
+    stats = p.component(p.player_handle(), "Stats")
+    show("player", p.ptr(stats + OFF["kStatsComponentContainer"]))
+    for s in p.bound_skills():
+        show(f"[{s['slot']}] {s['id_name']}", p.ptr(s["skill"] + OFF["kSkillStatsContainer"]))
 
 
 def cmd_terrain(p: Poe, args) -> None:
@@ -1406,6 +1465,9 @@ def main() -> None:
     sub.add_parser("roots").set_defaults(fn=cmd_roots)
     sub.add_parser("player").set_defaults(fn=cmd_player)
     sub.add_parser("skills").set_defaults(fn=cmd_skills)
+    st = sub.add_parser("stats")
+    st.add_argument("--grep", default="")
+    st.set_defaults(fn=cmd_stats)
     t = sub.add_parser("terrain")
     t.add_argument("radius", type=int, nargs="?", default=30)
     t.set_defaults(fn=cmd_terrain)

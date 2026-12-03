@@ -11,10 +11,12 @@
 
 namespace poe::sim {
 
-// The bound movement skills auto-play was given. Either may be null.
+// The bound movement skills auto-play was given (either may be null), and the
+// player's stats.
 struct MoveSkills {
     const SkillSnapshot* travel = nullptr;
     const SkillSnapshot* blink = nullptr;
+    StatValues player;
 };
 
 MoveSkills movement_skills(const SkillsSnapshot& skills, std::string_view travel_id,
@@ -31,8 +33,9 @@ MoveSkills movement_skills(const SkillsSnapshot& skills, std::string_view travel
 // move input does, so the character walks on. Meanwhile nothing else should
 // be cast.
 //
-// Speeds and reaches are measured as it goes and handed to the planner by
-// model().
+// The game's stats give speeds and reaches up to a constant of the game
+// (movement.hpp kWalkBase, kTravelUse, kBlinkBase), which it learns as it
+// goes; model() hands the result to the planner.
 class Mover {
    public:
     void reset();
@@ -77,6 +80,11 @@ class Mover {
                        MoveOptions opts, const SkillsSnapshot& skills,
                        const Controls& ctl,
                        std::chrono::steady_clock::time_point now);
+    // Where the travel cast that is out started moving, or was cast from
+    // until its action shows up.
+    [[nodiscard]] GridPoint takeoff() const {
+        return travel_seen_ ? travel_seen_pos_ : travel_from_;
+    }
     [[nodiscard]] static bool ready(const SkillSnapshot* skill,
                                     std::chrono::steady_clock::time_point next,
                                     std::chrono::steady_clock::time_point now);
@@ -89,11 +97,13 @@ class Mover {
     std::chrono::steady_clock::time_point cast_free_{};
 
     // The travel cast that is out: when and where from it went out, where it
-    // was aimed, whether its action has shown up or its end has been reached,
-    // and where and when the player last moved.
+    // was aimed, whether its action has shown up (when, and where: its
+    // takeoff) or its end has been reached, and where and when the player
+    // last moved.
     bool travel_ = false;
     bool travel_live_ = false;
     bool travel_seen_ = false;
+    bool travel_flying_ = false;  // moved since its action showed up
     bool travel_ending_ = false;
     std::chrono::steady_clock::time_point travel_at_{};
     std::chrono::steady_clock::time_point travel_seen_at_{};
@@ -103,13 +113,17 @@ class Mover {
     GridPoint travel_pos_{};
     std::chrono::steady_clock::time_point travel_moved_{};
 
-    // Measured. Speeds in cells per second, reaches in cells. The travel
-    // reach is per skill id: the furthest one went before stopping on its own.
-    float walk_speed_ = kWalkSpeed;
-    float travel_speed_ = kTravelSpeed;
+    // Learned constants of the game (movement.hpp). The travel reach is per
+    // skill id: the furthest one went before stopping on its own.
+    Learned walk_base_{kWalkBase};
+    Learned travel_use_{kTravelUse};
+    Learned blink_base_{kBlinkBase};
     std::int16_t travel_skill_ = 0;
     float travel_reach_ = 0.0f;
-    float blink_reach_ = kBlinkReach;
+    // A blink went out while the travel skill was, cutting its use short.
+    bool travel_blinked_ = false;
+    // The game's lockout after a movement skill, as last read.
+    float move_lockout_ = kTravelRecovery;
     // Walking: where and when the current sample started, 0 when not walking.
     GridPoint walk_from_{};
     std::chrono::steady_clock::time_point walk_at_{};

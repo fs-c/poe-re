@@ -78,6 +78,7 @@ set(POE_INPROC_SOURCES
     src/game/census.cpp
     src/game/buffs.cpp
     src/game/skills.cpp
+    src/game/stats.cpp
     src/game/actions.cpp
     src/game/game_ui.cpp
     ${POE_SIM_PURE_SOURCES}

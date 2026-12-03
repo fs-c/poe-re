@@ -3,6 +3,7 @@
 #include "game/buffs.hpp"
 #include "game/game.hpp"
 #include "game/handle.hpp"
+#include "game/stats.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -41,6 +42,8 @@ struct SkillSnapshot {
     float cooldown_base = 0.0f;  // seconds per use, 0 without a cooldown
     float cooldown_remaining = 0.0f;
     float cooldown_duration = 0.0f;
+    // Its stats, as the tooltip shows them; zero until the ids are known.
+    StatValues stats;
 
     // The game would take it now.
     [[nodiscard]] bool ready() const {
@@ -59,6 +62,15 @@ struct SkillsSnapshot {
     float anim_elapsed = 0.0f;
     float anim_duration = 0.0f;
     std::vector<SkillSnapshot> skills;  // the bound skill bar
+    // The game's lockout after a movement skill ends (the player's buff
+    // instant_movement_skill_delay, ~0.5s after a leap): seconds left, and its
+    // full length. A movement skill cast meanwhile is held until it ends,
+    // while the character walks on toward where it was aimed.
+    float move_lockout = 0.0f;
+    float move_lockout_max = 0.0f;
+    // The player's stats (Stats component), which the skills and moving are
+    // figured with; zero until the ids are known.
+    StatValues player_stats;
     // The granted skill behind the detonate button above the skill bar
     // (SkillId 0xC429). `armed` is Actor+0x219 bit 0x8: mines are deployed.
     // `button` is armed and the skill ready, which is when the game shows it.
@@ -79,6 +91,7 @@ struct SkillsSnapshot {
 std::optional<SkillsSnapshot> read_skills(const Game& game,
                                           const GameObjectHandle& player,
                                           std::uintptr_t ingame_state,
-                                          const BuffsSnapshot* buffs);
+                                          const BuffsSnapshot* buffs,
+                                          const StatIds& stat_ids);
 
 }  // namespace poe

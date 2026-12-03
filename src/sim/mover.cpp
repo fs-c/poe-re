@@ -27,11 +27,20 @@ constexpr auto kRecast = std::chrono::milliseconds(500);
 // Measuring: walking is sampled over this long; a blink has landed by then.
 constexpr auto kWalkSample = std::chrono::milliseconds(300);
 constexpr auto kBlinkLand = std::chrono::milliseconds(150);
-// Weight of a new measurement.
-constexpr float kLearn = 0.2f;
-
 float seconds(Clock::duration d) {
     return std::chrono::duration<float>(d).count();
+}
+
+// 1 + a "+%" stat: what it scales a base by.
+float scale(int pct) {
+    return (std::max)(0.1f, 1.0f + static_cast<float>(pct) / 100.0f);
+}
+
+// A skill's attack time in seconds; 1 for a skill without attack speed, so
+// its use time is learned in seconds.
+float attack_time(const SkillSnapshot& skill) {
+    const int aps = skill.stats[Stat::AttacksPerSecond];
+    return aps > 0 ? 100.0f / static_cast<float>(aps) : 1.0f;
 }
 
 }  // namespace
@@ -41,7 +50,7 @@ MoveSkills movement_skills(const SkillsSnapshot& skills, std::string_view travel
     const auto* travel = skills.find(travel_id);
     const auto* blink = skills.find(blink_id);
     return {travel != nullptr && travel->travel ? travel : nullptr,
-            blink != nullptr && blink->blink ? blink : nullptr};
+            blink != nullptr && blink->blink ? blink : nullptr, skills.player_stats};
 }
 
 void Mover::reset() {
@@ -50,32 +59,44 @@ void Mover::reset() {
 
 MoveModel Mover::model(const MoveSkills& skills) const {
     MoveModel m;
-    m.walk.speed = walk_speed_;
+    m.walk.speed = walk_base_.value() * scale(skills.player[Stat::MovementSpeed]);
     if (skills.travel != nullptr) {
+        // Until it has stopped short of an aim, it goes where it is aimed,
+        // and aims go at most kAimCap out. A use takes its share of the
+        // attack time whatever its length (a leap), so as a speed it is the
+        // reach over that.
         const bool known = travel_skill_ == skills.travel->id && travel_reach_ > 0;
+        const float reach = known ? travel_reach_ : static_cast<float>(kAimCap);
+        const float use_s = travel_use_.value() * attack_time(*skills.travel);
         m.travel = {true,
-                    travel_speed_,
-                    known ? travel_reach_ : kTravelReach,
+                    reach / (std::max)(use_s, 0.05f),
+                    reach,
                     kTravelMinUse,
                     kTravelCast,
-                    kTravelRecovery,
+                    move_lockout_,
                     skills.travel->cooldown_base};
     }
     if (skills.blink != nullptr) {
-        m.blink = {true, 0.0f, blink_reach_, kBlinkMinUse, kBlinkCast, 0.0f,
+        m.blink = {true,
+                   0.0f,
+                   blink_base_.value() * scale(skills.blink->stats[Stat::TravelDistance]),
+                   kBlinkMinUse,
+                   kBlinkCast,
+                   0.0f,
                    skills.blink->cooldown_base};
     }
     return m;
 }
 
 GridPoint Mover::lands_at() const {
-    const float aimed = dist(travel_to_, travel_from_);
+    const GridPoint from = takeoff();
+    const float aimed = dist(travel_to_, from);
     if (travel_reach_ <= 0.0f || aimed <= travel_reach_) {
         return travel_to_;
     }
     const float f = travel_reach_ / aimed;
-    return {travel_from_.x + static_cast<int>(std::lround((travel_to_.x - travel_from_.x) * f)),
-            travel_from_.y + static_cast<int>(std::lround((travel_to_.y - travel_from_.y) * f))};
+    return {from.x + static_cast<int>(std::lround((travel_to_.x - from.x) * f)),
+            from.y + static_cast<int>(std::lround((travel_to_.y - from.y) * f))};
 }
 
 bool Mover::ready(const SkillSnapshot* skill, Clock::time_point next,
@@ -90,6 +111,9 @@ void Mover::interrupted() {
 
 void Mover::observe(GridPoint pos, const SkillsSnapshot& skills,
                     const MoveSkills& move, Clock::time_point now) {
+    if (skills.move_lockout_max > 0.0f) {
+        move_lockout_ = skills.move_lockout_max;
+    }
     if (travel_) {
         travel_live_ = move.travel != nullptr && skills.current_action != 0 &&
                        skills.current_skill_id == move.travel->id;
@@ -102,6 +126,14 @@ void Mover::observe(GridPoint pos, const SkillsSnapshot& skills,
         }
         if (!travel_live_ && (travel_seen_ || now - travel_at_ >= kCastGrace)) {
             travel_ = false;
+            // A whole use, from its action showing up to its end: its share
+            // of the attack time.
+            if (travel_seen_ && !travel_blinked_ && move.travel != nullptr) {
+                const float took = seconds(now - travel_seen_at_);
+                travel_use_.add(took / attack_time(*move.travel));
+                dbg("move travel took %.2fs: use %.2f of the attack time (%zu samples)",
+                    took, travel_use_.value(), travel_use_.count());
+            }
             if (travel_seen_) {
                 cast_free_ = now + std::chrono::milliseconds(
                                        static_cast<int>(kTravelRecovery * 1000.0f));
@@ -109,6 +141,7 @@ void Mover::observe(GridPoint pos, const SkillsSnapshot& skills,
         } else if (travel_live_ && pos != travel_pos_) {
             travel_pos_ = pos;
             travel_moved_ = now;
+            travel_flying_ = true;
         }
     }
 
@@ -123,9 +156,11 @@ void Mover::observe(GridPoint pos, const SkillsSnapshot& skills,
         walk_at_ = now;
     } else if (now - walk_at_ >= kWalkSample) {
         const float v = dist(pos, walk_from_) / seconds(now - walk_at_);
+        const float f = scale(move.player[Stat::MovementSpeed]);
         // Slower is arriving or bumping into something, not the pace.
-        if (v > walk_speed_ * 0.6f && v < walk_speed_ * 2.0f) {
-            walk_speed_ += kLearn * (v - walk_speed_);
+        const float pace = walk_base_.value() * f;
+        if (v > pace * 0.6f && v < pace * 2.0f) {
+            walk_base_.add(v / f);
         }
         walk_from_ = pos;
         walk_at_ = now;
@@ -134,8 +169,12 @@ void Mover::observe(GridPoint pos, const SkillsSnapshot& skills,
     if (blink_at_ != Clock::time_point{}) {
         blink_far_ = (std::max)(blink_far_, dist(pos, blink_from_));
         if (now - blink_at_ >= kBlinkLand) {
-            if (blink_far_ > blink_reach_ * 0.5f) {
-                blink_reach_ += kLearn * (blink_far_ - blink_reach_);
+            const float f =
+                move.blink != nullptr ? scale(move.blink->stats[Stat::TravelDistance]) : 1.0f;
+            if (blink_far_ > blink_base_.value() * f * 0.5f) {
+                blink_base_.add(blink_far_ / f);
+                dbg("move blink went %.0f: %.1f at +0%% (%zu samples)", blink_far_,
+                    blink_base_.value(), blink_base_.count());
             }
             blink_at_ = {};
         }
@@ -180,14 +219,19 @@ void Mover::go(GridPoint pos, GridPoint aim, const MoveSkills& move,
         dbg("move blink from %d,%d to %d,%d", pos.x, pos.y, aim.x, aim.y);
         return;
     }
+    // A travel cast during the game's lockout is held until it ends while
+    // the character walks on, so the travel would start short of here and
+    // land at the old aim: walk now, cast once it is over.
     if (opts.travel && m.travel.usable && len >= m.travel.min_use &&
-        ready(move.travel, next_travel_, now)) {
+        skills.move_lockout <= 0.0f && ready(move.travel, next_travel_, now)) {
         ctl.cast(*move.travel, aim);
         clicked_ = false;
         next_travel_ = now + kRecast;
         travel_ = true;
         travel_live_ = false;
         travel_seen_ = false;
+        travel_flying_ = false;
+        travel_blinked_ = false;
         travel_ending_ = false;
         travel_at_ = now;
         travel_from_ = pos;
@@ -207,9 +251,11 @@ void Mover::finish_travel(GridPoint pos, GridPoint aim, const MoveSkills& move,
     if (!travel_live_) {
         return;
     }
-    const float went = dist(pos, travel_from_);
-    const float aimed = dist(travel_to_, travel_from_);
-    const bool stalled = now - travel_moved_ >= kTravelStall;
+    // From where it took off: the game may hold a cast while the character
+    // walks on. Standing still before it first moves is its wind-up, not a stop.
+    const float went = dist(pos, travel_seen_pos_);
+    const float aimed = dist(travel_to_, travel_seen_pos_);
+    const bool stalled = travel_flying_ && now - travel_moved_ >= kTravelStall;
     // Stopped on its own short of the aim: that is its reach. Only ever
     // raised, so a travel cut short (by a monster, or our own click) does
     // not shrink it.
@@ -231,11 +277,6 @@ void Mover::finish_travel(GridPoint pos, GridPoint aim, const MoveSkills& move,
     }
     if (!travel_ending_) {
         travel_ending_ = true;
-        if (!stalled && now - travel_seen_at_ >= std::chrono::milliseconds(150)) {
-            const float v =
-                dist(pos, travel_seen_pos_) / seconds(now - travel_seen_at_);
-            travel_speed_ += kLearn * (v - travel_speed_);
-        }
         dbg("move travel ending went %.0f of %.0f%s, blink %s", went, ends_at,
             stalled ? " (stopped)" : "",
             ready(move.blink, next_blink_, now) ? "ready" : "not ready");
@@ -244,6 +285,7 @@ void Mover::finish_travel(GridPoint pos, GridPoint aim, const MoveSkills& move,
     if (opts.blink && m.blink.usable && dist(aim, pos) >= m.blink.min_use &&
         ready(move.blink, next_blink_, now)) {
         blink(pos, aim, move, ctl, now);
+        travel_blinked_ = true;
         note_ = "travel skill into blink";
         dbg("move blink out of travel at %d,%d to %d,%d", pos.x, pos.y, aim.x,
             aim.y);

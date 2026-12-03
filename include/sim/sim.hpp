@@ -6,6 +6,7 @@
 #include "game/event_log.hpp"
 #include "game/game.hpp"
 #include "game/player.hpp"
+#include "game/stats.hpp"
 #include "sim/config.hpp"
 #include "sim/explore.hpp"
 #include "sim/flask_auto.hpp"
@@ -85,6 +86,9 @@ class Sim {
     const Game& game_;
     LocalPlayerLocator locator_;
     Actions actions_;
+    // Stat ids, from Data/Stats.dat once the game has it loaded.
+    StatIds stat_ids_;
+    std::chrono::steady_clock::time_point stat_ids_retry_{};
 
     FlaskAutomator flasks_;
     SkillAutomator skills_;

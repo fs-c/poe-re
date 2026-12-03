@@ -226,8 +226,12 @@ void Sim::tick(const std::function<void()>& request_pause) {
             ctl.actions.use_flask(*player, slot);
         }
     }
+    if (!stat_ids_.ready() && now >= stat_ids_retry_) {
+        stat_ids_retry_ = now + std::chrono::seconds(5);
+        stat_ids_.resolve(game_);
+    }
     snap.skills = read_skills(game_, player->handle, player->ingame_state,
-                              snap.buffs ? &*snap.buffs : nullptr);
+                              snap.buffs ? &*snap.buffs : nullptr, stat_ids_);
     if (snap.skills) {
         for (const auto& use :
              skills_.tick(cfg, *snap.skills, snap.activity, life, now, snap.skill_status)) {

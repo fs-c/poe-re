@@ -429,6 +429,42 @@ inline constexpr std::uint32_t kActionSkillId = 0x118;
 inline constexpr std::uint32_t kAnimatedClipDuration = 0x1B0;  // float seconds
 inline constexpr std::uint32_t kAnimatedClipElapsed = 0x1B4;   // float seconds
 
+// Resource cache (g_ResourceCache, RVA 0x47C42F0): every loaded game file,
+// .dat tables among them. ResourceCache_Init (RVA 0x21D4860) stores it; the
+// AOB is the end of its shard loop, the store `mov [rip+g], rdi` at +24.
+inline constexpr std::string_view kResourceCacheAob =
+    "48 83 C3 40 48 3B DE 0F 85 ?? ?? ?? ?? C6 05 ?? ?? ?? ?? 01 EB 02 33 FF 48 89 3D "
+    "?? ?? ?? ??";
+inline constexpr std::uint32_t kResourceCacheAobStore = 24;
+// 16 shards of 0x40 (ResourceCacheShard_Find); each a vector of entries
+// {u64 name hash, file object*} at +0x00 (begin) / +0x08 (end).
+inline constexpr std::uint32_t kResourceCacheShards = 16;
+inline constexpr std::uint32_t kResourceCacheShardStride = 0x40;
+inline constexpr std::uint32_t kResourceCacheEntryStride = 0x10;
+inline constexpr std::uint32_t kResourceCacheEntryObject = 0x08;
+// A loaded .dat file (StatsDat_Get returns one for Data/Stats.dat): +0x08
+// wchar_t* name ("Data/Stats.dat"), +0x18 its length; +0x28 -> table whose
+// rows (packed, not aligned) run from +0x00 to +0x08. A row's first field is
+// a pointer to its Id string.
+inline constexpr std::uint32_t kDatFileName = 0x08;
+inline constexpr std::uint32_t kDatFileNameLength = 0x18;
+inline constexpr std::uint32_t kDatFileTable = 0x28;
+inline constexpr std::uint32_t kDatTableRowsBegin = 0x00;
+inline constexpr std::uint32_t kDatTableRowsEnd = 0x08;
+// Stats.dat: 23651 rows in 3.x; a stat's id (in stat containers) is its
+// row index + 1.
+inline constexpr std::uint32_t kStatsDatRowSize = 0x69;
+
+// Stat container: the game's final values, sorted by stat id, as pairs
+// {i32 id, i32 value} from +0xF0 (begin) to +0xF8 (end). The player's Stats
+// component holds one at +0x20 (all of the player's stats after gear,
+// passives, flasks and buffs); each Skill one at +0x118 (what its tooltip
+// shows: hundred_times_attacks_per_second, area radius, mana cost, ...).
+inline constexpr std::uint32_t kStatsComponentContainer = 0x20;
+inline constexpr std::uint32_t kSkillStatsContainer = 0x118;
+inline constexpr std::uint32_t kStatContainerPairsBegin = 0xF0;
+inline constexpr std::uint32_t kStatContainerPairsEnd = 0xF8;
+
 // Skill instance (DumpActor / QueueSkillAndResolveWorld / FUN_14010c120).
 // Actor skill list is binary-searched by this word (FUN_141ee97f0).
 // Session_UseSkillAtTarget's skill argument is this, not kSkillId.

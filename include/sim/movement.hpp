@@ -1,6 +1,8 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 
 // How the character gets around: walking and the movement skills it has.
 // Pure data, no game reads, so the planner (worker thread, explore-plan-test)
@@ -28,8 +30,20 @@ struct MoveSpec {
     float cooldown_s = 0.0f;
 };
 
-// Measured in game (3.29, Shield Charge and Frostblink). The Mover replaces
-// speeds and reaches with what it observes.
+// What the game's stats leave to measure: constants of the game, the same for
+// every character, which the Mover learns (the defaults measured in 3.x) and
+// scales by the stats of the moment, so they hold through gear, flasks and
+// buffs.
+//   walking: cells per second at +0% movement speed (41 at +45%)
+//   travel:  a use's time as a share of the skill's attack time (a leap,
+//            0.46s of 0.85s); seconds for a skill without attack speed
+//   blink:   reach in cells at +0% travel distance (40 at +10%)
+inline constexpr float kWalkBase = 28.0f;
+inline constexpr float kTravelUse = 0.54f;
+inline constexpr float kBlinkBase = 36.0f;
+
+// Defaults for tests and tools that plan without the game (3.29, Shield
+// Charge and Frostblink).
 inline constexpr float kWalkSpeed = 45.0f;
 inline constexpr float kTravelSpeed = 90.0f;
 inline constexpr float kTravelReach = 60.0f;
@@ -43,6 +57,35 @@ inline constexpr float kBlinkCast = 0.05f;
 // Location cells. A click or a movement skill is aimed at most this far ahead:
 // casts aimed ~130 out are dropped by the game.
 inline constexpr int kAimCap = 80;
+
+// A game constant learned from samples: the median of the last kSamples, the
+// default until there are kMinSamples. A few bad samples (cut short, bumped
+// into something) do not move it.
+class Learned {
+   public:
+    static constexpr std::size_t kSamples = 15;
+    static constexpr std::size_t kMinSamples = 3;
+
+    explicit Learned(float prior) : value_(prior) {}
+
+    void add(float sample) {
+        ring_[count_ % kSamples] = sample;
+        ++count_;
+        const std::size_t n = (std::min)(count_, kSamples);
+        if (n >= kMinSamples) {
+            std::array<float, kSamples> sorted = ring_;
+            std::nth_element(sorted.begin(), sorted.begin() + n / 2, sorted.begin() + n);
+            value_ = sorted[n / 2];
+        }
+    }
+    [[nodiscard]] float value() const { return value_; }
+    [[nodiscard]] std::size_t count() const { return count_; }
+
+   private:
+    float value_;
+    std::array<float, kSamples> ring_{};
+    std::size_t count_ = 0;
+};
 
 // What a move toward a point may use. Travel skills stop at monsters in the
 // way, so a fight turns them off near a pack.

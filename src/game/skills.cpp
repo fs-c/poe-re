@@ -384,12 +384,15 @@ void read_detonate_mines(const Game& game, std::uintptr_t actor,
     }
 }
 
+constexpr std::string_view kMoveLockoutBuff = "instant_movement_skill_delay";
+
 }  // namespace
 
 std::optional<SkillsSnapshot> read_skills(const Game& game,
                                           const GameObjectHandle& player,
                                           std::uintptr_t ingame_state,
-                                          const BuffsSnapshot* buffs) {
+                                          const BuffsSnapshot* buffs,
+                                          const StatIds& stat_ids) {
     const auto actor = component(game, player, Component::Actor);
     if (actor == 0) {
         return std::nullopt;
@@ -413,10 +416,29 @@ std::optional<SkillsSnapshot> read_skills(const Game& game,
         if (buffs != nullptr) {
             apply_effect(*skill, *buffs);
         }
+        if (const auto container =
+                game.read<std::uintptr_t>(skill->address + off::kSkillStatsContainer)) {
+            skill->stats = read_stats(game, *container, stat_ids).value_or(StatValues{});
+        }
         snap.skills.push_back(std::move(*skill));
     }
     if (manager != 0) {
         read_detonate_mines(game, actor, manager, snap);
+    }
+    if (const auto stats = component(game, player, Component::Stats); stats != 0) {
+        if (const auto container =
+                game.read<std::uintptr_t>(stats + off::kStatsComponentContainer)) {
+            snap.player_stats =
+                read_stats(game, *container, stat_ids).value_or(StatValues{});
+        }
+    }
+    if (buffs != nullptr) {
+        for (const auto& b : buffs->buffs) {
+            if (b.name == kMoveLockoutBuff && b.timed()) {
+                snap.move_lockout = b.timer;
+                snap.move_lockout_max = b.max_time;
+            }
+        }
     }
     return snap;
 }

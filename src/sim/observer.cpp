@@ -1,6 +1,7 @@
 #include "sim/observer.hpp"
 
 #include <cstdio>
+#include <string_view>
 
 namespace poe::sim {
 namespace {
@@ -123,7 +124,7 @@ void Observer::tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_p
             char id[8];
             std::snprintf(id, sizeof(id), "0x%04x", static_cast<unsigned>(skill) & 0xFFFF);
             auto e = log.event("action");
-            e.add("skill", id).add("using", using_);
+            e.add("skill", id).add("using", using_).add("pos", activity.pos);
             log.write(std::move(e));
         }
     }
@@ -140,6 +141,15 @@ void Observer::tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_p
                 if (!to.contains(buff)) {
                     auto e = log.event("buff");
                     e.add("what", what).add("name", buff.first).add("source", buff.second);
+                    if (std::string_view(what) == "gained") {
+                        for (const auto& b : snap.buffs->buffs) {
+                            if (b.name == buff.first && b.source_id == buff.second &&
+                                b.timed()) {
+                                e.add("duration", b.max_time);
+                                break;
+                            }
+                        }
+                    }
                     log.write(std::move(e));
                 }
             }
