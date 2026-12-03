@@ -166,7 +166,9 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
                           ? gap
                           : Clock::duration::zero();
     memory_.shift(lost);
-    combat_.observe(cfg, activity, life, route.nav().get(), memory_, now, lost);
+    combat_.observe(cfg, activity, life,
+                    skills != nullptr ? skills->find(cfg.attack_id) : nullptr,
+                    route.nav().get(), memory_, now, lost);
     s.danger = combat_.danger();
     s.health = combat_.health();
     s.careful = combat_.careful();

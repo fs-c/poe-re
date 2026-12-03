@@ -17,6 +17,7 @@ enum class Stat : std::uint8_t {
     MovementSpeed,     // movement_velocity_+%
     AttacksPerSecond,  // hundred_times_attacks_per_second (x100)
     TravelDistance,    // skill_maximum_travel_distance_+%
+    DamagePerSecond,   // hundred_times_damage_per_second (x100, the tooltip's)
     Count
 };
 
@@ -25,6 +26,7 @@ inline constexpr std::array<std::string_view, kStatCount> kStatIds = {
     "movement_velocity_+%",
     "hundred_times_attacks_per_second",
     "skill_maximum_travel_distance_+%",
+    "hundred_times_damage_per_second",
 };
 
 struct StatValues {

@@ -5,6 +5,7 @@
 #include "game/skills.hpp"
 #include "sim/config.hpp"
 #include "sim/decide.hpp"
+#include "sim/learned.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -50,8 +51,13 @@ struct FocusView {
 [[nodiscard]] GridPoint sidestep(const ActivitySnapshot& activity, const NavGrid& nav,
                                  GridPoint from, GridPoint aim);
 
-// Monsters: tracks the ones in sight, learns the damage dealt (from kills)
-// and taken, proposes what to fight, and fights it.
+// Share of the attack's tooltip damage per second that lands on a monster
+// (resistances, misses, projectiles' flight) until kills teach it: a guess.
+inline constexpr float kDpsShare = 0.5f;
+
+// Monsters: tracks the ones in sight, learns the share of the attack's
+// tooltip damage that lands (from kills), measures the damage taken,
+// proposes what to fight, and fights it.
 //
 // Stances, from health and the damage coming in (over kDangerWindow).
 // Monsters are walked round, not feared, until they show they are a threat:
@@ -89,9 +95,10 @@ class Combat {
 
     // Every tick auto-play runs, before propose: monsters, damage, health,
     // stance. `gap` is time not played since the last tick, which does not
-    // count against a target.
+    // count against a target. `attack` is the bound attack skill, if any.
     void observe(const AutoPlayConfig& cfg, const ActivitySnapshot& activity,
-                 const LifeSnapshot* life, const NavGrid* nav, EntityMemory& memory,
+                 const LifeSnapshot* life, const SkillSnapshot* attack,
+                 const NavGrid* nav, EntityMemory& memory,
                  std::chrono::steady_clock::time_point now,
                  std::chrono::steady_clock::duration gap);
 
@@ -101,7 +108,9 @@ class Combat {
     [[nodiscard]] bool careful() const { return careful_; }
     [[nodiscard]] float crowd_here() const { return crowd_; }
     [[nodiscard]] float enclosed_here() const { return enclosed_; }
-    [[nodiscard]] float dps() const { return dps_; }
+    // Life per second the attack takes off a monster: the tooltip's damage
+    // per second times the learned share of it that lands. 0 unknown.
+    [[nodiscard]] float dps() const { return tooltip_dps_ * dps_share_.value(); }
     // Risk per second of doing something other than fighting now: the
     // monsters to kill in reach and the damage coming in. Set by propose.
     [[nodiscard]] float threat() const { return threat_; }
@@ -185,7 +194,10 @@ class Combat {
     // The last scan of hostiles was incomplete: absent monsters may still be
     // there.
     bool blind_ = false;
-    float dps_ = 0.0f;
+    // The attack's tooltip damage per second, and the share of it that lands
+    // (resistances, misses, projectiles' flight), learned from kills.
+    float tooltip_dps_ = 0.0f;
+    Learned dps_share_{kDpsShare};
     float threat_ = 0.0f;
     float window_s_ = 0.0f;
     float glide_s_ = 0.0f;

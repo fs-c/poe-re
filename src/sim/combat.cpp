@@ -82,7 +82,6 @@ constexpr auto kAttackStartGrace = std::chrono::milliseconds(250);
 // A live CurrentAction is one swing. Past this, stop waiting so a channel
 // that is never destroyed cannot hold the Pilot.
 constexpr auto kAttackHoldMax = std::chrono::milliseconds(2000);
-constexpr float kLearn = 0.3f;
 // Worth of a monster with no limit (never given up; worth a lot, but not so
 // much that an errand right there waits for it), of one attack on the way and
 // what it takes, and a kill time guessed before anything is known.
@@ -204,9 +203,13 @@ bool crowded(const ActivitySnapshot& activity, GridPoint from, GridPoint to) {
 }
 
 void Combat::observe(const AutoPlayConfig& cfg, const ActivitySnapshot& activity,
-                     const LifeSnapshot* life, const NavGrid* nav, EntityMemory& memory,
-                     Clock::time_point now, Clock::duration gap) {
+                     const LifeSnapshot* life, const SkillSnapshot* attack,
+                     const NavGrid* nav, EntityMemory& memory, Clock::time_point now,
+                     Clock::duration gap) {
     window_s_ = cfg.dps_window_s;
+    tooltip_dps_ =
+        attack != nullptr ? static_cast<float>(attack->stats[Stat::DamagePerSecond]) / 100.0f
+                          : 0.0f;
     glide_s_ = cfg.glide_s;
     if (gap > Clock::duration::zero()) {
         for (auto& [id, t] : tracks_) {
@@ -342,11 +345,13 @@ void Combat::track(const ActivitySnapshot& activity, EntityMemory& memory,
         if (hit != Clock::time_point{} && t.dist <= kKillNear &&
             t.life_at_hit > 0) {
             const float took = seconds(t.seen - hit);
-            if (took >= 0.2f) {
-                const float sample = static_cast<float>(t.life_at_hit) / took;
-                dps_ = dps_ <= 0.0f ? sample : dps_ + kLearn * (sample - dps_);
-                dbg("combat: #%d killed, rarity %d life %d in %.1fs, dps %.0f", it->first,
-                    t.rarity, t.life_at_hit, took, dps_);
+            if (took >= 0.2f && tooltip_dps_ > 0.0f) {
+                const float dealt = static_cast<float>(t.life_at_hit) / took;
+                dps_share_.add(dealt / tooltip_dps_);
+                dbg("combat: #%d killed, rarity %d life %d in %.1fs: %.0f/s, %.2f of the "
+                    "tooltip's %.0f (%zu samples)",
+                    it->first, t.rarity, t.life_at_hit, took, dealt, dps_share_.value(),
+                    tooltip_dps_, dps_share_.count());
             }
         } else {
             dbg("combat: #%d lost, rarity %d at %.0f cells, life %d/%d", it->first,
@@ -397,7 +402,8 @@ float Combat::expected_s(const Track& t, Clock::time_point hit, Clock::time_poin
     if (const float left = eta(t, hit, now); left >= 0.0f) {
         return left;
     }
-    return dps_ > 0.0f ? static_cast<float>(t.life) / dps_ : kGuessKill;
+    const float d = dps();
+    return d > 0.0f ? static_cast<float>(t.life) / d : kGuessKill;
 }
 
 bool Combat::swinging(const SkillsSnapshot& skills, Clock::time_point now) {

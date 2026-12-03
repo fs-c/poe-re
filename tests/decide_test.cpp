@@ -272,7 +272,7 @@ void test_combat() {
     const auto tick = [&](Combat& c, bool with_attack = true,
                           std::optional<GridPoint> guard = std::nullopt) {
         p.act.pos = p.pos;
-        c.observe(p.cfg, p.act, &life, p.nav.get(), p.memory, p.t, {});
+        c.observe(p.cfg, p.act, &life, nullptr, p.nav.get(), p.memory, p.t, {});
         World w = p.world();
         w.attack = with_attack ? &attack : nullptr;
         w.careful = c.careful();
@@ -517,7 +517,7 @@ void test_combat() {
         q.act.pos = q.pos;
         q.act.monsters = {monster(40, {102, 104}, kRarityUnique)};
         Combat c;
-        c.observe(q.cfg, q.act, &life, q.nav.get(), q.memory, q.t, {});
+        c.observe(q.cfg, q.act, &life, nullptr, q.nav.get(), q.memory, q.t, {});
         World w = q.world();
         w.attack = &attack;
         std::vector<Task> tasks;
