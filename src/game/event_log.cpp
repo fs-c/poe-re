@@ -1,5 +1,7 @@
 #include "game/event_log.hpp"
 
+#include "build_id.hpp"
+#include "game/json_line.hpp"
 #include "game/log.hpp"
 
 #define WIN32_LEAN_AND_MEAN
@@ -8,6 +10,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
+#include <iterator>
+#include <optional>
 #include <system_error>
 #include <utility>
 
@@ -52,6 +57,114 @@ std::string local_time(const char* fmt) {
 // Others may read it meanwhile (tools/events.py tail).
 std::FILE* open_for_write(const std::filesystem::path& path) {
     return _wfsopen(path.c_str(), L"wb", _SH_DENYWR);
+}
+
+std::int64_t unix_ms(const FILETIME& ft) {
+    const auto ticks = (static_cast<std::int64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+    return (ticks - 116444736000000000LL) / 10000;  // 100 ns since 1601
+}
+
+std::int64_t unix_ms_now() {
+    FILETIME ft{};
+    GetSystemTimeAsFileTime(&ft);
+    return unix_ms(ft);
+}
+
+std::string segment_name(const std::string& stem, int segment) {
+    char name[64];
+    std::snprintf(name, sizeof(name), "%s-%03d.jsonl", stem.c_str(), segment);
+    return name;
+}
+
+// "<yyyymmdd-hhmmss>-<nnn>.jsonl": the stem and the segment number.
+std::optional<std::pair<std::string, int>> parse_segment_name(const std::string& name) {
+    if (name.size() != 25 || name[8] != '-' || name[15] != '-' || !name.ends_with(".jsonl")) {
+        return std::nullopt;
+    }
+    for (std::size_t i = 0; i < 19; ++i) {
+        if (i != 8 && i != 15 && (name[i] < '0' || name[i] > '9')) {
+            return std::nullopt;
+        }
+    }
+    return std::pair{name.substr(0, 15), std::stoi(name.substr(16, 3))};
+}
+
+std::vector<std::string> read_lines(const std::filesystem::path& path) {
+    std::vector<std::string> out;
+    std::ifstream in(path, std::ios::binary);
+    std::string line;
+    while (std::getline(in, line)) {
+        out.push_back(std::move(line));
+    }
+    return out;
+}
+
+// The newest session in a directory, when `process` began it: its stem, the
+// number of its next segment and its start (Unix ms).
+struct OnDisk {
+    std::string stem;
+    int next = 0;
+    std::int64_t start_ms = 0;
+};
+
+std::optional<OnDisk> session_of(const std::filesystem::path& dir, const LogProcess& process) {
+    OnDisk s;
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        const auto seg = parse_segment_name(entry.path().filename().string());
+        if (!seg) {
+            continue;
+        }
+        if (seg->first > s.stem) {
+            s.stem = seg->first;
+            s.next = 0;
+        }
+        if (seg->first == s.stem) {
+            s.next = (std::max)(s.next, seg->second + 1);
+        }
+    }
+    if (s.stem.empty()) {
+        return std::nullopt;
+    }
+    std::ifstream in(dir / segment_name(s.stem, 0), std::ios::binary);
+    std::string first;
+    if (!std::getline(in, first)) {
+        return std::nullopt;
+    }
+    const auto head = JsonLine::parse(first);
+    if (!head || head->ev() != "session" || head->str("what") != "start" ||
+        head->integer("pid") != static_cast<std::int64_t>(process.pid) ||
+        head->integer("process") != process.created_ms) {
+        return std::nullopt;
+    }
+    const auto start = head->integer("epoch_ms");
+    if (!start) {
+        return std::nullopt;
+    }
+    s.start_ms = *start;
+    return s;
+}
+
+// The lines since the session's last "area" line, that one first; segments
+// are read newest first until one has it. Empty when none has.
+std::vector<std::string> area_lines(const std::filesystem::path& dir, const std::string& stem,
+                                    int next) {
+    std::vector<std::string> out;
+    for (int seg = next - 1; seg >= 0; --seg) {
+        auto lines = read_lines(dir / segment_name(stem, seg));
+        // The header is written first and quotes in a string are escaped:
+        // only an "area" event has this.
+        const auto it = std::find_if(lines.rbegin(), lines.rend(), [](const std::string& l) {
+            return l.find("\"ev\":\"area\",") != std::string::npos;
+        });
+        const auto from = it == lines.rend() ? lines.begin() : std::prev(it.base());
+        out.insert(out.begin(), std::make_move_iterator(from),
+                   std::make_move_iterator(lines.end()));
+        if (it != lines.rend()) {
+            return out;
+        }
+    }
+    return {};
 }
 
 }  // namespace
@@ -114,6 +227,20 @@ Event& Event::add(std::string_view k, GridPoint v) {
     return *this;
 }
 
+Event& Event::add(std::string_view k, const std::vector<GridPoint>& v) {
+    key(k);
+    line_ += '[';
+    for (std::size_t i = 0; i < v.size(); ++i) {
+        line_ += i > 0 ? ",[" : "[";
+        line_ += std::to_string(v[i].x);
+        line_ += ',';
+        line_ += std::to_string(v[i].y);
+        line_ += ']';
+    }
+    line_ += ']';
+    return *this;
+}
+
 Event& Event::add(std::string_view k, const std::vector<std::string>& v) {
     key(k);
     line_ += '[';
@@ -138,8 +265,19 @@ std::string Event::finish() && {
     return std::move(line_);
 }
 
+LogProcess LogProcess::current() {
+    LogProcess p;
+    p.pid = GetCurrentProcessId();
+    FILETIME created{};
+    FILETIME unused[3]{};
+    if (GetProcessTimes(GetCurrentProcess(), &created, &unused[0], &unused[1], &unused[2])) {
+        p.created_ms = unix_ms(created);
+    }
+    return p;
+}
+
 std::vector<std::string> files_over_cap(std::vector<LogFile> files, std::uint64_t cap,
-                                        std::string_view keep) {
+                                        const std::vector<std::string>& keep) {
     std::uint64_t total = 0;
     for (const auto& f : files) {
         total += f.size;
@@ -151,7 +289,7 @@ std::vector<std::string> files_over_cap(std::vector<LogFile> files, std::uint64_
         if (total <= cap) {
             break;
         }
-        if (f.name == keep) {
+        if (std::find(keep.begin(), keep.end(), f.name) != keep.end()) {
             continue;
         }
         total -= f.size;
@@ -164,21 +302,55 @@ EventLog::~EventLog() {
     stop();
 }
 
-bool EventLog::start(std::filesystem::path dir) {
+bool EventLog::start(std::filesystem::path dir, LogProcess process) {
     if (thread_.joinable() || dir.empty()) {
         return false;
     }
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     dir_ = std::move(dir);
-    stem_ = local_time("%04u%02u%02u-%02u%02u%02u");
-    start_ = Clock::now();
-    segment_ = 0;
     stopping_.store(false);
+    open_session(process);
     thread_ = std::thread([this] { run(); });
     g_sink_log.store(this, std::memory_order_release);
     g_dbg_sink.store(&EventLog::sink, std::memory_order_release);
     return true;
+}
+
+void EventLog::open_session(const LogProcess& process) {
+    const auto now_ms = unix_ms_now();
+    resume_.clear();
+    area_.store(0);
+    on_.store(true);
+    if (const auto s = session_of(dir_, process)) {
+        stem_ = s->stem;
+        segment_ = s->next;
+        start_ = Clock::now() - std::chrono::milliseconds(now_ms - s->start_ms);
+        resume_ = area_lines(dir_, stem_, segment_);
+        if (!resume_.empty()) {
+            if (const auto head = JsonLine::parse(resume_.front())) {
+                area_.store(head->area());
+            }
+        }
+        auto e = event("reload");
+        e.add("build", kBuildId).add("log", kFormat);
+        e.add("resume_lines", static_cast<std::int64_t>(resume_.size()));
+        write(std::move(e));
+        return;
+    }
+    stem_ = local_time("%04u%02u%02u-%02u%02u%02u");
+    segment_ = 0;
+    start_ = Clock::now();
+    auto e = event("session");
+    e.add("what", "start");
+    e.add("when", local_time("%04u-%02u-%02u %02u:%02u:%02u"));
+    e.add("build", kBuildId).add("log", kFormat);
+    e.add("pid", process.pid).add("process", process.created_ms).add("epoch_ms", now_ms);
+    write(std::move(e));
+}
+
+std::vector<std::string> EventLog::take_resume() {
+    return std::exchange(resume_, {});
 }
 
 void EventLog::stop() {
@@ -187,30 +359,21 @@ void EventLog::stop() {
     }
     g_dbg_sink.store(nullptr, std::memory_order_release);
     g_sink_log.store(nullptr, std::memory_order_release);
-    if (on()) {
-        auto e = event("session");
-        e.add("what", "stop");
-        std::string line = std::move(e).finish();
-        if (mu_.try_lock_for(kStopWait)) {
-            queue_.push_back({std::move(line), {}, false});
-            mu_.unlock();
-        }
+    auto e = event("session");
+    e.add("what", "stop");
+    std::string line = std::move(e).finish();
+    if (mu_.try_lock_for(kStopWait)) {
+        queue_.push_back({std::move(line), {}, false});
+        mu_.unlock();
     }
+    on_.store(false);
     stopping_.store(true);
     cv_.notify_all();
     thread_.join();
 }
 
-void EventLog::configure(bool on, std::uint64_t cap_bytes) {
+void EventLog::configure(std::uint64_t cap_bytes) {
     cap_.store(cap_bytes, std::memory_order_relaxed);
-    if (on_.exchange(on) || !on) {
-        return;
-    }
-    auto e = event("session");
-    e.add("what", "start");
-    e.add("when", local_time("%04u-%02u-%02u %02u:%02u:%02u"));
-    e.add("build", __DATE__ " " __TIME__);
-    write(std::move(e));
 }
 
 Event EventLog::event(std::string_view ev) const {
@@ -260,9 +423,7 @@ void EventLog::sink(const char* text) {
 }
 
 void EventLog::open_segment() {
-    char name[64];
-    std::snprintf(name, sizeof(name), "%s-%03d.jsonl", stem_.c_str(), segment_++);
-    const auto path = dir_ / name;
+    const auto path = dir_ / segment_name(stem_, segment_++);
     file_ = open_for_write(path);
     written_ = 0;
     if (file_ == nullptr) {
@@ -299,8 +460,11 @@ void EventLog::enforce_cap() {
         files.push_back({entry.path().filename().string(), entry.file_size(ec),
                          entry.last_write_time(ec).time_since_epoch().count()});
     }
-    const std::string keep =
-        file_ != nullptr ? std::filesystem::path(path()).filename().string() : "";
+    // The session's first segment has its start, which a reload continues from.
+    std::vector<std::string> keep{segment_name(stem_, 0)};
+    if (file_ != nullptr) {
+        keep.push_back(std::filesystem::path(path()).filename().string());
+    }
     for (const auto& name : files_over_cap(std::move(files), cap_.load(), keep)) {
         std::filesystem::remove(dir_ / name, ec);
     }
@@ -348,13 +512,10 @@ void EventLog::run() {
             }
         }
         batch.clear();
-        if (dropped > 0 && on()) {
+        if (dropped > 0) {
             auto e = event("dropped");
             e.add("lines", static_cast<std::int64_t>(dropped));
             put_line(std::move(e).finish());
-        }
-        if (!on()) {
-            close_segment();
         }
         if (file_ != nullptr && Clock::now() - flushed >= kFlushEvery) {
             std::fflush(file_);

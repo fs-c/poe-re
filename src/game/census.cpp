@@ -2,10 +2,12 @@
 
 #include "game/activity.hpp"
 #include "game/handle.hpp"
+#include "game/json_line.hpp"
 #include "game/offsets.hpp"
 #include "game/std_map.hpp"
 
 #include <cmath>
+#include <cstdlib>
 
 namespace poe {
 namespace {
@@ -47,6 +49,8 @@ const char* change_name(CensusChange c) {
             return "sleep";
         case CensusChange::Wake:
             return "wake";
+        case CensusChange::Adopt:
+            return "adopt";
     }
     return "?";
 }
@@ -58,6 +62,48 @@ void EntityCensus::reset() {
     info_.clear();
     next_awake_ = {};
     next_sleep_ = {};
+}
+
+void EntityCensus::resume(const std::vector<std::string>& lines) {
+    if (lines.empty()) {
+        return;
+    }
+    const auto head = JsonLine::parse(lines.front());
+    const auto address = head ? head->str("address") : std::nullopt;
+    if (!address) {
+        return;
+    }
+    reset();
+    area_ = std::strtoull(address->c_str(), nullptr, 16);
+    areas_ = head->area();
+    struct Logged {
+        std::string path;
+        GridPoint at{};
+        bool awake = false;
+    };
+    std::unordered_map<std::uint32_t, Logged> known;
+    for (const auto& text : lines) {
+        const auto line = JsonLine::parse(text);
+        if (!line || line->ev() != "entity") {
+            continue;
+        }
+        const auto id = static_cast<std::uint32_t>(line->integer("id").value_or(0));
+        const auto what = line->str("what").value_or("");
+        if (what == "gone") {
+            known.erase(id);
+            continue;
+        }
+        auto& k = known[id];
+        if (what == "appear") {
+            k.path = line->str("path").value_or("");
+        }
+        k.at = line->point("pos").value_or(k.at);
+        k.awake = line->str("list") == "awake";
+    }
+    for (const auto& [id, k] : known) {
+        book_.seed(id, k.awake);
+        info_[id] = Info{k.path, k.at, 0, false};
+    }
 }
 
 void EntityCensus::tick(const Game& game, std::uintptr_t area, GridPoint pos,
@@ -75,8 +121,7 @@ void EntityCensus::tick(const Game& game, std::uintptr_t area, GridPoint pos,
             log.write(std::move(e));
         }
     }
-    if (area == 0 || !log.on()) {
-        // Turned on again later, everything there is then appears.
+    if (area == 0) {
         reset();
         return;
     }
@@ -130,6 +175,18 @@ void EntityCensus::apply(const Game& game, const std::vector<CensusBook::Change>
                          GridPoint pos, EventLog& log) {
     for (const auto& c : changes) {
         const auto addr = address.find(c.id);
+        if (c.what == CensusChange::Adopt) {
+            // Logged before the reload: only what is not in the log is read.
+            const auto it = info_.find(c.id);
+            if (it != info_.end() && addr != address.end()) {
+                if (const auto handle = read_handle(game, addr->second)) {
+                    it->second.life = read_components(game, *handle).get(Component::Life);
+                    it->second.alive =
+                        it->second.life != 0 && life_now(game, it->second.life) > 0;
+                }
+            }
+            continue;
+        }
         if (c.what == CensusChange::Appear && addr != address.end()) {
             Info info;
             if (const auto path = read_entity_path(game, addr->second)) {

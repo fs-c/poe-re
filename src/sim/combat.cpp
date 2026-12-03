@@ -93,7 +93,6 @@ constexpr float kGuessKill = 1.5f;
 // per health max lost per second.
 constexpr float kThreatPerMonster = 10.0f;
 constexpr float kLifeWorth = 50.0f;
-constexpr const char* kGaveUpBudget = "taking longer than it is worth";
 
 float seconds(Clock::duration d) {
     return std::chrono::duration<float>(d).count();

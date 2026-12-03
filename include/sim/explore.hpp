@@ -134,6 +134,14 @@ class Explorer {
     // cells of walking. Empty when there is no leg.
     [[nodiscard]] std::vector<GridPoint> ahead(float reach) const;
 
+    // A reload: the area as the last overlay left it (from the event log).
+    // Coverage is stamped again from where the player was (`seen`), and the
+    // cells given up (`skipped`, any location cell in them) stay given up.
+    void restore(const std::shared_ptr<const WalkMap>& walk, const std::vector<GridPoint>& seen,
+                 const std::vector<GridPoint>& skipped);
+    // The cells given up since the last call (their centres), for the event log.
+    [[nodiscard]] std::vector<GridPoint> take_skipped() { return std::exchange(skipped_new_, {}); }
+
     // The walk grid's floor, for goals off the route. Null before the first
     // plan.
     [[nodiscard]] const std::shared_ptr<const NavGrid>& nav() const { return nav_; }
@@ -183,6 +191,7 @@ class Explorer {
     std::shared_ptr<const NavGrid> nav_;
     Coverage coverage_;
     std::vector<std::uint8_t> skipped_;
+    std::vector<GridPoint> skipped_new_;
     std::optional<Tour> tour_;
     std::size_t stop_ = 0;
     std::vector<StopState> stop_state_;

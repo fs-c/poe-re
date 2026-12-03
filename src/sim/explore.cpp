@@ -73,6 +73,7 @@ void Explorer::reset() {
     nav_.reset();
     coverage_ = {};
     skipped_.clear();
+    skipped_new_.clear();
     tour_.reset();
     stop_state_.clear();
     tour_id_ = 0;
@@ -166,6 +167,20 @@ void Explorer::track_walk(const std::shared_ptr<const WalkMap>& walk) {
     dbg("explore: %s", replan_reason_.c_str());
     coverage_.reset(walk->width, walk->height);
     skipped_.assign(static_cast<std::size_t>(coverage_.size()), 0);
+}
+
+void Explorer::restore(const std::shared_ptr<const WalkMap>& walk,
+                       const std::vector<GridPoint>& seen,
+                       const std::vector<GridPoint>& skipped) {
+    track_walk(walk);
+    for (const auto& p : seen) {
+        coverage_.stamp(p, kKnownRange);
+    }
+    for (const auto& p : skipped) {
+        if (p.x >= 0 && p.y >= 0 && p.x < walk->width && p.y < walk->height) {
+            skipped_[static_cast<std::size_t>(coverage_.cell_of(p))] = 1;
+        }
+    }
 }
 
 void Explorer::launch(GridPoint from, std::optional<GridPoint> goal) {
@@ -283,6 +298,7 @@ void Explorer::leave_stop(StopState state) {
     for (const int t : tour_->stops[stop_].targets) {
         if (!coverage_.covered(t)) {
             skipped_[static_cast<std::size_t>(t)] = 1;
+            skipped_new_.push_back(Coverage::centre(t % coverage_.width(), t / coverage_.width()));
             ++unseen;
         }
     }

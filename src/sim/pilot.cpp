@@ -29,7 +29,6 @@ constexpr float kExploreRate = 1.0f;
 // never left alone.
 constexpr auto kStallBan = std::chrono::seconds(4);
 constexpr int kMaxStalls = 3;
-constexpr const char* kStalled = "moving there got nowhere";
 
 bool stall_watched(TaskKind kind) {
     return kind != TaskKind::Explore && kind != TaskKind::Leave;
@@ -250,7 +249,7 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
     for (auto& t : tasks) {
         const Memo* m = stall_watched(t.key.kind) ? memory_.find(t.key) : nullptr;
         if (t.why_not == nullptr && m != nullptr && m->stalled_until > now) {
-            t.why_not = kStalled;
+            t.why_not = kGaveUpStalled;
         }
     }
     // Errands off the fight put what is coming in at stake, and the crowd
@@ -344,11 +343,11 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
         Memo& m = memory_[task.key];
         m.stalled_until = now + kStallBan;
         if (++m.stalls >= kMaxStalls) {
-            m.gave_up = kStalled;
+            m.gave_up = kGaveUpStalled;
         }
         dbg("pilot: %s %s stalled at %d,%d (%d)%s", task_kind_name(task.key.kind),
             task.label.c_str(), here.x, here.y, m.stalls,
-            m.gave_up == kStalled ? ", given up" : "");
+            m.gave_up == kGaveUpStalled ? ", given up" : "");
     }
     s.mode = in.mode;
     s.note = std::move(in.note);

@@ -199,9 +199,7 @@ struct Config {
     int near_range = 16;
     // Keep-up recasts land within N(0, jitter) seconds of the expiry.
     float jitter_s = 0.08f;
-    // Write everything observed to the event log (EventLog), keeping at most
-    // event_log_cap_mb of it.
-    bool event_log = true;
+    // The event log (EventLog), always written: at most this much of it.
     int event_log_cap_mb = 1024;
 };
 

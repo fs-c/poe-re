@@ -50,6 +50,14 @@ function(poe_target name)
     target_compile_options(${name} PRIVATE /W4 /permissive- /utf-8)
 endfunction()
 
+# poe::kBuildId (include/build_id.hpp), from git at every build.
+set(POE_BUILD_ID "${CMAKE_BINARY_DIR}/build_id.cpp")
+add_custom_target(build-id
+    COMMAND "${CMAKE_COMMAND}" "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}" "-DOUT=${POE_BUILD_ID}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_id.cmake"
+    BYPRODUCTS "${POE_BUILD_ID}"
+)
+
 # Pure logic, no game reads: also built into the test and the planner CLI.
 set(POE_SIM_PURE_SOURCES
     src/sim/activate.cpp
@@ -63,7 +71,11 @@ set(POE_SIM_PURE_SOURCES
     src/sim/keep_up.cpp
     src/sim/loot.cpp
     src/sim/skill_auto.cpp
+    src/sim/resume.cpp
+    src/sim/observer.cpp
     src/game/event_log.cpp
+    src/game/json_line.cpp
+    ${POE_BUILD_ID}
 )
 
 set(POE_INPROC_SOURCES
@@ -84,7 +96,6 @@ set(POE_INPROC_SOURCES
     ${POE_SIM_PURE_SOURCES}
     src/sim/mover.cpp
     src/sim/pilot.cpp
-    src/sim/observer.cpp
     src/sim/sim.cpp
     src/ui/panel.cpp
     src/ui/map.cpp
@@ -113,6 +124,7 @@ set(POE_TEST_SOURCES
     tests/automation_test.cpp
     tests/decide_test.cpp
     tests/event_log_test.cpp
+    tests/resume_test.cpp
 )
 add_executable(sim-test ${POE_TEST_SOURCES})
 poe_target(sim-test)
@@ -123,5 +135,9 @@ set(POE_CLI_SOURCES src/sim/explore_plan.cpp src/sim/explore_plan_cli.cpp)
 add_executable(explore-plan-cli ${POE_CLI_SOURCES})
 poe_target(explore-plan-cli)
 
-add_executable(poe-load src/load.cpp)
+add_executable(poe-load src/load.cpp ${POE_BUILD_ID})
 poe_target(poe-load)
+
+foreach(target poe-inproc sim-test poe-load)
+    add_dependencies(${target} build-id)
+endforeach()

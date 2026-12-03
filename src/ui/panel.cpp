@@ -673,7 +673,7 @@ bool settings_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, View& view) 
             "end, cut at three times it.");
 
     ImGui::SeparatorText("Event log");
-    changed |= ImGui::Checkbox("Write the event log", &cfg.event_log);
+    ImGui::TextDisabled("Always written: a reload resumes from it.");
     tooltip("Everything observed (areas, every entity appearing and going, deaths, "
             "the player's position, vitals, actions and buffs, items, chests, doors, "
             "your keys and clicks, auto-play, the debug log) as JSON lines in "

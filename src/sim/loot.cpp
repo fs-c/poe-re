@@ -115,7 +115,7 @@ void Looter::judge(const std::vector<GroundItem>& ground, EntityMemory& memory,
             dbg("loot: %s walk cut short %.0f cells away, try %d", p.item.name.c_str(),
                 away, ++m.cut_short);
             if (m.cut_short >= kMaxCutShort) {
-                m.gave_up = "walks there cut short";
+                m.gave_up = kGaveUpCutShort;
             }
         } else {
             failures_ = 0;

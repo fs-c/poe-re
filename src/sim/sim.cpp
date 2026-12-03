@@ -22,6 +22,8 @@ constexpr auto kInputMoveEvery = std::chrono::milliseconds(50);
 constexpr float kSlowTickMs = 4.0f;
 constexpr auto kSlowLogEvery = std::chrono::seconds(1);
 constexpr auto kPeakHold = std::chrono::seconds(2);
+// How long a reload waits for its area's walk grid to resume there.
+constexpr auto kResumeWait = std::chrono::seconds(10);
 
 float ms(Clock::time_point from, Clock::time_point to) {
     return std::chrono::duration<float, std::milli>(to - from).count();
@@ -152,6 +154,49 @@ void Sim::run_queued(const Controls& ctl) {
     }
 }
 
+void Sim::resume(std::uintptr_t area, const ActivitySnapshot& activity, Clock::time_point now) {
+    const Resume& r = *resume_;
+    auto e = events_.event("resume");
+    if (area != r.address) {
+        e.add("dropped", "another area");
+    } else if ((!activity.valid || !activity.walk) && now < resume_by_) {
+        return;  // not yet
+    } else if (!activity.valid || !activity.walk) {
+        e.add("dropped", "walk grid not read");
+    } else if (r.walk_w != 0 &&
+               (activity.walk->width != r.walk_w || activity.walk->height != r.walk_h)) {
+        e.add("dropped", "another walk grid");
+    } else {
+        explorer_.restore(activity.walk, r.seen, r.skipped);
+        if (r.running) {
+            auto_play_ = true;
+            if (r.destination) {
+                explorer_.go_to(*r.destination);
+            } else {
+                explorer_.start();
+            }
+            for (const auto& m : r.memos) {
+                pilot_.memory()[m.key] = memo_from(m, now);
+            }
+            memo_log_.adopt(pilot_.memory());
+        }
+        e.add("seen", static_cast<std::int64_t>(r.seen.size()));
+        e.add("skipped", static_cast<std::int64_t>(r.skipped.size()));
+        e.add("running", r.running);
+        if (r.destination) {
+            e.add("to", *r.destination);
+        }
+        e.add("memos", static_cast<std::int64_t>(r.running ? r.memos.size() : 0));
+        if (!r.dropped.empty()) {
+            e.add("dropped_kinds", r.dropped);
+        }
+        dbg("resume: %zu positions, %zu cells given up, %zu memos, auto-play %s", r.seen.size(),
+            r.skipped.size(), r.memos.size(), r.running ? "on" : "off");
+    }
+    events_.write(std::move(e));
+    resume_.reset();
+}
+
 void Sim::tick(const std::function<void()>& request_pause) {
     const auto started = Clock::now();
     FrameSnapshot snap;
@@ -159,6 +204,14 @@ void Sim::tick(const std::function<void()>& request_pause) {
         snap.status = "scanning the game";
         publish(std::move(snap));
         return;
+    }
+    if (!resume_taken_) {
+        resume_taken_ = true;
+        const auto lines = events_.take_resume();
+        census_.resume(lines);
+        observer_.resume(lines);
+        resume_ = fold_resume(lines);
+        resume_by_ = Clock::now() + kResumeWait;
     }
     auto player = locator_.refresh(game_);
     if (!player) {
@@ -177,8 +230,7 @@ void Sim::tick(const std::function<void()>& request_pause) {
         toggle = std::exchange(toggle_auto_play_, false);
         go_to = std::exchange(go_to_, std::nullopt);
     }
-    events_.configure(cfg.event_log,
-                      static_cast<std::uint64_t>(cfg.event_log_cap_mb) << 20);
+    events_.configure(static_cast<std::uint64_t>(cfg.event_log_cap_mb) << 20);
     if (player->life) {
         player->life->es_counts_against_mana = cfg.es_counts_against_mana;
     }
@@ -211,8 +263,8 @@ void Sim::tick(const std::function<void()>& request_pause) {
     const auto activity_from = Clock::now();
     snap.activity =
         activity_.update(game_, player->handle, player->session, cfg.near_range, now);
-    census_.tick(game_, read_session_area(game_, player->session), snap.activity.pos, now,
-                 events_);
+    const auto area = read_session_area(game_, player->session);
+    census_.tick(game_, area, snap.activity.pos, now, events_);
     snap.times.activity = ms(activity_from, Clock::now());
     if (snap.buffs) {
         snap.flasks = read_flask_bar(game_, player->session, *snap.buffs);
@@ -247,6 +299,10 @@ void Sim::tick(const std::function<void()>& request_pause) {
     }
     run_queued(ctl);
 
+    if (resume_ && area != 0) {
+        resume(area, snap.activity, now);
+    }
+
     // Auto-play. The route plans with the movement the Pilot has. The Pilot
     // neither fights nor moves while the game is paused or the player is in
     // control; planning carries on.
@@ -280,6 +336,9 @@ void Sim::tick(const std::function<void()>& request_pause) {
                           : MoveSkills{};
     const auto explore_from = Clock::now();
     explorer_.update(snap.activity, pilot_.model(move), now);
+    if (const auto cells = explorer_.take_skipped(); !cells.empty()) {
+        log_skipped(events_, cells);
+    }
     // The Explorer ends auto-play when the area is explored.
     auto_play_ = auto_play_ && explorer_.running();
     const PilotHold hold = snap.paused            ? PilotHold::Paused
@@ -288,11 +347,15 @@ void Sim::tick(const std::function<void()>& request_pause) {
     const auto pilot_from = Clock::now();
     snap.pilot = pilot_.tick(cfg.auto_play, snap.activity, skills, life, move,
                              explorer_, ctl, now, hold);
+    memo_log_.tick(pilot_.memory(), now, events_);
     const auto publish_from = Clock::now();
     snap.explore = explorer_.snapshot();
     snap.explore.running = auto_play_;
     snap.explore.manual_left_s = snap.paused ? 0.0f : manual_left_s;
-    observer_.tick(snap, now, events_);
+    if (!resume_) {
+        // Until then it would log the state before the resume.
+        observer_.tick(snap, now, events_);
+    }
     snap.event_log = events_.path();
     const auto done = Clock::now();
     auto& t = snap.times;

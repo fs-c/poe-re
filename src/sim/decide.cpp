@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
+#include <set>
 
 namespace poe::sim {
 namespace {
@@ -41,6 +43,30 @@ const char* task_kind_name(TaskKind kind) {
             return "explore";
     }
     return "?";
+}
+
+std::optional<TaskKind> task_kind_named(std::string_view name) {
+    for (const auto k : {TaskKind::Leave, TaskKind::Kill, TaskKind::Loot, TaskKind::Activate,
+                         TaskKind::Guard, TaskKind::Explore}) {
+        if (name == task_kind_name(k)) {
+            return k;
+        }
+    }
+    return std::nullopt;
+}
+
+const char* gave_up_named(std::string_view text) {
+    for (const char* known :
+         {kGaveUpCutShort, kGaveUpClicks, kGaveUpStayed, kGaveUpBudget, kGaveUpStalled}) {
+        if (text == known) {
+            return known;
+        }
+    }
+    // Kept for good: a set's strings do not move.
+    static std::mutex mu;
+    static std::set<std::string, std::less<>> others;
+    std::lock_guard<std::mutex> lock(mu);
+    return others.emplace(text).first->c_str();
 }
 
 const char* lock_name(Lock lock) {
@@ -83,6 +109,15 @@ const char* pilot_mode_name(PilotMode mode) {
             return "route";
     }
     return "?";
+}
+
+PilotMode pilot_mode_named(std::string_view name) {
+    for (int m = 0; m <= static_cast<int>(PilotMode::Route); ++m) {
+        if (name == pilot_mode_name(static_cast<PilotMode>(m))) {
+            return static_cast<PilotMode>(m);
+        }
+    }
+    return PilotMode::Off;
 }
 
 DecisionTrace Arbiter::choose(std::vector<Task> tasks, Lock lock, Clock::time_point now) {
@@ -173,7 +208,7 @@ void EntityMemory::shift(Clock::duration gap) {
     }
 }
 
-std::size_t EntityMemory::Hash::operator()(const TaskKey& k) const {
+std::size_t TaskKeyHash::operator()(const TaskKey& k) const {
     std::size_t h = static_cast<std::size_t>(k.kind);
     h = h * 1000003u ^ static_cast<std::uint32_t>(k.id);
     h = h * 1000003u ^ static_cast<std::uint32_t>(k.place.x);

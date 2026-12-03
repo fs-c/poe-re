@@ -16,3 +16,4 @@ void test_explore_plan();
 void test_automation();
 void test_decide();
 void test_event_log();
+void test_reload();

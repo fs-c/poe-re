@@ -1,6 +1,9 @@
 #include "sim/observer.hpp"
 
+#include "game/json_line.hpp"
+
 #include <cstdio>
+#include <cstdlib>
 #include <string_view>
 
 namespace poe::sim {
@@ -34,8 +37,22 @@ std::uint64_t fnv1a(const std::vector<std::uint8_t>& bytes) {
     return h;
 }
 
+int step(std::int64_t current, std::int64_t max) {
+    return max > 0 ? static_cast<int>(current * 20 / max) : 0;
+}
+
 int step(const VitalPool& p) {
-    return p.max > 0 ? p.current * 20 / p.max : 0;
+    return step(p.current, p.max);
+}
+
+unsigned poi_state(bool targetable, bool opened, bool encounter, bool hidden, int progress) {
+    MapPoi p;
+    p.targetable = targetable;
+    p.opened = opened;
+    p.encounter = encounter;
+    p.hidden = hidden;
+    p.progress = static_cast<decltype(p.progress)>(progress);
+    return p.state();
 }
 
 }  // namespace
@@ -61,13 +78,84 @@ void Observer::reset(int area) {
     area_ = area;
 }
 
-void Observer::tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_point now,
-                    EventLog& log) {
-    if (!log.on()) {
-        // Turned on again, everything is new.
-        reset(-1);
+void Observer::resume(const std::vector<std::string>& lines) {
+    const auto head = lines.empty() ? std::nullopt : JsonLine::parse(lines.front());
+    if (!head) {
         return;
     }
+    reset(head->area());
+    for (const auto& text : lines) {
+        const auto l = JsonLine::parse(text);
+        if (!l) {
+            continue;
+        }
+        const auto ev = l->ev();
+        const auto what = l->str("what").value_or("");
+        if (ev == "ui") {
+            ui_ = {l->boolean("state").value_or(false), l->strings("panels").value_or({})};
+        } else if (ev == "player") {
+            pos_ = l->point("pos").value_or(pos_);
+        } else if (ev == "vitals") {
+            const auto v = [&](const char* k) { return l->integer(k).value_or(0); };
+            vitals_ = {step(v("life"), v("life_max")), static_cast<int>(v("life_max")),
+                       step(v("mana"), v("mana_max")), static_cast<int>(v("mana_max")),
+                       step(v("es"), v("es_max")),     static_cast<int>(v("es_max"))};
+        } else if (ev == "action") {
+            const auto id = l->str("skill").value_or("0");
+            skill_ = static_cast<std::int16_t>(std::strtoul(id.c_str(), nullptr, 16));
+            using_ = l->boolean("using").value_or(false);
+        } else if (ev == "buff") {
+            const std::pair<std::string, std::int32_t> b{
+                l->str("name").value_or(""), static_cast<std::int32_t>(l->integer("source").value_or(0))};
+            if (what == "gained") {
+                buffs_.insert(b);
+            } else {
+                buffs_.erase(b);
+            }
+        } else if (ev == "flask") {
+            const auto slot = l->integer("slot").value_or(0) - 1;
+            if (slot >= 0 && slot < kFlaskSlots) {
+                flasks_[static_cast<std::size_t>(slot)] = {
+                    l->str("key").value_or(""), static_cast<std::int32_t>(l->integer("id").value_or(0))};
+            }
+        } else if (ev == "item") {
+            const auto id = static_cast<std::int32_t>(l->integer("id").value_or(0));
+            if (what == "gone") {
+                items_.erase(id);
+                continue;
+            }
+            GroundItem it;
+            it.id = id;
+            it.name = l->str("name").value_or("");
+            it.path = l->str("path").value_or("");
+            it.at = l->point("pos").value_or(GridPoint{});
+            const auto rarity = l->str("rarity").value_or("");
+            for (std::uint8_t r = 0; r < std::size(kRarityNames); ++r) {
+                if (rarity == kRarityNames[r]) {
+                    it.rarity = r;
+                }
+            }
+            items_[id] = std::move(it);
+        } else if (ev == "poi") {
+            pois_[static_cast<std::int32_t>(l->integer("id").value_or(0))] = poi_state(
+                l->boolean("targetable").value_or(false), l->boolean("opened").value_or(false),
+                l->boolean("encounter").value_or(false), l->boolean("hidden").value_or(false),
+                static_cast<int>(l->integer("progress").value_or(0)));
+        } else if (ev == "door") {
+            doors_[static_cast<std::int32_t>(l->integer("id").value_or(0))] =
+                l->boolean("closed").value_or(false);
+        } else if (ev == "walk") {
+            walk_written_ = true;
+        } else if (ev == "autoplay") {
+            running_ = l->boolean("running").value_or(false);
+            to_ = l->point("to");
+            mode_ = pilot_mode_named(l->str("mode").value_or(""));
+        }
+    }
+}
+
+void Observer::tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_point now,
+                    EventLog& log) {
     if (log.area() != area_) {
         reset(log.area());
     }
@@ -234,11 +322,17 @@ void Observer::tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_p
         log.write_file(name, w.packed);
     }
 
-    if (snap.explore.running != running_ || snap.pilot.mode != mode_) {
+    if (snap.explore.running != running_ || snap.explore.destination != to_ ||
+        snap.pilot.mode != mode_) {
         running_ = snap.explore.running;
+        to_ = snap.explore.destination;
         mode_ = snap.pilot.mode;
         auto e = log.event("autoplay");
-        e.add("running", running_).add("mode", pilot_mode_name(mode_)).add("note", snap.pilot.note);
+        e.add("running", running_);
+        if (to_) {
+            e.add("to", *to_);
+        }
+        e.add("mode", pilot_mode_name(mode_)).add("note", snap.pilot.note);
         log.write(std::move(e));
     }
 }

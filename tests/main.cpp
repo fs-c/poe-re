@@ -8,6 +8,7 @@ int main() {
     test_decide();
     test_event_log();
     test_explore_plan();
+    test_reload();
     if (g_test_fails != 0) {
         std::printf("%d failed\n", g_test_fails);
         return 1;

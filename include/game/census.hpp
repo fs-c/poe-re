@@ -23,6 +23,7 @@ enum class CensusChange : std::uint8_t {
     Gone,    // in neither list any more
     Sleep,   // moved from the awake list to the sleep list
     Wake,    // and back
+    Adopt,   // a seeded entity seen again (not logged)
 };
 
 // Which entities are in the awake and the sleep list, pass by pass, and what
@@ -48,6 +49,10 @@ class CensusBook {
         ++pass_;
         const auto see = [&](const Sighting& s, bool in_awake) {
             auto it = known_.find(s.id);
+            if (it != known_.end() && it->second.entry.address == 0) {
+                it->second.entry.address = s.address;
+                out.push_back({CensusChange::Adopt, s.id, in_awake});
+            }
             if (it != known_.end() && it->second.entry.address != s.address) {
                 out.push_back({CensusChange::Gone, s.id, it->second.entry.awake});
                 known_.erase(it);
@@ -85,6 +90,10 @@ class CensusBook {
         return out;
     }
 
+    // An entity known from before (the event log, on a reload), its address
+    // not: the first pass that sees it adopts it.
+    void seed(std::uint32_t id, bool awake) { known_[id] = Known{{0, awake}, pass_}; }
+
     void reset() { *this = CensusBook{}; }
     [[nodiscard]] std::size_t size() const { return known_.size(); }
 
@@ -102,12 +111,17 @@ class CensusBook {
 // ("died"), and each area entered ("area"). Every entity counts, the client's
 // own scenery and effects too. The awake list is read every kAwakeEvery, the
 // sleep list every kSleepEvery.
+//
+// On a reload it goes on from the event log (resume): the area it was in, and
+// the entities logged there, which are not logged again when still there.
 class EntityCensus {
    public:
     static constexpr auto kAwakeEvery = std::chrono::milliseconds(100);
     static constexpr auto kSleepEvery = std::chrono::milliseconds(1000);
 
     void reset();
+    // `lines`: the area's lines (EventLog::take_resume), its "area" line first.
+    void resume(const std::vector<std::string>& lines);
     // Area_Tick. `pos` is the player's cell.
     void tick(const Game& game, std::uintptr_t area, GridPoint pos,
               std::chrono::steady_clock::time_point now, EventLog& log);

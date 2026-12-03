@@ -471,6 +471,8 @@ void tick_sim() {
     g_sim.tick(request_pause);
 }
 
+std::atomic<bool> g_ticked{false};
+
 // What an exception filter keeps of the exception, for the log.
 struct SehInfo {
     DWORD code = 0;
@@ -530,18 +532,30 @@ std::string code_name(const void* p) {
                            reinterpret_cast<std::uintptr_t>(mod));
 }
 
-// "<what> raised <code> at <module>+<rva> (<access> <address>) from <callers>".
-void log_seh(const char* what, const SehInfo& seh) {
+// "<what> raised <code> at <module>+<rva> (<access> <address>) from <callers>",
+// to the debug log; returned too.
+std::string log_seh(const char* what, const SehInfo& seh) {
     std::string from;
     for (const DWORD64 ret : seh.callers) {
         if (ret != 0) {
             from += " " + code_name(reinterpret_cast<const void*>(ret));
         }
     }
-    dbg("%s raised seh=%08X at %s (%s 0x%llx) from%s", what, seh.code,
-        code_name(seh.at).c_str(),
-        seh.access == 1 ? "write" : seh.access == 8 ? "execute" : "read",
-        static_cast<unsigned long long>(seh.data), from.c_str());
+    auto text = std::format("{} raised seh={:08X} at {} ({} 0x{:x}) from{}", what, seh.code,
+                            code_name(seh.at),
+                            seh.access == 1 ? "write" : seh.access == 8 ? "execute" : "read",
+                            static_cast<unsigned long long>(seh.data), from);
+    dbg("%s", text.c_str());
+    return text;
+}
+
+// Out of hk_area_tick (its __try frame cannot hold a std::string): the status.
+void after_tick(bool raised, const SehInfo& seh) {
+    if (raised) {
+        report_fault(log_seh("sim tick", seh).c_str());
+    } else if (!g_ticked.exchange(true)) {
+        report(Status::Ticking);
+    }
 }
 
 void hk_area_tick(void* area, float dt) {
@@ -550,11 +564,13 @@ void hk_area_tick(void* area, float dt) {
         return;
     }
     SehInfo seh;
+    bool raised = false;
     __try {
         tick_sim();
     } __except (seh_keep(GetExceptionInformation(), seh)) {
-        log_seh("sim tick", seh);
+        raised = true;
     }
+    after_tick(raised, seh);
     g_in_sim_tick.store(false);
 }
 
@@ -577,6 +593,7 @@ bool hook_area_tick(const poe::Game& game) {
         return false;
     }
     g_area_tick_hooked.store(true);
+    report(Status::Hooked);
     dbg("Area_Tick hooked %p", target);
     return true;
 }
@@ -1478,6 +1495,7 @@ bool install_overlay() {
         return false;
     }
     dbg("hooks enabled");
+    report(Status::Scanning);
     g_scan_run.store(true);
     g_scan_thread = std::thread(scan_loop);
     return true;

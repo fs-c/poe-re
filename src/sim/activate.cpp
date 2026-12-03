@@ -39,8 +39,6 @@ constexpr auto kIdle = std::chrono::seconds(8);
 constexpr float kGuardNear = 30.0f;
 constexpr float kGuardRate = 2.0f;
 
-constexpr const char* kStayed = "stayed by";
-
 ActivatePolicy policy(const AutoPlayConfig& cfg, MapPoiKind kind) {
     return activatable(kind) ? cfg.activate[static_cast<std::size_t>(kind)].policy
                              : ActivatePolicy::Off;
@@ -98,7 +96,7 @@ void Activator::judge(const MapPoi& before, const MapPoi* poi, GridPoint pos,
         dbg("activate: %s #%d walk cut short %.0f cells away (%d)", poi_name(before.kind),
             before.id, away, m.cut_short);
         if (m.cut_short >= kMaxCutShort) {
-            m.gave_up = "walks there cut short";
+            m.gave_up = kGaveUpCutShort;
         }
         return;
     }
@@ -106,7 +104,7 @@ void Activator::judge(const MapPoi& before, const MapPoi* poi, GridPoint pos,
     dbg("activate: %s #%d did not take (%d in a row)", poi_name(before.kind), before.id,
         m.failures);
     if (m.failures >= kMaxFailures) {
-        m.gave_up = "clicks did not take";
+        m.gave_up = kGaveUpClicks;
         if (++given_up_[kind] == kMaxGivenUp) {
             dbg("activate: %d %s in a row did not open, leaving them alone", kMaxGivenUp,
                 poi_name(before.kind));
@@ -129,7 +127,7 @@ void Activator::keep_stay(const World& w, EntityMemory& memory, std::vector<Task
     if (policy(cfg, stay_->poi.kind) == ActivatePolicy::Off ||
         stay_max(cfg, stay_->poi.kind).count() == 0) {
         end = "its kind is no longer stayed by";
-    } else if (m.gave_up != nullptr && m.gave_up != kStayed) {
+    } else if (m.gave_up != nullptr && m.gave_up != kGaveUpStayed) {
         end = "its clicks did not take";
     } else if (over && w.now - stirred_ >= kQuiet) {
         end = "it is over";
@@ -142,7 +140,7 @@ void Activator::keep_stay(const World& w, EntityMemory& memory, std::vector<Task
     if (end != nullptr) {
         dbg("activate: leaving %s #%d, %s", name, stay_->poi.id, end);
         if (m.gave_up == nullptr) {
-            m.gave_up = kStayed;
+            m.gave_up = kGaveUpStayed;
         }
         stay_.reset();
         return;

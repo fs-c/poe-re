@@ -64,7 +64,6 @@ void fields(F& f, sim::Config& c, View& v) {
     f("MinManaEnabled", c.hold_at_low_mana);
     f("MinManaThreshold", c.min_mana);
     f("DetonateMines", c.detonate_mines);
-    f("EventLog", c.event_log);
     f("EventLogCapMb", c.event_log_cap_mb);
     auto& a = c.auto_play;
     f("ManualPause", a.manual_pause_s);

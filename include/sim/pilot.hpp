@@ -89,6 +89,11 @@ class Pilot {
         return mover_.model(move);
     }
 
+    // What it remembers of each entity: logged, and put back on a reload.
+    // Cleared whenever auto-play is not running.
+    [[nodiscard]] const EntityMemory& memory() const { return memory_; }
+    [[nodiscard]] EntityMemory& memory() { return memory_; }
+
     PilotSnapshot tick(const AutoPlayConfig& cfg, const ActivitySnapshot& activity,
                        const SkillsSnapshot* skills, const LifeSnapshot* life,
                        const MoveSkills& move, Explorer& route, const Controls& ctl,

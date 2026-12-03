@@ -6,6 +6,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -50,13 +51,20 @@ void log_input(EventLog& log, const InputEvent& e);
 //   door      a door found, opened or closed
 //   walk      the area's walk grid, once per area, as a side file
 //             walk-<hash>.bin (poe_mem.py export-layout's packing)
-//   autoplay  auto-play started or stopped, and the Pilot's mode changing
+//   autoplay  auto-play started or stopped, its destination (`to`, when going
+//             somewhere instead of exploring), and the Pilot's mode changing
 //   ui        the game's menus: a game state above the in-game one (the Esc
 //             menu, `state`) and the open panels, each as "<index under the
 //             UI root>@x,y wxh" (UI reference space, 1600 high)
+//
+// On a reload it goes on from what it logged (resume): only what changed since
+// is logged.
 class Observer {
    public:
     static constexpr auto kMoveEvery = std::chrono::milliseconds(100);
+
+    // `lines`: the area's lines (EventLog::take_resume), its "area" line first.
+    void resume(const std::vector<std::string>& lines);
 
     void tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_point now,
               EventLog& log);
@@ -78,6 +86,7 @@ class Observer {
     std::unordered_map<std::int32_t, bool> doors_;
     bool walk_written_ = false;
     bool running_ = false;
+    std::optional<GridPoint> to_;
     PilotMode mode_ = PilotMode::Off;
     std::pair<bool, std::vector<std::string>> ui_;  // state above, panels
 };

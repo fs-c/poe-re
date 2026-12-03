@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -32,6 +33,8 @@ enum class TaskKind : std::uint8_t {
     Explore,   // on along the route
 };
 [[nodiscard]] const char* task_kind_name(TaskKind kind);
+// By its name; empty for none.
+[[nodiscard]] std::optional<TaskKind> task_kind_named(std::string_view name);
 
 // Which task this is from tick to tick: its kind and entity (0 for none).
 // Entity ids repeat across areas, so things that do not move (items, chests)
@@ -42,6 +45,10 @@ struct TaskKey {
     GridPoint place{};
 
     friend bool operator==(const TaskKey&, const TaskKey&) = default;
+};
+
+struct TaskKeyHash {
+    std::size_t operator()(const TaskKey& k) const;
 };
 
 // A higher tier wins outright; within a tier tasks are scored.
@@ -90,6 +97,8 @@ enum class PilotMode : std::uint8_t {
     Route,
 };
 [[nodiscard]] const char* pilot_mode_name(PilotMode mode);
+// By its name; Off for none.
+[[nodiscard]] PilotMode pilot_mode_named(std::string_view name);
 
 // What carrying out a task does this tick.
 struct Intent {
@@ -138,6 +147,16 @@ class Arbiter {
     std::chrono::steady_clock::time_point since_{};
 };
 
+// Why an entity is left alone for good (Memo::gave_up): one of these, so that
+// a reason read back from the event log is the same pointer.
+inline constexpr char kGaveUpCutShort[] = "walks there cut short";
+inline constexpr char kGaveUpClicks[] = "clicks did not take";
+inline constexpr char kGaveUpStayed[] = "stayed by";
+inline constexpr char kGaveUpBudget[] = "taking longer than it is worth";
+inline constexpr char kGaveUpStalled[] = "moving there got nowhere";
+// The reason of that text; one of another build is kept as it is.
+[[nodiscard]] const char* gave_up_named(std::string_view text);
+
 // What has happened with an entity, for every part alike: how many times
 // acting on it did not take or was cut short, whether it took and is running
 // its course, why it is left alone for good, and when it was first acted on.
@@ -158,17 +177,17 @@ struct Memo {
 
 class EntityMemory {
    public:
+    using Map = std::unordered_map<TaskKey, Memo, TaskKeyHash>;
+
     void reset() { memos_.clear(); }
     Memo& operator[](const TaskKey& key) { return memos_[key]; }
     [[nodiscard]] const Memo* find(const TaskKey& key) const;
+    [[nodiscard]] const Map& all() const { return memos_; }
     // Time not played (paused, manual) is not time invested.
     void shift(std::chrono::steady_clock::duration gap);
 
    private:
-    struct Hash {
-        std::size_t operator()(const TaskKey& k) const;
-    };
-    std::unordered_map<TaskKey, Memo, Hash> memos_;
+    Map memos_;
 };
 
 // What every part decides from, one tick.

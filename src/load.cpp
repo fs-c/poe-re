@@ -10,11 +10,11 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <string_view>
 
 namespace {
 
 constexpr wchar_t kSteam[] = L"PathOfExileSteam.exe";
-constexpr wchar_t kDllName[] = L"poe-inproc.dll";
 
 // One loader at a time: the running one holds kRunning and unloads when
 // kStop is set (by Ctrl+C, or by a newer loader taking over).
@@ -50,19 +50,25 @@ std::uint32_t find_pid(const wchar_t* exe) {
     return pid;
 }
 
+// The DLL beside this loader, of the same build: poe-load<suffix>.exe loads
+// poe-inproc<suffix>.dll (tools/deploy.sh names both poe-*-<hash>).
 std::wstring dll_path() {
     wchar_t self[MAX_PATH]{};
     const DWORD n = GetModuleFileNameW(nullptr, self, MAX_PATH);
     if (n == 0 || n >= MAX_PATH) {
         return {};
     }
-    std::wstring path(self, n);
+    const std::wstring path(self, n);
     const auto slash = path.find_last_of(L"\\/");
-    if (slash == std::wstring::npos) {
-        return kDllName;
+    const std::wstring dir = slash == std::wstring::npos ? L"" : path.substr(0, slash + 1);
+    std::wstring name = slash == std::wstring::npos ? path : path.substr(slash + 1);
+    constexpr std::wstring_view kLoad = L"poe-load";
+    constexpr std::wstring_view kExe = L".exe";
+    if (name.size() < kLoad.size() + kExe.size() || _wcsnicmp(name.c_str(), kLoad.data(), kLoad.size()) != 0) {
+        return {};
     }
-    std::wstring dir = path.substr(0, slash + 1);
-    return dir + kDllName;
+    const std::wstring suffix = name.substr(kLoad.size(), name.size() - kLoad.size() - kExe.size());
+    return dir + L"poe-inproc" + suffix + L".dll";
 }
 
 LPTHREAD_START_ROUTINE kernel_proc(const char* name) {
@@ -93,19 +99,21 @@ bool remote_thread(HANDLE process,
 
 HANDLE open_slot(DWORD timeout_ms) {
     const DWORD start = GetTickCount();
-    while (GetTickCount() - start < timeout_ms) {
+    for (;;) {
         HANDLE map =
             OpenFileMappingW(FILE_MAP_READ, FALSE, poe::overlay::kIpcName);
         if (map != nullptr) {
             return map;
         }
+        if (GetTickCount() - start >= timeout_ms) {
+            return nullptr;
+        }
         Sleep(20);
     }
-    return nullptr;
 }
 
-bool read_slot(poe::overlay::IpcSlot* out) {
-    HANDLE map = open_slot(5000);
+bool read_slot(poe::overlay::IpcSlot* out, DWORD timeout_ms = 5000) {
+    HANDLE map = open_slot(timeout_ms);
     if (map == nullptr) {
         std::fprintf(stderr, "timed out waiting for poe-inproc slot\n");
         return false;
@@ -192,6 +200,22 @@ int run(std::uint32_t pid, const std::wstring& path) {
     return 0;
 }
 
+// --status: the overlay in the game, one line. Exit code 0 when it ticks, 1
+// when it failed, 2 while on its way, 3 when there is none.
+int status() {
+    poe::overlay::IpcSlot slot{};
+    if (!read_slot(&slot, 0)) {
+        std::printf("status=none\n");
+        return 3;
+    }
+    const auto s = static_cast<poe::overlay::Status>(slot.status);
+    std::printf("status=%s file=%s build=\"%s\" faults=%ld note=\"%s\"\n",
+                poe::overlay::status_name(s), slot.file, slot.build, slot.faults, slot.note);
+    return s == poe::overlay::Status::Ticking  ? 0
+           : s == poe::overlay::Status::Failed ? 1
+                                               : 2;
+}
+
 // Stops a running loader (it unloads the DLL) and takes its place.
 bool take_over() {
     g_stop = CreateEventW(nullptr, TRUE, FALSE, kStop);
@@ -212,9 +236,13 @@ bool take_over() {
 
 }  // namespace
 
-// poe-load [--unload]: (re)load poe-inproc.dll into the game, replacing a
-// loader already running; --unload only stops that one.
+// poe-load [--unload | --status]: (re)load its poe-inproc DLL into the game,
+// replacing a loader already running; --unload only stops that one; --status
+// says how the overlay in the game is doing.
 int wmain(int argc, wchar_t** argv) {
+    if (argc > 1 && std::wcscmp(argv[1], L"--status") == 0) {
+        return status();
+    }
     if (!take_over()) {
         return 1;
     }
@@ -223,7 +251,7 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     const auto path = dll_path();
-    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+    if (path.empty() || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
         std::fwprintf(stderr, L"missing %s\n", path.c_str());
         return 1;
     }

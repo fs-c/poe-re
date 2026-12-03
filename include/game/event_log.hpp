@@ -33,6 +33,7 @@ class Event {
     Event& add(std::string_view key, float v) { return add(key, static_cast<double>(v)); }
     Event& add(std::string_view key, bool v);
     Event& add(std::string_view key, GridPoint v);
+    Event& add(std::string_view key, const std::vector<GridPoint>& v);
     Event& add(std::string_view key, const std::vector<std::string>& v);
     // `json` is written as it is.
     Event& raw(std::string_view key, std::string_view json);
@@ -56,19 +57,35 @@ struct LogFile {
 };
 
 // The files to delete, oldest written first, so that the rest fit in `cap`
-// bytes. `keep` (the file being written) is never one of them.
+// bytes. Those in `keep` (the file being written, the session's first) are
+// never among them.
 [[nodiscard]] std::vector<std::string> files_over_cap(std::vector<LogFile> files,
                                                       std::uint64_t cap,
-                                                      std::string_view keep);
+                                                      const std::vector<std::string>& keep);
+
+// The game process the log is written in: a session is one process.
+struct LogProcess {
+    std::uint32_t pid = 0;
+    std::int64_t created_ms = 0;  // Unix time
+    // This process.
+    [[nodiscard]] static LogProcess current();
+};
 
 // Everything the overlay observes, as JSON lines in <dir>/<start>-<n>.jsonl
-// (`t` in seconds since start(), `area` the area's number since start, `ev` the
-// kind; see AGENTS.md and tools/events.py). A file is closed at kSegmentBytes
-// and a new one begun; when one is closed the oldest files in the directory are
-// deleted until it fits the cap. Side files (write_file) count too.
+// (`t` in seconds since the session began, `area` the area's number in the
+// session, `ev` the kind; see AGENTS.md and tools/events.py). A file is closed
+// at kSegmentBytes and a new one begun; when one is closed the oldest files in
+// the directory are deleted until it fits the cap. Side files (write_file)
+// count too.
+//
+// A session is one game process. The first overlay loaded into it begins the
+// session ("session" start, with kFormat); one loaded later (a reload)
+// continues it: the same <start>, the next <n>, `t` and `area` going on, a
+// "reload" line, and the lines of the area it is in since its "area" line for
+// the Sim to resume from (take_resume).
 //
 // Lines are queued from any thread and written by the log's own thread, which
-// flushes about once a second. While set, every debug log line is an event
+// flushes about once a second. While it runs every debug log line is an event
 // ("log").
 class EventLog {
    public:
@@ -81,14 +98,25 @@ class EventLog {
     EventLog(const EventLog&) = delete;
     EventLog& operator=(const EventLog&) = delete;
 
-    // Starts the writer; off until configure() turns it on. False when it
-    // already runs.
-    bool start(std::filesystem::path dir);
+    // The format of the lines, in each "session" start line. Raised only for a
+    // change old lines cannot be read through (AGENTS.md: fields and kinds
+    // are only ever added).
+    static constexpr int kFormat = 1;
+
+    // Starts the writer, beginning the session or continuing the one this
+    // process began. False when it already runs.
+    bool start(std::filesystem::path dir, LogProcess process = LogProcess::current());
     // Writes a "session" stop line, flushes and stops the writer. Idempotent.
     void stop();
-    // Any thread. Off: events are dropped and the file is closed.
-    void configure(bool on, std::uint64_t cap_bytes);
+    // Any thread.
+    void configure(std::uint64_t cap_bytes);
+    // Started and not stopped: lines are written.
     [[nodiscard]] bool on() const { return on_.load(std::memory_order_relaxed); }
+
+    // Continuing a session: the lines of the area the last overlay was in,
+    // its "area" line first. Empty after the first call, and when the session
+    // is new or had no area.
+    [[nodiscard]] std::vector<std::string> take_resume();
 
     // The area number in every line from now on.
     void set_area(int n) { area_.store(n, std::memory_order_relaxed); }
@@ -120,8 +148,12 @@ class EventLog {
     void put_line(const std::string& line);
     static void sink(const char* text);
 
+    // Begins the session or continues it; the first line.
+    void open_session(const LogProcess& process);
+
     std::filesystem::path dir_;
     std::string stem_;
+    std::vector<std::string> resume_;
     std::chrono::steady_clock::time_point start_{};
     std::atomic<bool> on_{false};
     std::atomic<std::uint64_t> cap_{1ull << 30};

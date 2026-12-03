@@ -13,6 +13,7 @@
 #include "sim/low_life_pause.hpp"
 #include "sim/observer.hpp"
 #include "sim/pilot.hpp"
+#include "sim/resume.hpp"
 #include "sim/skill_auto.hpp"
 #include "sim/snapshot.hpp"
 
@@ -31,6 +32,10 @@ namespace poe::sim {
 // what it saw. The tick runs on the game's Area_Tick (a worker thread); game
 // calls are made from there, except the escape menu, which belongs to the
 // window thread. What it reads goes to `events` too (EntityCensus, Observer).
+//
+// Loaded again into the same game (a reload), it goes on from the event log
+// (sim/resume.hpp): in the area the last overlay was in, auto-play runs again
+// as it did, with the coverage, the cells given up and the entity memos it had.
 class Sim {
    public:
     Sim(const Game& game, EventLog& events)
@@ -82,6 +87,10 @@ class Sim {
     void publish(FrameSnapshot snap);
     // The UI's queued flasks and skills.
     void run_queued(const Controls& ctl);
+    // Puts back what the event log says, once in the area it was in (the
+    // walk grid read); dropped, logged, in another.
+    void resume(std::uintptr_t area, const ActivitySnapshot& activity,
+                std::chrono::steady_clock::time_point now);
 
     const Game& game_;
     LocalPlayerLocator locator_;
@@ -99,6 +108,12 @@ class Sim {
     EventLog& events_;
     EntityCensus census_;
     Observer observer_;
+    MemoLog memo_log_;
+    // The event log's lines to resume from, taken on the first tick.
+    bool resume_taken_ = false;
+    std::optional<Resume> resume_;
+    // Dropped when not put back by then (the walk grid not read).
+    std::chrono::steady_clock::time_point resume_by_{};
     std::uintptr_t session_ = 0;
 
     mutable std::mutex mu_;

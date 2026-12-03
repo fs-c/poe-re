@@ -19,6 +19,11 @@ area (its number in the session), ev (the kind), every other field as a column
 [x, y] lists of location cells: pos[1], pos[2]. Ids from 3221225472 (0xC0000000)
 up are the client's own entities.
 
+A session is one game process: an overlay loaded again (a reload) goes on with
+it, `t` and `area` included, after a `reload` line; `resume` says what it put
+back. The `build` (commit, branch) of the 'session' start line and of each
+'reload' line wrote the lines that follow it.
+
 By default only the newest session is read; --session picks another (a prefix
 of its start time, e.g. 20261202-1015) and --all reads every one. --dir reads
 another directory (the default is build/events; tools/deploy.sh events runs

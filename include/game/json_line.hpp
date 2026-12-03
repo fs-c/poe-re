@@ -1,0 +1,46 @@
+#pragma once
+
+#include "game/grid.hpp"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace poe {
+
+// One event log line read back: a JSON object whose fields are looked up by
+// key. Values nested deeper than a list of numbers or strings are kept as
+// their text. A field that is missing or of another type reads as empty.
+class JsonLine {
+   public:
+    // Empty when `line` is not one JSON object.
+    [[nodiscard]] static std::optional<JsonLine> parse(std::string_view line);
+
+    [[nodiscard]] bool has(std::string_view key) const { return raw(key) != nullptr; }
+    [[nodiscard]] std::optional<std::string> str(std::string_view key) const;
+    [[nodiscard]] std::optional<double> num(std::string_view key) const;
+    [[nodiscard]] std::optional<std::int64_t> integer(std::string_view key) const;
+    [[nodiscard]] std::optional<bool> boolean(std::string_view key) const;
+    // [x,y]
+    [[nodiscard]] std::optional<GridPoint> point(std::string_view key) const;
+    // [[x,y],...]
+    [[nodiscard]] std::optional<std::vector<GridPoint>> points(std::string_view key) const;
+    // ["a",...]
+    [[nodiscard]] std::optional<std::vector<std::string>> strings(std::string_view key) const;
+
+    // The header every event has.
+    [[nodiscard]] double t() const { return num("t").value_or(0.0); }
+    [[nodiscard]] int area() const { return static_cast<int>(integer("area").value_or(0)); }
+    [[nodiscard]] std::string ev() const { return str("ev").value_or(""); }
+
+   private:
+    // A value's JSON text.
+    [[nodiscard]] const std::string* raw(std::string_view key) const;
+
+    std::vector<std::pair<std::string, std::string>> fields_;
+};
+
+}  // namespace poe
