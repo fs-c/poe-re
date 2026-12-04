@@ -3,6 +3,9 @@
 #include "sim/decide.hpp"
 #include "sim/explore_plan.hpp"
 #include "sim/loot.hpp"
+#include "sim/move_knowledge.hpp"
+#include "sim/observer.hpp"
+#include "sim/trainer.hpp"
 #include "test.hpp"
 
 #include <chrono>
@@ -1016,7 +1019,154 @@ void test_activate() {
 
 }  // namespace
 
+void test_move_knowledge() {
+    // A leap cast fresh (0.333s) and chained (0.46s): only the chained is
+    // its use time.
+    MoveKnowledge k;
+    MoveRecord r;
+    r.skill = 7;
+    r.out = true;
+    r.attack_s = 0.649f;
+    r.from = {0, 0};
+    r.takeoff = {0, 0};
+    r.aim = {75, 0};
+    r.went = 53.0f;
+    r.flight_s = 0.333f;
+    r.since_travel = 0.53f;
+    k.learn(r);
+    check(k.travel(7).use.count() == 0, "knowledge: a fresh use is not the use time");
+    check(k.travel(7).reach.count() == 1, "knowledge: aimed past it, a sample of the reach");
+    r.since_travel = 0.0f;
+    r.flight_s = 0.46f;
+    k.learn(r);
+    check(k.travel(7).use.count() == 1 && k.travel(7).use.value() > kTravelUse,
+          "knowledge: a chained use is");
+    check(k.travel(8).use.value() == kTravelUse, "knowledge: another skill, the priors");
+    // Held by the recovery: over when it went out, less the usual delay.
+    r.after_land = 0.0f;
+    r.takeoff_s = 0.194f;
+    k.learn(r);
+    check(k.travel(7).recover.count() == 1 && k.travel(7).recover.value() < kTravelRecover,
+          "knowledge: a held cast is a sample of the recovery");
+    // Not held, later than the estimate: no news.
+    r.after_land = 0.3f;
+    r.takeoff_s = 0.035f;
+    k.learn(r);
+    check(k.travel(7).recover.count() == 1, "knowledge: a late cast is not");
+    // Aimed short of its reach: the share of the aim.
+    r.aim = {30, 0};
+    r.went = 26.0f;
+    k.learn(r);
+    check(k.travel(7).share.count() == 1, "knowledge: aimed short, a sample of the share");
+    // Read back from its log line.
+    const auto line = read_move(
+        R"({"t":1.0,"area":1,"ev":"travel","v":1,"trial":true,"skill":7,"from":[0,0],)"
+        R"("aim":[75,0],"aimed":75,"out":true,"since_travel":0.1,"attack_s":0.649,)"
+        R"("takeoff_s":0.035,"takeoff":[0,0],"flight_s":0.46,"blinked":false,)"
+        R"("stalled":false,"stood_s":0.13,"landed":[54,0],"went":54,"move_speed":20,)"
+        R"("travel_distance":0,"window_s":1.0,"end":[70,0]})");
+    check(line && !line->blink && line->skill == 7 && line->since_travel > 0.0f &&
+              line->since_blink < 0.0f && line->after_land < 0.0f && line->went == 54.0f,
+          "knowledge: a record read back from the log");
+    check(!read_move(R"({"t":1.0,"area":1,"ev":"travel","trial":true,"skill":7})"),
+          "knowledge: a record of another version is not");
+}
+
+void test_trainer() {
+    AutoPlayConfig cfg;
+    ActivitySnapshot act;
+    MoveModel model;
+    model.travel = {true, 120.0f, 62.0f, kTravelMinUse, kTravelCast, 0.1f, 0.0f};
+    model.blink = {true, 0.0f, 55.0f, kBlinkMinUse, kBlinkCast, 0.0f, 3.0f};
+
+    // Open ground: a trial, cast as it says, walked on along its line.
+    const auto open = make_nav(500, 500);
+    DistanceField around;
+    around.build(open, {250, 250}, 300.0f);
+    DistanceField ahead;
+    const World w{cfg, act, *open, t0(), {250, 250}, around, ahead, model};
+    Trainer tr;
+    tr.start();
+    check(tr.total() == 4 * (4 + 6 + 2 + 4), "trainer: every direction, distance and chain");
+    TrainerMover m{false, 0, 0, true, true, true};
+    std::vector<Task> tasks;
+    tr.propose(w, m, tasks);
+    check(tasks.size() == 1 && tasks[0].key.kind == TaskKind::Learn, "trainer: a trial on offer");
+    const Intent in = tr.run(w);
+    check(in.what == Intent::Do::Move && in.trial != nullptr && !in.move.travel &&
+              !in.move.blink,
+          "trainer: the trial goes to the Mover, nothing else is cast");
+    const MoveTrial trial = *in.trial;
+    check(std::abs(dist(along(w.pos, trial.angle_deg, trial.dist), w.pos) - trial.dist) <= 1.0f,
+          "trainer: aimed as far out as the trial says");
+    check(dist(in.at, w.pos) > trial.dist || trial.blink,
+          "trainer: walks on past where it lands");
+    const int left = tr.left();
+    // Cast, measured, done: the next one.
+    m = {true, 1, 0, true, true, true};
+    tasks.clear();
+    tr.propose(w, m, tasks);
+    check(tr.run(w).trial == nullptr, "trainer: not cast again while measured");
+    m = {false, 1, 1, true, true, true};
+    tasks.clear();
+    tr.propose(w, m, tasks);
+    check(tr.left() == left - 1 && tr.run(w).trial != nullptr, "trainer: on to the next");
+
+    // Fighting: no trials.
+    World fight = w;
+    fight.fighting = true;
+    tasks.clear();
+    tr.propose(fight, m, tasks);
+    check(tasks.empty(), "trainer: none while fighting");
+
+    // Walled in: to open ground, else over.
+    const auto boxed = make_nav(40, 40);
+    DistanceField near_wall;
+    near_wall.build(boxed, {20, 20}, 300.0f);
+    const World cramped{cfg, act, *boxed, t0(), {20, 20}, near_wall, ahead, model};
+    Trainer stuck;
+    stuck.start();
+    tasks.clear();
+    stuck.propose(cramped, {false, 0, 0, true, true, true}, tasks);
+    check(stuck.done(), "trainer: over when nowhere is open enough");
+
+    // Picked in the open, the player then somewhere its line is not: put
+    // back, not cast into the wall.
+    Trainer drift;
+    drift.start();
+    tasks.clear();
+    drift.propose(w, {false, 0, 0, true, true, true}, tasks);
+    check(drift.run(w).trial != nullptr, "trainer: picked in the open");
+    tasks.clear();
+    drift.propose(cramped, {false, 0, 0, true, true, true}, tasks);
+    check(drift.run(cramped).trial == nullptr && drift.left() == drift.total(),
+          "trainer: put back when its line is no longer open");
+
+    const Floor wall{100, 0, 0, 1};
+    const auto half = make_nav(500, 500, wall);
+    DistanceField by_wall;
+    by_wall.build(half, {95, 250}, 300.0f);
+    const World edge{cfg, act, *half, t0(), {95, 250}, by_wall, ahead, model};
+    Trainer walk;
+    walk.start();
+    tasks.clear();
+    walk.propose(edge, {false, 0, 0, true, true, true}, tasks);
+    const Intent go = walk.run(edge);
+    check(!walk.done() && tasks.size() == 1, "trainer: what cannot be done here is done elsewhere");
+    check(go.trial != nullptr || (go.what == Intent::Do::Move && go.at.x < 95),
+          "trainer: a trial that fits, or away from the wall");
+
+    // Without a blink bound, only the travel skill's.
+    Trainer no_blink;
+    no_blink.start();
+    tasks.clear();
+    no_blink.propose(w, {false, 0, 0, true, false, false}, tasks);
+    check(no_blink.left() == 4 * (4 + 6), "trainer: no blink, no blink trials");
+}
+
 void test_decide() {
+    test_move_knowledge();
+    test_trainer();
     test_arbiter();
     test_distance_field();
     test_stall();

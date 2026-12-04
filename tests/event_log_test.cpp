@@ -209,7 +209,39 @@ void test_census_book() {
 
 }  // namespace
 
+void test_recent_events() {
+    const auto dir = std::filesystem::temp_directory_path() / "poe-re-recent-events";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir, ec);
+    {
+        std::ofstream a(dir / "20000101-000000-000.jsonl", std::ios::binary);
+        a << R"({"t":1,"area":1,"ev":"travel","v":1})" << "\n"
+          << R"({"t":2,"area":1,"ev":"log","text":"\"ev\":\"travel\","})" << "\n"
+          << R"({"t":3,"area":1,"ev":"blink","v":1})" << "\n";
+    }
+    std::filesystem::last_write_time(dir / "20000101-000000-000.jsonl",
+                                     std::filesystem::file_time_type::clock::now() -
+                                         std::chrono::hours(1),
+                                     ec);
+    {
+        std::ofstream b(dir / "20000102-000000-000.jsonl", std::ios::binary);
+        b << R"({"t":4,"area":1,"ev":"travel","v":1})" << "\n"
+          << R"({"t":5,"area":1,"ev":"player","pos":[1,1]})";
+    }
+    const auto all = recent_events(dir, {"travel", "blink"}, 10, 1 << 20);
+    check(all.size() == 3, "recent: the kinds asked for, not a log line quoting one");
+    check(all.size() == 3 && all.front().find("\"t\":1,") != std::string::npos &&
+              all.back().find("\"t\":4,") != std::string::npos,
+          "recent: oldest first, across sessions");
+    const auto last = recent_events(dir, {"travel", "blink"}, 2, 1 << 20);
+    check(last.size() == 2 && last.front().find("\"t\":3,") != std::string::npos,
+          "recent: at most `max`, the newest");
+    std::filesystem::remove_all(dir, ec);
+}
+
 void test_event_log() {
+    test_recent_events();
     test_event_json();
     test_files_over_cap();
     test_event_log_writes();

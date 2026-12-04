@@ -2,23 +2,19 @@
 
 #include "game/actions.hpp"
 #include "game/skills.hpp"
-#include "sim/explore_plan.hpp"
+#include "sim/move_knowledge.hpp"
 #include "sim/movement.hpp"
 
 #include <chrono>
 #include <cstdint>
+#include <optional>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace poe::sim {
 
-// The bound movement skills auto-play was given (either may be null), and the
-// player's stats.
-struct MoveSkills {
-    const SkillSnapshot* travel = nullptr;
-    const SkillSnapshot* blink = nullptr;
-    StatValues player;
-};
-
+// The bound movement skills by their ids (AutoPlayConfig).
 MoveSkills movement_skills(const SkillsSnapshot& skills, std::string_view travel_id,
                            std::string_view blink_id);
 
@@ -27,21 +23,26 @@ MoveSkills movement_skills(const SkillsSnapshot& skills, std::string_view travel
 // is long enough for it. Every goal moves through here, the route and a
 // fight alike.
 //
-// A travel skill it cast is followed to its end: when it is about to end (near
-// where it was aimed or its learned reach, or stopped) a ready blink goes out,
-// which cuts recovery such as a slam's; otherwise Move is clicked, as a held
-// move input does, so the character walks on. Meanwhile nothing else should
-// be cast.
+// A travel skill it cast is followed to its end with the Move input held, so
+// that it ends as soon as the game lets it and the character walks on (the
+// learning mode measured that faster than letting it land). When it is
+// about to end (near where it lands, or stopped) a ready blink goes out. The
+// next one goes out as the recovery ends.
 //
-// The game's stats give speeds and reaches up to a constant of the game
-// (movement.hpp kWalkBase, kTravelUse, kBlinkBase), which it learns as it
-// goes; model() hands the result to the planner.
+// What it knows of how the character moves (MoveKnowledge) it learns from
+// the record of each use it makes, and keeps through reset(); model() hands
+// it to the planner.
 class Mover {
    public:
+    // Forgets the area's state, not what it knows.
     void reset();
 
-    // The model to plan with: the bound skills, priced with what was measured.
-    [[nodiscard]] MoveModel model(const MoveSkills& skills) const;
+    // The model to plan with: the bound skills, priced with what is known.
+    [[nodiscard]] MoveModel model(const MoveSkills& skills) const {
+        return known_.model(skills);
+    }
+    // Records of uses from before (the event log), learned from.
+    void seed(const std::vector<MoveRecord>& records);
 
     // Every tick, before go(): tracks a travel cast and measures movement.
     void observe(GridPoint pos, const SkillsSnapshot& skills,
@@ -49,8 +50,8 @@ class Mover {
 
     // A travel skill it cast is out, or may still come out.
     [[nodiscard]] bool travelling() const { return travel_; }
-    // Where that travel skill ends: where it was aimed, or as far as its
-    // learned reach goes that way.
+    // Where that travel skill ends: where it was aimed, or as far as it has
+    // gone before that way.
     [[nodiscard]] GridPoint lands_at() const;
 
     // A skill (or an Interact click) cast now is not dropped: no travel skill is
@@ -59,20 +60,45 @@ class Mover {
         return !travel_ && now >= cast_free_;
     }
 
-    // Toward `aim`, which is on a straight open line from `pos`.
+    // Toward `aim`, which is on a straight open line from `pos`. With a
+    // `trial`, while nothing is being measured: its skill is cast as it says
+    // once ready (standing meanwhile), whatever `opts` allow.
     void go(GridPoint pos, GridPoint aim, const MoveSkills& move,
             MoveOptions opts, const SkillsSnapshot& skills, const Controls& ctl,
-            std::chrono::steady_clock::time_point now);
+            std::chrono::steady_clock::time_point now,
+            const MoveTrial* trial = nullptr);
 
     // Another skill went out and replaced the held move: click again now.
-    void interrupted();
+    void interrupted(std::chrono::steady_clock::time_point now);
 
     // What the last go() did, for the HUD and the log.
     [[nodiscard]] const char* note() const { return note_; }
 
+    // A use of a movement skill is out or being measured, or a trial's
+    // second cast is due.
+    [[nodiscard]] bool measuring() const {
+        return travel_ || rec_open_ || chain_.has_value() ||
+               blink_at_ != std::chrono::steady_clock::time_point{};
+    }
+    // Trials cast, and trials whose record is done.
+    [[nodiscard]] int trials_started() const { return trials_started_; }
+    [[nodiscard]] int trials_done() const { return trials_done_; }
+    // The records done since the last call.
+    [[nodiscard]] std::vector<MoveRecord> take_records() { return std::move(records_); }
+    // How the estimates stand, for the HUD.
+    [[nodiscard]] std::string estimates_note() const { return known_.note(travel_skill_); }
+
    private:
     void blink(GridPoint pos, GridPoint aim, const MoveSkills& move,
-               const Controls& ctl, std::chrono::steady_clock::time_point now);
+               const Controls& ctl, std::chrono::steady_clock::time_point now,
+               bool trial = false);
+    void cast_travel(GridPoint pos, GridPoint aim, const MoveSkills& move,
+                     const Controls& ctl, std::chrono::steady_clock::time_point now,
+                     bool trial, float chain_s = -1.0f);
+    // A use of the travel skill ended: when the next cast may go.
+    void travel_ended(const SkillSnapshot& skill, std::chrono::steady_clock::time_point now);
+    // Ends the record of the travel cast, and learns from it.
+    void close_record(GridPoint pos, std::chrono::steady_clock::time_point now);
     void click(GridPoint at, std::uint16_t move_key, const Controls& ctl,
                std::chrono::steady_clock::time_point now);
     // While a travel cast is out: finish it toward `aim`.
@@ -80,14 +106,17 @@ class Mover {
                        MoveOptions opts, const SkillsSnapshot& skills,
                        const Controls& ctl,
                        std::chrono::steady_clock::time_point now);
-    // Where the travel cast that is out started moving, or was cast from
-    // until its action shows up.
-    [[nodiscard]] GridPoint takeoff() const {
-        return travel_seen_ ? travel_seen_pos_ : travel_from_;
-    }
+    // A chain trial's second cast, when due.
+    void chain_cast(GridPoint pos, GridPoint aim, const MoveSkills& move,
+                    const SkillsSnapshot& skills, const Controls& ctl,
+                    std::chrono::steady_clock::time_point now);
     [[nodiscard]] static bool ready(const SkillSnapshot* skill,
                                     std::chrono::steady_clock::time_point next,
                                     std::chrono::steady_clock::time_point now);
+
+    MoveKnowledge known_;
+    // The travel skill last cast (whose estimates the HUD shows).
+    std::int16_t travel_skill_ = 0;
 
     const char* note_ = "";
     std::chrono::steady_clock::time_point next_click_{};
@@ -105,6 +134,7 @@ class Mover {
     bool travel_seen_ = false;
     bool travel_flying_ = false;  // moved since its action showed up
     bool travel_ending_ = false;
+    bool travel_stalled_ = false;  // stood still once it moved
     std::chrono::steady_clock::time_point travel_at_{};
     std::chrono::steady_clock::time_point travel_seen_at_{};
     GridPoint travel_seen_pos_{};
@@ -112,26 +142,49 @@ class Mover {
     GridPoint travel_to_{};
     GridPoint travel_pos_{};
     std::chrono::steady_clock::time_point travel_moved_{};
-
-    // Learned constants of the game (movement.hpp). The travel reach is per
-    // skill id: the furthest one went before stopping on its own.
-    Learned walk_base_{kWalkBase};
-    Learned travel_use_{kTravelUse};
-    Learned blink_base_{kBlinkBase};
-    std::int16_t travel_skill_ = 0;
-    float travel_reach_ = 0.0f;
+    // When the last travel use ended (zero once something else went out, so
+    // that a cast is timed by its recovery), and when it ended or the last
+    // blink was cast whatever went since.
+    std::chrono::steady_clock::time_point landed_at_{};
+    std::chrono::steady_clock::time_point travel_end_at_{};
+    std::chrono::steady_clock::time_point blink_cast_at_{};
     // A blink went out while the travel skill was, cutting its use short.
     bool travel_blinked_ = false;
-    // The game's lockout after a movement skill, as last read.
-    float move_lockout_ = kTravelRecovery;
+
+    // A chain trial's second cast: this long after the first ended (`from`,
+    // zero until then), `dist` out at `angle_deg`.
+    struct Chain {
+        float after_s = 0.0f;
+        int angle_deg = 0;
+        float dist = 0.0f;
+        std::chrono::steady_clock::time_point from{};
+    };
+    std::optional<Chain> chain_;
+    // The record of the last travel cast, open while it is measured: when
+    // it was cast, until when it is measured once it has ended (zero before),
+    // and standing still: since when the player has not moved.
+    MoveRecord rec_;
+    bool rec_open_ = false;
+    std::chrono::steady_clock::time_point rec_at_{};
+    std::chrono::steady_clock::time_point rec_until_{};
+    GridPoint rec_pos_{};
+    std::chrono::steady_clock::time_point still_since_{};
+    MoveRecord blink_rec_;
+    std::chrono::steady_clock::time_point blink_rec_at_{};
+    std::vector<MoveRecord> records_;
+    int trials_started_ = 0;
+    int trials_done_ = 0;
     // Walking: where and when the current sample started, 0 when not walking.
     GridPoint walk_from_{};
     std::chrono::steady_clock::time_point walk_at_{};
     bool clicked_ = false;
-    // A blink that went out: from where, and when.
-    GridPoint blink_from_{};
+    // A blink that went out: when; the player's last cell, and its jump
+    // (from, to) once seen.
     std::chrono::steady_clock::time_point blink_at_{};
-    float blink_far_ = 0.0f;
+    GridPoint blink_last_{};
+    bool blink_jumped_ = false;
+    GridPoint blink_jump_from_{};
+    GridPoint blink_jump_to_{};
 };
 
 }  // namespace poe::sim

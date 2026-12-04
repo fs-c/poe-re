@@ -41,13 +41,15 @@ const char* task_kind_name(TaskKind kind) {
             return "guard";
         case TaskKind::Explore:
             return "explore";
+        case TaskKind::Learn:
+            return "learn";
     }
     return "?";
 }
 
 std::optional<TaskKind> task_kind_named(std::string_view name) {
     for (const auto k : {TaskKind::Leave, TaskKind::Kill, TaskKind::Loot, TaskKind::Activate,
-                         TaskKind::Guard, TaskKind::Explore}) {
+                         TaskKind::Guard, TaskKind::Explore, TaskKind::Learn}) {
         if (name == task_kind_name(k)) {
             return k;
         }
@@ -107,12 +109,14 @@ const char* pilot_mode_name(PilotMode mode) {
             return "activate";
         case PilotMode::Route:
             return "route";
+        case PilotMode::Learn:
+            return "learn";
     }
     return "?";
 }
 
 PilotMode pilot_mode_named(std::string_view name) {
-    for (int m = 0; m <= static_cast<int>(PilotMode::Route); ++m) {
+    for (int m = 0; m <= static_cast<int>(PilotMode::Learn); ++m) {
         if (name == pilot_mode_name(static_cast<PilotMode>(m))) {
             return static_cast<PilotMode>(m);
         }
@@ -236,9 +240,9 @@ std::optional<float> World::detour(GridPoint p, float within) const {
 }
 
 std::optional<GridPoint> World::step_to(GridPoint goal) const {
-    const float cap = static_cast<float>(kAimCap);
+    const float cap = model.aim_cap;
     if (nav.line_open(pos, goal)) {
-        // A click further out than kAimCap is dropped: that far along the line.
+        // A click further out than the aim cap is dropped: that far along the line.
         const float d = dist(pos, goal);
         if (d <= cap) {
             return goal;

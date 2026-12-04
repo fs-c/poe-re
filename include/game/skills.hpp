@@ -62,12 +62,6 @@ struct SkillsSnapshot {
     float anim_elapsed = 0.0f;
     float anim_duration = 0.0f;
     std::vector<SkillSnapshot> skills;  // the bound skill bar
-    // The game's lockout after a movement skill ends (the player's buff
-    // instant_movement_skill_delay, ~0.5s after a leap): seconds left, and its
-    // full length. A movement skill cast meanwhile is held until it ends,
-    // while the character walks on toward where it was aimed.
-    float move_lockout = 0.0f;
-    float move_lockout_max = 0.0f;
     // The player's stats (Stats component), which the skills and moving are
     // figured with; zero until the ids are known.
     StatValues player_stats;

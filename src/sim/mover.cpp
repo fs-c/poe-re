@@ -13,34 +13,43 @@ using Clock = std::chrono::steady_clock;
 constexpr auto kClickInterval = std::chrono::milliseconds(200);
 // A cast issued while a blink lands is dropped.
 constexpr auto kBlinkSettle = std::chrono::milliseconds(250);
-// A travel skill this close to where it ends (aim or learned reach), or
-// stopped this long, is about to end. The blink goes out then: once it has
-// stopped, its recovery ignores casts. Position updates about every 33ms.
+// A travel skill this close to where it lands, or stopped this long once it
+// has gone kFlying (before that, standing is its wind-up), is about to end.
+// The blink goes out then: once it has stopped, its recovery ignores casts.
+// Position updates about every 33ms.
 constexpr float kTravelEndLead = 10.0f;
 constexpr auto kTravelStall = std::chrono::milliseconds(70);
-// A travel cast whose action has not shown up by then did not go out. A cast
-// right after a travel skill waits out its ~0.4s recovery first (walking is
-// allowed meanwhile).
+constexpr float kFlying = 5.0f;
+// A travel cast whose action has not shown up by then did not go out.
 constexpr auto kCastGrace = std::chrono::milliseconds(600);
-// Minimum time between casts of one movement skill, until its cooldown shows.
+// A blink's jump: the player moving this far from one tick to the next.
+constexpr float kBlinkJump = 8.0f;
+// A chain trial's second cast not out this long after it was due is dropped.
+constexpr auto kChainGrace = std::chrono::seconds(2);
+// Minimum time between blinks, until its cooldown shows.
 constexpr auto kRecast = std::chrono::milliseconds(500);
+// After a travel skill ends, a cast is held until its recovery is over (the
+// character walks meanwhile). The next travel cast goes out this much before
+// the estimated end, so that it is held a little and shows where the end is.
+constexpr float kRecoverLead = 0.05f;
+// A travel cast's record runs this long after it ended (walking on), unless
+// another goes out first.
+constexpr auto kAfterLand = std::chrono::milliseconds(500);
 // Measuring: walking is sampled over this long; a blink has landed by then.
 constexpr auto kWalkSample = std::chrono::milliseconds(300);
 constexpr auto kBlinkLand = std::chrono::milliseconds(150);
+
 float seconds(Clock::duration d) {
     return std::chrono::duration<float>(d).count();
 }
 
-// 1 + a "+%" stat: what it scales a base by.
-float scale(int pct) {
-    return (std::max)(0.1f, 1.0f + static_cast<float>(pct) / 100.0f);
+Clock::duration secs(float s) {
+    return std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(s));
 }
 
-// A skill's attack time in seconds; 1 for a skill without attack speed, so
-// its use time is learned in seconds.
-float attack_time(const SkillSnapshot& skill) {
-    const int aps = skill.stats[Stat::AttacksPerSecond];
-    return aps > 0 ? 100.0f / static_cast<float>(aps) : 1.0f;
+// Seconds since `at`, negative when it never was.
+float since(Clock::time_point at, Clock::time_point now) {
+    return at == Clock::time_point{} ? -1.0f : seconds(now - at);
 }
 
 }  // namespace
@@ -54,47 +63,30 @@ MoveSkills movement_skills(const SkillsSnapshot& skills, std::string_view travel
 }
 
 void Mover::reset() {
+    MoveKnowledge known = std::move(known_);
+    const std::int16_t skill = travel_skill_;
     *this = Mover{};
+    known_ = std::move(known);
+    travel_skill_ = skill;
 }
 
-MoveModel Mover::model(const MoveSkills& skills) const {
-    MoveModel m;
-    m.walk.speed = walk_base_.value() * scale(skills.player[Stat::MovementSpeed]);
-    if (skills.travel != nullptr) {
-        // Until it has stopped short of an aim, it goes where it is aimed,
-        // and aims go at most kAimCap out. A use takes its share of the
-        // attack time whatever its length (a leap), so as a speed it is the
-        // reach over that.
-        const bool known = travel_skill_ == skills.travel->id && travel_reach_ > 0;
-        const float reach = known ? travel_reach_ : static_cast<float>(kAimCap);
-        const float use_s = travel_use_.value() * attack_time(*skills.travel);
-        m.travel = {true,
-                    reach / (std::max)(use_s, 0.05f),
-                    reach,
-                    kTravelMinUse,
-                    kTravelCast,
-                    move_lockout_,
-                    skills.travel->cooldown_base};
+void Mover::seed(const std::vector<MoveRecord>& records) {
+    for (const auto& r : records) {
+        known_.learn(r, true);
+        travel_skill_ = r.blink ? travel_skill_ : r.skill;
     }
-    if (skills.blink != nullptr) {
-        m.blink = {true,
-                   0.0f,
-                   blink_base_.value() * scale(skills.blink->stats[Stat::TravelDistance]),
-                   kBlinkMinUse,
-                   kBlinkCast,
-                   0.0f,
-                   skills.blink->cooldown_base};
-    }
-    return m;
+    dbg("move: learned from %zu records before: %s", records.size(),
+        known_.note(travel_skill_).c_str());
 }
 
 GridPoint Mover::lands_at() const {
-    const GridPoint from = takeoff();
+    const GridPoint from = travel_seen_ ? travel_seen_pos_ : travel_from_;
     const float aimed = dist(travel_to_, from);
-    if (travel_reach_ <= 0.0f || aimed <= travel_reach_) {
-        return travel_to_;
+    if (aimed <= 0.0f) {
+        return from;
     }
-    const float f = travel_reach_ / aimed;
+    const auto& t = known_.travel(travel_skill_);
+    const float f = (std::min)(aimed * t.share.value(), t.reach.value()) / aimed;
     return {from.x + static_cast<int>(std::lround((travel_to_.x - from.x) * f)),
             from.y + static_cast<int>(std::lround((travel_to_.y - from.y) * f))};
 }
@@ -104,16 +96,22 @@ bool Mover::ready(const SkillSnapshot* skill, Clock::time_point next,
     return skill != nullptr && skill->ready() && now >= next;
 }
 
-void Mover::interrupted() {
+void Mover::interrupted(Clock::time_point now) {
     next_click_ = {};
     clicked_ = false;
+    // A cast after it is not timed by the travel skill's recovery.
+    landed_at_ = {};
+    if (chain_) {
+        dbg("move chain trial dropped: another skill went out");
+        chain_.reset();
+    }
+    if (!travel_) {
+        close_record(rec_pos_, now);
+    }
 }
 
 void Mover::observe(GridPoint pos, const SkillsSnapshot& skills,
                     const MoveSkills& move, Clock::time_point now) {
-    if (skills.move_lockout_max > 0.0f) {
-        move_lockout_ = skills.move_lockout_max;
-    }
     if (travel_) {
         travel_live_ = move.travel != nullptr && skills.current_action != 0 &&
                        skills.current_skill_id == move.travel->id;
@@ -123,25 +121,54 @@ void Mover::observe(GridPoint pos, const SkillsSnapshot& skills,
             travel_seen_pos_ = pos;
             travel_pos_ = pos;
             travel_moved_ = now;
+            rec_.out = true;
+            rec_.takeoff_s = seconds(now - travel_at_);
+            rec_.takeoff = pos;
         }
         if (!travel_live_ && (travel_seen_ || now - travel_at_ >= kCastGrace)) {
             travel_ = false;
-            // A whole use, from its action showing up to its end: its share
-            // of the attack time.
-            if (travel_seen_ && !travel_blinked_ && move.travel != nullptr) {
-                const float took = seconds(now - travel_seen_at_);
-                travel_use_.add(took / attack_time(*move.travel));
-                dbg("move travel took %.2fs: use %.2f of the attack time (%zu samples)",
-                    took, travel_use_.value(), travel_use_.count());
-            }
+            landed_at_ = {};
+            rec_.landed = pos;
+            rec_.blinked = travel_blinked_;
+            // One that never got going stopped too (into a wall).
+            rec_.stalled = travel_stalled_ || (travel_seen_ && !travel_flying_);
             if (travel_seen_) {
-                cast_free_ = now + std::chrono::milliseconds(
-                                       static_cast<int>(kTravelRecovery * 1000.0f));
+                rec_.flight_s = seconds(now - travel_seen_at_);
+                rec_.went = dist(pos, travel_seen_pos_);
+                rec_until_ = now + kAfterLand;
+                travel_end_at_ = now;
+            } else {
+                close_record(pos, now);
             }
-        } else if (travel_live_ && pos != travel_pos_) {
-            travel_pos_ = pos;
-            travel_moved_ = now;
-            travel_flying_ = true;
+            if (travel_seen_ && !travel_blinked_ && move.travel != nullptr) {
+                travel_ended(*move.travel, now);
+            } else if (chain_) {
+                dbg("move chain trial dropped: its first use %s",
+                    travel_seen_ ? "was cut short by a blink" : "did not go out");
+                chain_.reset();
+            }
+        } else if (travel_live_) {
+            if (pos != travel_pos_) {
+                travel_pos_ = pos;
+                travel_moved_ = now;
+                travel_flying_ = travel_flying_ || dist(pos, travel_seen_pos_) >= kFlying;
+            } else if (travel_flying_ && now - travel_moved_ >= kTravelStall) {
+                travel_stalled_ = true;
+            }
+        }
+    }
+
+    // The record: standing still once it first moved, and its end.
+    if (rec_open_) {
+        if (pos != rec_pos_) {
+            if (travel_flying_ && now - still_since_ >= kTravelStall) {
+                rec_.stood_s += seconds(now - still_since_);
+            }
+            rec_pos_ = pos;
+            still_since_ = now;
+        }
+        if (!travel_ && rec_until_ != Clock::time_point{} && now >= rec_until_) {
+            close_record(pos, now);
         }
     }
 
@@ -155,42 +182,138 @@ void Mover::observe(GridPoint pos, const SkillsSnapshot& skills,
         walk_from_ = pos;
         walk_at_ = now;
     } else if (now - walk_at_ >= kWalkSample) {
-        const float v = dist(pos, walk_from_) / seconds(now - walk_at_);
-        const float f = scale(move.player[Stat::MovementSpeed]);
-        // Slower is arriving or bumping into something, not the pace.
-        const float pace = walk_base_.value() * f;
-        if (v > pace * 0.6f && v < pace * 2.0f) {
-            walk_base_.add(v / f);
-        }
+        known_.walked(dist(pos, walk_from_) / seconds(now - walk_at_));
         walk_from_ = pos;
         walk_at_ = now;
     }
 
     if (blink_at_ != Clock::time_point{}) {
-        blink_far_ = (std::max)(blink_far_, dist(pos, blink_from_));
+        // Its jump, not the walking on after it.
+        if (dist(pos, blink_last_) >= kBlinkJump) {
+            if (!blink_jumped_) {
+                blink_jumped_ = true;
+                blink_jump_from_ = blink_last_;
+            }
+            blink_jump_to_ = pos;
+        }
+        blink_last_ = pos;
         if (now - blink_at_ >= kBlinkLand) {
-            const float f =
-                move.blink != nullptr ? scale(move.blink->stats[Stat::TravelDistance]) : 1.0f;
-            if (blink_far_ > blink_base_.value() * f * 0.5f) {
-                blink_base_.add(blink_far_ / f);
-                dbg("move blink went %.0f: %.1f at +0%% (%zu samples)", blink_far_,
-                    blink_base_.value(), blink_base_.count());
+            if (!blink_jumped_) {
+                dbg("move blink: no jump seen");
             }
             blink_at_ = {};
+            blink_rec_.out = blink_jumped_;
+            blink_rec_.went = blink_jumped_ ? dist(blink_jump_to_, blink_jump_from_) : 0.0f;
+            blink_rec_.landed = blink_jumped_ ? blink_jump_to_ : pos;
+            blink_rec_.end = pos;
+            blink_rec_.window_s = seconds(now - blink_rec_at_);
+            trials_done_ += blink_rec_.trial ? 1 : 0;
+            known_.learn(blink_rec_);
+            records_.push_back(blink_rec_);
         }
     }
 }
 
+void Mover::travel_ended(const SkillSnapshot& skill, Clock::time_point now) {
+    const float recover_s = known_.travel(skill.id).recover.value() * attack_time(skill);
+    landed_at_ = now;
+    next_travel_ = (std::max)(next_travel_, now + secs((std::max)(0.0f, recover_s - kRecoverLead)));
+    cast_free_ = now + secs(recover_s);
+    if (chain_ && chain_->from == Clock::time_point{}) {
+        chain_->from = now;
+    }
+}
+
+void Mover::close_record(GridPoint pos, Clock::time_point now) {
+    if (!rec_open_) {
+        return;
+    }
+    rec_open_ = false;
+    if (rec_pos_ == pos && travel_flying_ && now - still_since_ >= kTravelStall) {
+        rec_.stood_s += seconds(now - still_since_);
+    }
+    rec_.window_s = seconds(now - rec_at_);
+    rec_.end = pos;
+    trials_done_ += rec_.trial ? 1 : 0;
+    known_.learn(rec_);
+    if (rec_.out) {
+        const auto& t = known_.travel(rec_.skill);
+        dbg("move travel took %.2fs, went %.0f of %.0f: use %.2f, reach %.0f, share %.2f, "
+            "recovery %.2f",
+            rec_.flight_s, rec_.went, dist(rec_.aim, rec_.takeoff), t.use.value(),
+            t.reach.value(), t.share.value(), t.recover.value());
+    }
+    records_.push_back(rec_);
+}
+
+void Mover::cast_travel(GridPoint pos, GridPoint aim, const MoveSkills& move,
+                        const Controls& ctl, Clock::time_point now, bool trial,
+                        float chain_s) {
+    close_record(pos, now);
+    if (move.travel->id != travel_skill_) {
+        travel_skill_ = move.travel->id;
+        landed_at_ = {};
+    }
+    const float after_land = since(landed_at_, now);
+    landed_at_ = {};
+    ctl.cast(*move.travel, aim);
+    clicked_ = false;
+    travel_ = true;
+    travel_live_ = false;
+    travel_seen_ = false;
+    travel_flying_ = false;
+    travel_blinked_ = false;
+    travel_ending_ = false;
+    travel_stalled_ = false;
+    travel_at_ = now;
+    travel_from_ = pos;
+    travel_to_ = aim;
+    rec_ = MoveRecord{};
+    rec_.trial = trial;
+    rec_.chain_s = chain_s;
+    rec_.skill = move.travel->id;
+    rec_.from = pos;
+    rec_.aim = aim;
+    rec_.attack_s = attack_time(*move.travel);
+    rec_.move_speed = move.player[Stat::MovementSpeed];
+    rec_.travel_distance = move.travel->stats[Stat::TravelDistance];
+    rec_.after_land = after_land;
+    rec_.since_travel = since(travel_end_at_, now);
+    rec_.since_blink = since(blink_cast_at_, now);
+    rec_open_ = true;
+    rec_at_ = now;
+    rec_until_ = {};
+    rec_pos_ = pos;
+    still_since_ = now;
+    trials_started_ += trial ? 1 : 0;
+    dbg("move travel from %d,%d to %d,%d%s", pos.x, pos.y, aim.x, aim.y,
+        trial ? " (trial)" : "");
+}
+
 void Mover::blink(GridPoint pos, GridPoint aim, const MoveSkills& move,
-                  const Controls& ctl, Clock::time_point now) {
+                  const Controls& ctl, Clock::time_point now, bool trial) {
     ctl.cast(*move.blink, aim);
+    blink_rec_ = MoveRecord{};
+    blink_rec_.blink = true;
+    blink_rec_.trial = trial;
+    blink_rec_.skill = move.blink->id;
+    blink_rec_.from = pos;
+    blink_rec_.aim = aim;
+    blink_rec_.move_speed = move.player[Stat::MovementSpeed];
+    blink_rec_.travel_distance = move.blink->stats[Stat::TravelDistance];
+    blink_rec_.since_travel = since(travel_end_at_, now);
+    blink_rec_.since_blink = since(blink_cast_at_, now);
+    blink_rec_at_ = now;
+    trials_started_ += trial ? 1 : 0;
     clicked_ = false;
     next_blink_ = now + kRecast;
     next_travel_ = (std::max)(next_travel_, now + kBlinkSettle);
     cast_free_ = now + kBlinkSettle;
-    blink_from_ = pos;
     blink_at_ = now;
-    blink_far_ = 0.0f;
+    blink_cast_at_ = now;
+    blink_last_ = pos;
+    blink_jumped_ = false;
+    landed_at_ = {};
 }
 
 void Mover::click(GridPoint at, std::uint16_t move_key, const Controls& ctl,
@@ -202,11 +325,59 @@ void Mover::click(GridPoint at, std::uint16_t move_key, const Controls& ctl,
     }
 }
 
+void Mover::chain_cast(GridPoint pos, GridPoint aim, const MoveSkills& move,
+                       const SkillsSnapshot& skills, const Controls& ctl,
+                       Clock::time_point now) {
+    // When it says, whatever the recovery (the game holds it until that is
+    // over); walking on meanwhile.
+    if (chain_->from != Clock::time_point{}) {
+        const auto due = chain_->from + secs(chain_->after_s);
+        if (now >= due + kChainGrace) {
+            dbg("move chain trial dropped: its second cast did not go");
+            chain_.reset();
+        } else if (now >= due && ready(move.travel, {}, now)) {
+            const Chain c = *chain_;
+            chain_.reset();
+            cast_travel(pos, along(pos, c.angle_deg, c.dist), move, ctl, now, true, c.after_s);
+            note_ = "trial: travel skill again";
+            return;
+        }
+    }
+    click(aim, skills.move_key(), ctl, now);
+    note_ = "trial: walking on";
+}
+
 void Mover::go(GridPoint pos, GridPoint aim, const MoveSkills& move,
                MoveOptions opts, const SkillsSnapshot& skills,
-               const Controls& ctl, Clock::time_point now) {
+               const Controls& ctl, Clock::time_point now, const MoveTrial* trial) {
     if (travel_) {
         finish_travel(pos, aim, move, opts, skills, ctl, now);
+        return;
+    }
+    if (chain_) {
+        chain_cast(pos, aim, move, skills, ctl, now);
+        return;
+    }
+    if (trial != nullptr && !measuring()) {
+        // Aimed from where it is cast.
+        const GridPoint at = along(pos, trial->angle_deg, trial->dist);
+        const bool can = trial->blink ? ready(move.blink, next_blink_, now)
+                                      : ready(move.travel, next_travel_, now);
+        if (!can) {
+            note_ = "trial: waiting for the skill";
+            return;
+        }
+        if (trial->blink) {
+            blink(pos, at, move, ctl, now, true);
+            dbg("move blink from %d,%d to %d,%d (trial)", pos.x, pos.y, at.x, at.y);
+        } else {
+            cast_travel(pos, at, move, ctl, now, true);
+        }
+        note_ = trial->blink ? "trial: blink" : "trial: travel skill";
+        if (trial->chain()) {
+            chain_ = Chain{trial->chain_s, trial->angle_deg, trial->chain_dist,
+                           trial->blink ? now : Clock::time_point{}};
+        }
         return;
     }
     const MoveModel m = model(move);
@@ -219,25 +390,12 @@ void Mover::go(GridPoint pos, GridPoint aim, const MoveSkills& move,
         dbg("move blink from %d,%d to %d,%d", pos.x, pos.y, aim.x, aim.y);
         return;
     }
-    // A travel cast during the game's lockout is held until it ends while
-    // the character walks on, so the travel would start short of here and
-    // land at the old aim: walk now, cast once it is over.
+    // Not before the last one's recovery is (about to be) over: a cast is held
+    // through it, where a click walks on.
     if (opts.travel && m.travel.usable && len >= m.travel.min_use &&
-        skills.move_lockout <= 0.0f && ready(move.travel, next_travel_, now)) {
-        ctl.cast(*move.travel, aim);
-        clicked_ = false;
-        next_travel_ = now + kRecast;
-        travel_ = true;
-        travel_live_ = false;
-        travel_seen_ = false;
-        travel_flying_ = false;
-        travel_blinked_ = false;
-        travel_ending_ = false;
-        travel_at_ = now;
-        travel_from_ = pos;
-        travel_to_ = aim;
+        ready(move.travel, next_travel_, now)) {
+        cast_travel(pos, aim, move, ctl, now, false);
         note_ = "travel skill";
-        dbg("move travel from %d,%d to %d,%d", pos.x, pos.y, aim.x, aim.y);
         return;
     }
     click(aim, skills.move_key(), ctl, now);
@@ -251,50 +409,32 @@ void Mover::finish_travel(GridPoint pos, GridPoint aim, const MoveSkills& move,
     if (!travel_live_) {
         return;
     }
-    // From where it took off: the game may hold a cast while the character
-    // walks on. Standing still before it first moves is its wind-up, not a stop.
+    // From where it took off. Standing still before it first moves is its
+    // wind-up, not a stop.
     const float went = dist(pos, travel_seen_pos_);
-    const float aimed = dist(travel_to_, travel_seen_pos_);
+    const float ends_at = dist(lands_at(), travel_seen_pos_);
     const bool stalled = travel_flying_ && now - travel_moved_ >= kTravelStall;
-    // Stopped on its own short of the aim: that is its reach. Only ever
-    // raised, so a travel cut short (by a monster, or our own click) does
-    // not shrink it.
-    if (travel_skill_ != move.travel->id) {
-        travel_skill_ = move.travel->id;
-        travel_reach_ = 0.0f;
+    if (went >= ends_at - kTravelEndLead || stalled) {
+        if (!travel_ending_) {
+            travel_ending_ = true;
+            dbg("move travel ending went %.0f of %.0f%s, blink %s", went, ends_at,
+                stalled ? " (stopped)" : "",
+                ready(move.blink, next_blink_, now) ? "ready" : "not ready");
+        }
+        const MoveModel m = model(move);
+        if (opts.blink && m.blink.usable && dist(aim, pos) >= m.blink.min_use &&
+            ready(move.blink, next_blink_, now)) {
+            blink(pos, aim, move, ctl, now);
+            travel_blinked_ = true;
+            note_ = "travel skill into blink";
+            dbg("move blink out of travel at %d,%d to %d,%d", pos.x, pos.y, aim.x, aim.y);
+            return;
+        }
     }
-    if (stalled && !travel_ending_ && went < aimed - kTravelEndLead &&
-        went > travel_reach_) {
-        travel_reach_ = went;
-        dbg("move travel reach %.0f", travel_reach_);
-    }
-    // It ends where it was aimed or at its reach, whichever is nearer. Until
-    // the reach is known, a stop is the end.
-    const float ends_at =
-        travel_reach_ > 0.0f ? (std::min)(aimed, travel_reach_) : aimed;
-    if (went < ends_at - kTravelEndLead && !stalled) {
-        return;
-    }
-    if (!travel_ending_) {
-        travel_ending_ = true;
-        dbg("move travel ending went %.0f of %.0f%s, blink %s", went, ends_at,
-            stalled ? " (stopped)" : "",
-            ready(move.blink, next_blink_, now) ? "ready" : "not ready");
-    }
-    const MoveModel m = model(move);
-    if (opts.blink && m.blink.usable && dist(aim, pos) >= m.blink.min_use &&
-        ready(move.blink, next_blink_, now)) {
-        blink(pos, aim, move, ctl, now);
-        travel_blinked_ = true;
-        note_ = "travel skill into blink";
-        dbg("move blink out of travel at %d,%d to %d,%d", pos.x, pos.y, aim.x,
-            aim.y);
-        return;
-    }
-    // Hold the move into the end, as a player holding the move input does:
-    // the character walks on instead of standing through the recovery.
+    // The Move input held through it: it ends as soon as the game lets it,
+    // and the character walks on.
     click(aim, skills.move_key(), ctl, now);
-    note_ = "travel skill, walking on";
+    note_ = "travel skill, move held";
 }
 
 }  // namespace poe::sim

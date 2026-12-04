@@ -70,7 +70,9 @@ set(POE_SIM_PURE_SOURCES
     src/sim/flask_auto.cpp
     src/sim/keep_up.cpp
     src/sim/loot.cpp
+    src/sim/move_knowledge.cpp
     src/sim/skill_auto.cpp
+    src/sim/trainer.cpp
     src/sim/resume.cpp
     src/sim/observer.cpp
     src/game/event_log.cpp

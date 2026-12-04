@@ -531,6 +531,54 @@ void EventLog::run() {
     close_segment();
 }
 
+std::vector<std::string> recent_events(const std::filesystem::path& dir,
+                                       const std::vector<std::string>& evs, std::size_t max,
+                                       std::uint64_t max_bytes) {
+    std::error_code ec;
+    std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> files;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (entry.is_regular_file(ec) && entry.path().extension() == ".jsonl") {
+            files.emplace_back(entry.last_write_time(ec), entry.path());
+        }
+    }
+    std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) {
+        return a.first > b.first || (a.first == b.first && a.second > b.second);
+    });
+    // The kind is in the header, which every line begins with.
+    std::vector<std::string> keys;
+    for (const auto& ev : evs) {
+        keys.push_back("\"ev\":\"" + ev + "\",");
+    }
+    constexpr std::size_t kHeader = 80;
+    std::vector<std::string> out;  // newest first
+    std::uint64_t read = 0;
+    for (const auto& [when, path] : files) {
+        if (out.size() >= max || read >= max_bytes) {
+            break;
+        }
+        std::ifstream in(path, std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        read += text.size();
+        std::vector<std::string> found;
+        for (std::size_t at = 0; at < text.size();) {
+            const auto end = (std::min)(text.find('\n', at), text.size());
+            const std::string_view line(text.data() + at, end - at);
+            const auto head = line.substr(0, kHeader);
+            if (std::any_of(keys.begin(), keys.end(), [&](const std::string& k) {
+                    return head.find(k) != std::string_view::npos;
+                })) {
+                found.emplace_back(line);
+            }
+            at = end + 1;
+        }
+        for (auto it = found.rbegin(); it != found.rend() && out.size() < max; ++it) {
+            out.push_back(std::move(*it));
+        }
+    }
+    std::reverse(out.begin(), out.end());
+    return out;
+}
+
 std::filesystem::path default_event_dir() {
     HMODULE mod = nullptr;
     wchar_t path[MAX_PATH]{};

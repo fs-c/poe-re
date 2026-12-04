@@ -594,8 +594,23 @@ void test_learned() {
     check(l.value() == 30.0f, "learned: old samples age out");
 }
 
+void test_estimate() {
+    Estimate e{50.0f};
+    check(e.add(52.0f) && e.value() > 50.0f && e.value() < 51.0f,
+          "estimate: a sample moves it a share of the way");
+    Estimate cut{50.0f};
+    check(!cut.add(10.0f), "estimate: a sample far off is beyond the cap");
+    check(cut.value() > 47.5f, "estimate: one bad sample moves it little");
+    Estimate change{50.0f};
+    for (int i = 0; i < 20; ++i) {
+        change.add(60.0f);
+    }
+    check(change.value() > 59.0f, "estimate: a lasting change is followed");
+}
+
 void test_explore_plan() {
     test_learned();
+    test_estimate();
     test_line_and_path();
     test_straighten();
     test_order();

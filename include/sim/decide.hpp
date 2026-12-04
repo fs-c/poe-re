@@ -31,6 +31,7 @@ enum class TaskKind : std::uint8_t {
     Activate,  // a chest, strongbox, shrine, ... to click
     Guard,     // stay by a clicked POI while its monsters come
     Explore,   // on along the route
+    Learn,     // a trial of the learning mode (Trainer)
 };
 [[nodiscard]] const char* task_kind_name(TaskKind kind);
 // By its name; empty for none.
@@ -95,6 +96,7 @@ enum class PilotMode : std::uint8_t {
     Loot,
     Activate,  // clicking a chest or strongbox open, or staying by one
     Route,
+    Learn,  // the learning mode's trials
 };
 [[nodiscard]] const char* pilot_mode_name(PilotMode mode);
 // By its name; Off for none.
@@ -115,6 +117,8 @@ struct Intent {
     MoveOptions move{};
     const SkillSnapshot* skill = nullptr;
     std::int32_t entity = 0;
+    // A Move that casts a movement skill as this says (Mover::go).
+    const MoveTrial* trial = nullptr;
     std::string note;
 };
 
@@ -225,11 +229,11 @@ struct World {
     [[nodiscard]] std::optional<float> detour(GridPoint p, float within = 0.0f) const;
     [[nodiscard]] float time_s(float cells) const { return model.time(cells); }
     // Where to walk now to get to `goal`: on a straight open line from `pos`,
-    // itself or kAimCap of the way (a click further out is dropped); else
-    // the furthest point of the way there (around) on one within kAimCap,
-    // not one a step away short of the goal; standing where no line gets
-    // anywhere (against a wall), the furthest point of the way within
-    // kAimCap. Nothing when there is no way.
+    // itself or model.aim_cap of the way (a click further out is dropped);
+    // else the furthest point of the way there (around) on one within the
+    // aim cap, not one a step away short of the goal; standing where no line
+    // gets anywhere (against a wall), the furthest point of the way within
+    // it. Nothing when there is no way.
     [[nodiscard]] std::optional<GridPoint> step_to(GridPoint goal) const;
 };
 

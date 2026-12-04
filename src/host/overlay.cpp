@@ -90,6 +90,11 @@ std::atomic<bool> g_scan_run{false};
 std::thread g_scan_thread;
 std::atomic<bool> g_ui_mouse{false};
 std::atomic<bool> g_area_tick_hooked{false};
+// Movement records to learn from at load: at most this many, from at most
+// this much of the newest event log.
+constexpr std::size_t kSeedMoves = 1000;
+constexpr std::uint64_t kSeedBytes = 512ull << 20;
+
 // How long prepare_overlay took, and its debug lines (for the event log).
 float g_prepare_ms = 0.0f;
 std::vector<std::string> g_prepare_lines;
@@ -1527,6 +1532,17 @@ bool prepare_overlay() {
     g_sim.scan();
     if (g_sim.ready()) {
         hook_area_tick(g_game);
+    }
+    {
+        // What was learned of movement before: the last uses in the event log.
+        const auto moves_from = std::chrono::steady_clock::now();
+        auto lines = poe::recent_events(poe::default_event_dir(), {"travel", "blink"},
+                                        kSeedMoves, kSeedBytes);
+        dbg("%zu movement records from the event log in %.0f ms", lines.size(),
+            std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() -
+                                                     moves_from)
+                .count());
+        g_sim.seed_moves(std::move(lines));
     }
     g_prepare_ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - from)
                        .count();

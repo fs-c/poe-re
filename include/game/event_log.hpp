@@ -177,4 +177,12 @@ class EventLog {
 // <directory of this DLL>/events, empty when it cannot be found.
 [[nodiscard]] std::filesystem::path default_event_dir();
 
+// The newest lines of the kinds `evs` in a log directory, every session's,
+// oldest first: at most `max`, read from the newest files until `max` are
+// found or `max_bytes` are read.
+[[nodiscard]] std::vector<std::string> recent_events(const std::filesystem::path& dir,
+                                                     const std::vector<std::string>& evs,
+                                                     std::size_t max,
+                                                     std::uint64_t max_bytes);
+
 }  // namespace poe

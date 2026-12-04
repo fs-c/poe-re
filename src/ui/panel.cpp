@@ -393,17 +393,20 @@ void auto_play_debug(const sim::FrameSnapshot& snap) {
     }
     ImGui::TextDisabled("tracking %d to kill · %d on the way · %d given up", kill,
                         way, gave_up);
-    ImGui::TextDisabled("walk %.0f cells/s", pilot.model.walk.speed);
+    ImGui::TextDisabled("aim %.0f · walk %.0f cells/s", pilot.model.aim_cap,
+                        pilot.model.walk.speed);
     if (pilot.model.travel.usable) {
         ImGui::SameLine();
-        ImGui::TextDisabled("· travel %.0f cells/s, reach %.0f", pilot.model.travel.speed,
-                            pilot.model.travel.reach);
+        ImGui::TextDisabled("· travel %.0f cells/s, reach %.0f, recovery %.2fs",
+                            pilot.model.travel.speed, pilot.model.travel.reach,
+                            pilot.model.travel.recovery_s);
     }
     if (pilot.model.blink.usable) {
         ImGui::SameLine();
         ImGui::TextDisabled("· blink %.0f every %.1fs", pilot.model.blink.reach,
                             pilot.model.blink.cooldown_s);
     }
+    ImGui::TextDisabled("%s", pilot.move_estimates.c_str());
     decision_table(pilot.decision);
 }
 
@@ -534,7 +537,20 @@ bool auto_play_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& s
             "tells the client about everything within a square of 250 cells "
             "either way of the player. Fights on the way. Starting again resumes; "
             "ground walked by hand counts.");
-    if (!explore.note.empty()) {
+    ImGui::SameLine();
+    const bool learning = !snap.pilot.learn.empty();
+    if (ImGui::Button(learning ? "Stop learning" : "Learn movement")) {
+        sim.toggle_learning();
+    }
+    tooltip("Tries the travel skill and the blink from where you stand: aimed "
+            "short of and past how far they go, and the travel skill again at "
+            "set times after a travel use or a blink. Walks to open ground for "
+            "them, fights what comes, stops when done. Each try is a \"travel\" "
+            "or \"blink\" event with \"trial\": true, learned from now and at "
+            "later loads. Best in a cleared area.");
+    if (learning) {
+        ImGui::TextDisabled("learning %s", snap.pilot.learn.c_str());
+    } else if (!explore.note.empty()) {
         ImGui::SameLine();
         ImGui::TextDisabled("%s", explore.note.c_str());
     }

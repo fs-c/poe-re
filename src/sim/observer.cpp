@@ -57,6 +57,79 @@ unsigned poi_state(bool targetable, bool opened, bool encounter, bool hidden, in
 
 }  // namespace
 
+void log_move(EventLog& log, const MoveRecord& r) {
+    auto e = log.event(r.blink ? "blink" : "travel");
+    e.add("v", kMoveVersion);
+    e.add("trial", r.trial).add("skill", static_cast<int>(r.skill));
+    e.add("from", r.from).add("aim", r.aim);
+    e.add("aimed", dist(r.aim, r.from)).add("out", r.out);
+    if (r.since_travel >= 0.0f) {
+        e.add("since_travel", r.since_travel);
+    }
+    if (r.since_blink >= 0.0f) {
+        e.add("since_blink", r.since_blink);
+    }
+    if (r.chain_s >= 0.0f) {
+        e.add("chain_s", r.chain_s);
+    }
+    if (!r.blink) {
+        e.add("attack_s", r.attack_s);
+        if (r.after_land >= 0.0f) {
+            e.add("after_land", r.after_land);
+        }
+        e.add("takeoff_s", r.takeoff_s).add("takeoff", r.takeoff);
+        e.add("flight_s", r.flight_s).add("blinked", r.blinked).add("stalled", r.stalled);
+        e.add("stood_s", r.stood_s);
+    }
+    e.add("landed", r.landed).add("went", r.went);
+    e.add("move_speed", r.move_speed).add("travel_distance", r.travel_distance);
+    e.add("window_s", r.window_s).add("end", r.end);
+    if (r.window_s > 0.0f) {
+        e.add("rate", dist(r.from, r.end) / r.window_s);
+    }
+    log.write(std::move(e));
+}
+
+std::optional<MoveRecord> read_move(std::string_view line) {
+    const auto l = JsonLine::parse(line);
+    if (!l || l->integer("v") != kMoveVersion) {
+        return std::nullopt;
+    }
+    const auto ev = l->ev();
+    if (ev != "travel" && ev != "blink") {
+        return std::nullopt;
+    }
+    const auto f = [&](const char* key, float none) {
+        return static_cast<float>(l->num(key).value_or(none));
+    };
+    const auto p = [&](const char* key) { return l->point(key).value_or(GridPoint{}); };
+    MoveRecord r;
+    r.blink = ev == "blink";
+    r.trial = l->boolean("trial").value_or(false);
+    r.chain_s = f("chain_s", -1.0f);
+    r.skill = static_cast<std::int16_t>(l->integer("skill").value_or(0));
+    r.from = p("from");
+    r.aim = p("aim");
+    r.out = l->boolean("out").value_or(false);
+    r.since_travel = f("since_travel", -1.0f);
+    r.since_blink = f("since_blink", -1.0f);
+    r.attack_s = f("attack_s", 0.0f);
+    r.after_land = f("after_land", -1.0f);
+    r.takeoff_s = f("takeoff_s", 0.0f);
+    r.takeoff = p("takeoff");
+    r.flight_s = f("flight_s", 0.0f);
+    r.blinked = l->boolean("blinked").value_or(false);
+    r.stalled = l->boolean("stalled").value_or(false);
+    r.stood_s = f("stood_s", 0.0f);
+    r.landed = p("landed");
+    r.went = f("went", 0.0f);
+    r.move_speed = static_cast<int>(l->integer("move_speed").value_or(0));
+    r.travel_distance = static_cast<int>(l->integer("travel_distance").value_or(0));
+    r.window_s = f("window_s", 0.0f);
+    r.end = p("end");
+    return r;
+}
+
 void log_input(EventLog& log, const InputEvent& e) {
     using Kind = InputEvent::Kind;
     auto ev = log.event("input");

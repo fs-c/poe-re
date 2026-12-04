@@ -384,8 +384,6 @@ void read_detonate_mines(const Game& game, std::uintptr_t actor,
     }
 }
 
-constexpr std::string_view kMoveLockoutBuff = "instant_movement_skill_delay";
-
 }  // namespace
 
 std::optional<SkillsSnapshot> read_skills(const Game& game,
@@ -430,14 +428,6 @@ std::optional<SkillsSnapshot> read_skills(const Game& game,
                 game.read<std::uintptr_t>(stats + off::kStatsComponentContainer)) {
             snap.player_stats =
                 read_stats(game, *container, stat_ids).value_or(StatValues{});
-        }
-    }
-    if (buffs != nullptr) {
-        for (const auto& b : buffs->buffs) {
-            if (b.name == kMoveLockoutBuff && b.timed()) {
-                snap.move_lockout = b.timer;
-                snap.move_lockout_max = b.max_time;
-            }
         }
     }
     return snap;

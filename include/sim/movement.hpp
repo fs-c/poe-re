@@ -1,8 +1,11 @@
 #pragma once
 
+#include "game/grid.hpp"
 #include "sim/learned.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 
 // How the character gets around: walking and the movement skills it has.
 // Pure data, no game reads, so the planner (worker thread, explore-plan-test)
@@ -30,32 +33,43 @@ struct MoveSpec {
     float cooldown_s = 0.0f;
 };
 
-// What the game's stats leave to measure: constants of the game, the same for
-// every character, which the Mover learns (the defaults measured in 3.x) and
-// scales by the stats of the moment, so they hold through gear, flasks and
-// buffs.
-//   walking: cells per second at +0% movement speed (41 at +45%)
-//   travel:  a use's time as a share of the skill's attack time (a leap,
-//            0.46s of 0.85s); seconds for a skill without attack speed
-//   blink:   reach in cells at +0% travel distance (40 at +10%)
-inline constexpr float kWalkBase = 28.0f;
-inline constexpr float kTravelUse = 0.54f;
-inline constexpr float kBlinkBase = 36.0f;
+// What the game's stats leave to measure of the movement skills, which
+// MoveKnowledge estimates as it goes (Estimate) from these priors and scales
+// by the stats of the moment. Measured by the learning mode (sessions
+// 20261203-231851: a leap, attack time 0.649s, +20% movement speed, blink at
+// +28% travel distance); how each scales with its stat is not yet verified.
+//   travel: with the Move input held through it, a use goes 0.87 of the way
+//           to its aim, at most 53 cells. Its action ends 0.51 of the skill's
+//           attack time after it showed up (0.333s), but 0.70 (0.43-0.47s:
+//           it stands ~0.13s first) when cast within 0.42s of the last use
+//           ending or after a blink (0.26-0.9s seen), as nearly every use
+//           in play is: the use time is that one's. Then a cast is held
+//           until 0.25 of the attack time (0.16s) after it ended. Seconds
+//           for a skill without attack speed
+//   blink:  reach in cells at +0% travel distance (48-53 at +28%)
+inline constexpr float kTravelUse = 0.70f;
+inline constexpr float kTravelShare = 0.87f;
+inline constexpr float kTravelReachBase = 53.0f;
+inline constexpr float kTravelRecover = 0.25f;
+inline constexpr float kBlinkBase = 39.0f;
 
 // Defaults for tests and tools that plan without the game (3.29, Shield
-// Charge and Frostblink).
+// Charge and Frostblink). Walking at 45 is also where MoveKnowledge starts
+// (measured at +20% movement speed); it follows the pace as it changes.
 inline constexpr float kWalkSpeed = 45.0f;
 inline constexpr float kTravelSpeed = 90.0f;
 inline constexpr float kTravelReach = 60.0f;
 inline constexpr float kTravelMinUse = 48.0f;
-inline constexpr float kTravelCast = 0.07f;
+// From a cast until its action shows up (0.035s measured), when not held.
+inline constexpr float kTravelCast = 0.035f;
 inline constexpr float kTravelRecovery = 0.4f;
 inline constexpr float kBlinkReach = 40.0f;
 inline constexpr float kBlinkMinUse = 40.0f;
 inline constexpr float kBlinkCast = 0.05f;
 
-// Location cells. A click or a movement skill is aimed at most this far ahead:
-// casts aimed ~130 out are dropped by the game.
+// Location cells. A click or a movement skill aimed too far out is dropped by
+// the game (casts aimed ~130 out were): aims go out to MoveModel::aim_cap,
+// which the Mover learns, from this far, known to go out.
 inline constexpr int kAimCap = 80;
 
 // What a move toward a point may use. Travel skills stop at monsters in the
@@ -65,7 +79,65 @@ struct MoveOptions {
     bool blink = true;
 };
 
+// What one use of a movement skill did, for the event log ("travel",
+// "blink"). A travel skill's is measured from its cast to kAfterLand after
+// it ended, or until the next travel cast or another skill going out first;
+// a blink's until it has landed.
+struct MoveRecord {
+    bool blink = false;
+    bool trial = false;  // the learning mode's
+    float chain_s = -1.0f;   // a chain trial's second cast: when it was planned
+    std::int16_t skill = 0;  // its SkillId
+    GridPoint from{};
+    GridPoint aim{};
+    float attack_s = 0.0f;     // the skill's attack time
+    int move_speed = 0;        // movement_velocity_+%
+    int travel_distance = 0;   // the skill's skill_maximum_travel_distance_+%
+    // Cast this long after the last travel use ended, with no other cast
+    // between (so held by its recovery, or not); else negative.
+    float after_land = -1.0f;
+    // Cast this long after the last travel use ended, and after the last
+    // blink was cast, whatever went between; negative for none.
+    float since_travel = -1.0f;
+    float since_blink = -1.0f;
+    bool out = false;  // its action showed up; else it was dropped
+    float takeoff_s = 0.0f;  // from the cast until its action showed up
+    GridPoint takeoff{};
+    float flight_s = 0.0f;   // from then until its action ended
+    GridPoint landed{};
+    float went = 0.0f;       // from takeoff to landed (a blink: its jump)
+    bool blinked = false;    // a blink cut it short
+    bool stalled = false;    // it stopped short (a monster in the way)
+    // Standing still (kTravelStall or longer at a time) once it first moved.
+    float stood_s = 0.0f;
+    float window_s = 0.0f;   // the whole measurement
+    GridPoint end{};         // where the player was at its end
+};
+
+// `d` cells from `from` at `angle_deg` (0 along +x, 90 along +y).
+[[nodiscard]] inline GridPoint along(GridPoint from, int angle_deg, float d) {
+    const double a = static_cast<double>(angle_deg) * 3.14159265358979 / 180.0;
+    return {from.x + static_cast<int>(std::lround(std::cos(a) * d)),
+            from.y + static_cast<int>(std::lround(std::sin(a) * d))};
+}
+
+// One trial of the learning mode: a movement skill cast `dist` cells out at
+// `angle_deg` from where it is cast. A chain casts the travel skill again
+// `chain_s` after the first use ended (a travel skill's) or was cast (a
+// blink's), `chain_dist` out along the same line from there.
+struct MoveTrial {
+    bool blink = false;
+    int angle_deg = 0;
+    float dist = 0.0f;
+    float chain_s = -1.0f;
+    float chain_dist = 0.0f;
+
+    [[nodiscard]] bool chain() const { return chain_s >= 0.0f; }
+};
+
 struct MoveModel {
+    // How far out a click or cast is aimed at most.
+    float aim_cap = static_cast<float>(kAimCap);
     MoveSpec walk{true, kWalkSpeed};
     MoveSpec travel;
     MoveSpec blink;

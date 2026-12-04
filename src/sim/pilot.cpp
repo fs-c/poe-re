@@ -30,8 +30,9 @@ constexpr float kExploreRate = 1.0f;
 constexpr auto kStallBan = std::chrono::seconds(4);
 constexpr int kMaxStalls = 3;
 
+// The Trainer stands waiting for a skill on purpose.
 bool stall_watched(TaskKind kind) {
-    return kind != TaskKind::Explore && kind != TaskKind::Leave;
+    return kind != TaskKind::Explore && kind != TaskKind::Leave && kind != TaskKind::Learn;
 }
 
 PilotMode mode_of(TaskKind kind) {
@@ -45,6 +46,8 @@ PilotMode mode_of(TaskKind kind) {
         case TaskKind::Activate:
         case TaskKind::Guard:
             return PilotMode::Activate;
+        case TaskKind::Learn:
+            return PilotMode::Learn;
         case TaskKind::Explore:
             break;
     }
@@ -88,7 +91,11 @@ std::string decision_json(const DecisionTrace& d) {
 }  // namespace
 
 void Pilot::reset() {
+    // What the Mover knows of how the character moves outlives the area.
+    Mover mover = std::move(mover_);
     *this = Pilot{};
+    mover_ = std::move(mover);
+    mover_.reset();
 }
 
 void Pilot::refresh_fields(const Explorer& route, GridPoint pos) {
@@ -102,6 +109,14 @@ void Pilot::refresh_fields(const Explorer& route, GridPoint pos) {
     } else if (ahead_.nav() != nav.get() || ahead_.empty() ||
                dist(ahead_.origin(), ahead.back()) >= kAheadMove) {
         ahead_.build(nav, ahead.back(), kAheadField);
+    }
+}
+
+void Pilot::learn(bool on) {
+    if (on && !trainer_.on()) {
+        trainer_.start();
+    } else if (!on && trainer_.on()) {
+        trainer_.stop();
     }
 }
 
@@ -131,6 +146,11 @@ PilotSnapshot Pilot::tick(const AutoPlayConfig& cfg, const ActivitySnapshot& act
     log_changes(s);
     s.range = static_cast<float>(cfg.range);
     s.travelling = mover_.travelling();
+    s.move_estimates = mover_.estimates_note();
+    if (trainer_.on()) {
+        s.learn = std::to_string(trainer_.total() - trainer_.left()) + "/" +
+                  std::to_string(trainer_.total()) + " · " + trainer_.note();
+    }
     const auto ready = [](const SkillSnapshot* skill) {
         return skill != nullptr && skill->ready();
     };
@@ -226,7 +246,7 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
     w.interacting = interacting;
     w.attack = skills->find(cfg.attack_id);
     w.guard = activator_.guarding();
-    if (const auto ahead = route.ahead(static_cast<float>(kAimCap)); ahead.size() >= 2) {
+    if (const auto ahead = route.ahead(w.model.aim_cap); ahead.size() >= 2) {
         const float dx = static_cast<float>(ahead.back().x - pos.x);
         const float dy = static_cast<float>(ahead.back().y - pos.y);
         if (const float len = std::sqrt(dx * dx + dy * dy); len > 1.0f) {
@@ -239,6 +259,13 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
     w.fighting = combat_.propose(w, memory_, tasks);
     looter_.propose(w, memory_, tasks);
     activator_.propose(w, memory_, tasks);
+    const TrainerMover trainee{mover_.measuring(),
+                               mover_.trials_started(),
+                               mover_.trials_done(),
+                               move.travel != nullptr,
+                               move.blink != nullptr,
+                               move.blink != nullptr && move.blink->ready()};
+    trainer_.propose(w, trainee, tasks);
     Task explore;
     explore.key = {TaskKind::Explore, 0, {}};
     explore.at = ahead_.empty() ? pos : ahead_.origin();
@@ -284,6 +311,8 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
         // once it has landed.
         if (task.key.kind == TaskKind::Explore) {
             in = follow_route(w, route, here);
+        } else if (task.key.kind == TaskKind::Learn) {
+            in = trainer_.run(w);
         }
         if (in.what != Intent::Do::Move) {
             in = Intent{};
@@ -319,7 +348,7 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
         case Intent::Do::Route:
             break;
         case Intent::Do::Move:
-            mover_.go(here, in.at, move, in.move, *skills, ctl, now);
+            mover_.go(here, in.at, move, in.move, *skills, ctl, now, in.trial);
             s.has_aim = true;
             s.aim = in.at;
             if (in.note.empty()) {
@@ -328,11 +357,11 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
             break;
         case Intent::Do::Cast:
             ctl.cast(*in.skill, in.at);
-            mover_.interrupted();
+            mover_.interrupted(now);
             break;
         case Intent::Do::Interact:
             ctl.interact(in.entity, in.at);
-            mover_.interrupted();
+            mover_.interrupted(now);
             break;
     }
     // The route has its own stuck handling.
@@ -366,6 +395,8 @@ Intent Pilot::run(const World& w, const Task& task) {
         case TaskKind::Activate:
         case TaskKind::Guard:
             return activator_.run(w, task, memory_);
+        case TaskKind::Learn:
+            return trainer_.run(w);
         case TaskKind::Explore:
             break;
     }
@@ -397,7 +428,7 @@ Intent Pilot::follow_route(const World& w, Explorer& route, GridPoint here) {
     // Taking damage, travel skills keep out of the monsters, where they would
     // stop anyway.
     in.mode = PilotMode::Route;
-    const auto aim = route.follow(here, kAimCap, mover_.travelling(), around_, w.now);
+    const auto aim = route.follow(here, static_cast<int>(w.model.aim_cap), mover_.travelling(), around_, w.now);
     if (!aim) {
         in.note = "waiting for the route";
         return in;

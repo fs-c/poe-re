@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game/event_log.hpp"
+#include "sim/movement.hpp"
 #include "sim/snapshot.hpp"
 
 #include <array>
@@ -9,6 +10,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -32,6 +34,17 @@ struct InputEvent {
 
 // An "input" event. Window thread.
 void log_input(EventLog& log, const InputEvent& e);
+
+// What a use of a movement skill did (Mover): a "travel" or "blink" event,
+// "v" kMoveVersion, with every MoveRecord field (positions in location cells,
+// times in seconds); `trial` for the learning mode's, `skill` its SkillId;
+// `since_travel`, `since_blink`, `chain_s` and a travel cast's `after_land`
+// only when there is one. Read back (read_move) to seed MoveKnowledge.
+inline constexpr int kMoveVersion = 1;
+void log_move(EventLog& log, const MoveRecord& r);
+// A "travel" or "blink" line of kMoveVersion as its record; none for any
+// other line.
+[[nodiscard]] std::optional<MoveRecord> read_move(std::string_view line);
 
 // Writes to the event log what each tick's snapshot shows changing:
 //   player    the player's cell, at most every kMoveEvery

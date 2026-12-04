@@ -42,7 +42,13 @@ bool Sim::ready() const {
     return locator_.ready() && actions_.ready();
 }
 
+void Sim::seed_moves(std::vector<std::string> lines) {
+    std::lock_guard<std::mutex> lock(mu_);
+    move_lines_ = std::move(lines);
+}
+
 void Sim::reset() {
+    learning_ = false;
     flasks_.reset();
     skills_.reset();
     pauser_.reset();
@@ -84,6 +90,12 @@ void Sim::go_to(GridPoint at) {
     manual_at_.store(0, std::memory_order_relaxed);
     std::lock_guard<std::mutex> lock(mu_);
     go_to_ = at;
+}
+
+void Sim::toggle_learning() {
+    manual_at_.store(0, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> lock(mu_);
+    toggle_learning_ = !toggle_learning_;
 }
 
 void Sim::note_manual_input() {
@@ -205,6 +217,20 @@ void Sim::tick(const std::function<void()>& request_pause) {
         publish(std::move(snap));
         return;
     }
+    std::vector<std::string> move_lines;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        move_lines = std::exchange(move_lines_, {});
+    }
+    if (!move_lines.empty()) {
+        std::vector<MoveRecord> records;
+        for (const auto& l : move_lines) {
+            if (auto r = read_move(l)) {
+                records.push_back(*r);
+            }
+        }
+        pilot_.seed_moves(records);
+    }
     if (!resume_taken_) {
         resume_taken_ = true;
         const auto lines = events_.take_resume();
@@ -223,11 +249,13 @@ void Sim::tick(const std::function<void()>& request_pause) {
     }
     Config cfg;
     bool toggle = false;
+    bool toggle_learning = false;
     std::optional<GridPoint> go_to;
     {
         std::lock_guard<std::mutex> lock(mu_);
         cfg = cfg_;
         toggle = std::exchange(toggle_auto_play_, false);
+        toggle_learning = std::exchange(toggle_learning_, false);
         go_to = std::exchange(go_to_, std::nullopt);
     }
     events_.configure(static_cast<std::uint64_t>(cfg.event_log_cap_mb) << 20);
@@ -320,6 +348,13 @@ void Sim::tick(const std::function<void()>& request_pause) {
             explorer_.start();
         }
     }
+    if (toggle_learning && !learning_ && snap.activity.valid) {
+        // Stays here, as a trip to where the player stands.
+        go_to = snap.activity.pos;
+        learning_ = true;
+    } else if (toggle_learning && learning_) {
+        auto_play_ = false;
+    }
     if (go_to) {
         auto_play_ = true;
         explorer_.go_to(*go_to);
@@ -347,8 +382,11 @@ void Sim::tick(const std::function<void()>& request_pause) {
     if (const auto cells = explorer_.take_skipped(); !cells.empty()) {
         log_skipped(events_, cells);
     }
-    // The Explorer ends auto-play when the area is explored.
-    auto_play_ = auto_play_ && explorer_.running();
+    // The Explorer ends auto-play when the area is explored; the learning
+    // mode ends with it, and ends it when its plan is over.
+    auto_play_ = auto_play_ && explorer_.running() && !pilot_.learn_done();
+    learning_ = learning_ && auto_play_;
+    pilot_.learn(learning_);
     const PilotHold hold = snap.paused            ? PilotHold::Paused
                            : manual_left_s > 0.0f ? PilotHold::Manual
                                                   : PilotHold::None;
@@ -356,6 +394,9 @@ void Sim::tick(const std::function<void()>& request_pause) {
     snap.pilot = pilot_.tick(cfg.auto_play, snap.activity, skills, life, move,
                              explorer_, ctl, now, hold);
     memo_log_.tick(pilot_.memory(), now, events_);
+    for (const auto& r : pilot_.take_move_records()) {
+        log_move(events_, r);
+    }
     const auto publish_from = Clock::now();
     snap.explore = explorer_.snapshot();
     snap.explore.running = auto_play_;

@@ -60,6 +60,10 @@ class Sim {
     // fights, loots and opens what is worth it, as when exploring, and stays
     // there, fighting, until toggled off. Waiting on manual input ends.
     void go_to(GridPoint at);
+    // The learning mode (sim/trainer.hpp): auto-play stays where the player
+    // stands and runs trials of the movement skills, fighting what comes;
+    // it stops when they are done. Toggled again, or auto-play toggled, ends it.
+    void toggle_learning();
     // Human input that reaches the game: auto-play waits until there has been
     // none for AutoPlayConfig::manual_pause_s.
     void note_manual_input();
@@ -68,6 +72,10 @@ class Sim {
     // Run on the next tick.
     void use_flask(int slot);
     void use_skill(SkillUse use);
+
+    // Lines of movement skill uses from before (recent_events: "travel",
+    // "blink"), learned from on the next tick. Any thread.
+    void seed_moves(std::vector<std::string> lines);
 
     // Window thread: opens the escape menu, or closes it.
     void toggle_pause();
@@ -109,6 +117,8 @@ class Sim {
     EntityCensus census_;
     Observer observer_;
     MemoLog memo_log_;
+    // seed_moves' lines, for the next tick (under mu_).
+    std::vector<std::string> move_lines_;
     // The event log's lines to resume from, taken on the first tick.
     bool resume_taken_ = false;
     std::optional<Resume> resume_;
@@ -121,7 +131,9 @@ class Sim {
     std::shared_ptr<const FrameSnapshot> snap_ = std::make_shared<FrameSnapshot>();
     bool toggle_auto_play_ = false;
     std::optional<GridPoint> go_to_;
+    bool toggle_learning_ = false;
     bool auto_play_ = false;
+    bool learning_ = false;
     // Window thread: when the mouse moving was last logged.
     std::chrono::steady_clock::time_point input_moved_{};
     std::vector<int> queued_flasks_;

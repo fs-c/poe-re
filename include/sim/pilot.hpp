@@ -12,6 +12,7 @@
 #include "sim/explore.hpp"
 #include "sim/loot.hpp"
 #include "sim/mover.hpp"
+#include "sim/trainer.hpp"
 
 #include <chrono>
 #include <optional>
@@ -59,6 +60,10 @@ struct PilotSnapshot {
     GridPoint did_at{};
     // Risk per second of an errand (loot, chests) now: Combat::threat.
     float threat = 0.0f;
+    // How the Mover's estimates stand; the learning mode's progress (empty
+    // when off).
+    std::string move_estimates;
+    std::string learn;
 };
 
 // Plays. Each tick (see sim/decide.hpp):
@@ -66,7 +71,8 @@ struct PilotSnapshot {
 //      travel skill that is out lands), walking distances from there and from
 //      the route ahead, damage taken
 //   2. proposals: Combat (leave, kill), Looter, Activator (activate, guard),
-//      and following the route, always on offer at a rate of 1. Loot and
+//      the Trainer (the learning mode's trials), and following the route,
+//      always on offer at a rate of 1. Loot and
 //      chests risk what Combat's threat says while doing them, and the crowd
 //      where they are
 //   3. the Arbiter picks one, given the lock of the action in flight: a swing
@@ -93,6 +99,18 @@ class Pilot {
     // Cleared whenever auto-play is not running.
     [[nodiscard]] const EntityMemory& memory() const { return memory_; }
     [[nodiscard]] EntityMemory& memory() { return memory_; }
+
+    // The learning mode (Trainer): a new plan when turned on.
+    void learn(bool on);
+    // Its plan is over.
+    [[nodiscard]] bool learn_done() const { return trainer_.done(); }
+    // Records of movement skill uses from before (the event log), learned
+    // from (Mover::seed).
+    void seed_moves(const std::vector<MoveRecord>& records) { mover_.seed(records); }
+    // The Mover's records done since the last call, for the event log.
+    [[nodiscard]] std::vector<MoveRecord> take_move_records() {
+        return mover_.take_records();
+    }
 
     PilotSnapshot tick(const AutoPlayConfig& cfg, const ActivitySnapshot& activity,
                        const SkillsSnapshot* skills, const LifeSnapshot* life,
@@ -121,6 +139,7 @@ class Pilot {
     DoorOpener doors_;
     Looter looter_;
     Activator activator_;
+    Trainer trainer_;
     Arbiter arbiter_;
     EntityMemory memory_;
     StallWatch stalls_;
