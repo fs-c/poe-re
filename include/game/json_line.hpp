@@ -30,6 +30,12 @@ class JsonLine {
     [[nodiscard]] std::optional<std::vector<GridPoint>> points(std::string_view key) const;
     // ["a",...]
     [[nodiscard]] std::optional<std::vector<std::string>> strings(std::string_view key) const;
+    // A value's JSON text as it stands (an object, a list of them); empty
+    // when missing.
+    [[nodiscard]] std::string text(std::string_view key) const {
+        const auto* v = raw(key);
+        return v != nullptr ? *v : std::string{};
+    }
 
     // The header every event has.
     [[nodiscard]] double t() const { return num("t").value_or(0.0); }

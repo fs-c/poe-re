@@ -8,7 +8,7 @@
 #include <cstdint>
 
 // How the character gets around: walking and the movement skills it has.
-// Pure data, no game reads, so the planner (worker thread, explore-plan-test)
+// Pure data, no game reads, so the planner (worker thread, sim-test)
 // prices paths with the same numbers the Mover moves by.
 //
 // Distances are location cells, times seconds.
@@ -71,6 +71,9 @@ inline constexpr float kBlinkCast = 0.05f;
 // the game (casts aimed ~130 out were): aims go out to MoveModel::aim_cap,
 // which the Mover learns, from this far, known to go out.
 inline constexpr int kAimCap = 80;
+// A move toward a point closer than this does not move the player (the click
+// lands where it stands).
+inline constexpr float kMinStep = 8.0f;
 
 // What a move toward a point may use. Travel skills stop at monsters in the
 // way, so a fight turns them off near a pack.

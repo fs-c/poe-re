@@ -48,14 +48,11 @@ void Sim::seed_moves(std::vector<std::string> lines) {
 }
 
 void Sim::reset() {
-    learning_ = false;
     flasks_.reset();
     skills_.reset();
     pauser_.reset();
     activity_.reset();
-    explorer_.reset();
-    pilot_.reset();
-    auto_play_ = false;
+    auto_play_.reset();
 }
 
 void Sim::publish(FrameSnapshot snap) {
@@ -83,19 +80,19 @@ void Sim::set_config(Config cfg) {
 
 void Sim::toggle_auto_play() {
     std::lock_guard<std::mutex> lock(mu_);
-    toggle_auto_play_ = !toggle_auto_play_;
+    commands_.toggle = !commands_.toggle;
 }
 
 void Sim::go_to(GridPoint at) {
     manual_at_.store(0, std::memory_order_relaxed);
     std::lock_guard<std::mutex> lock(mu_);
-    go_to_ = at;
+    commands_.go_to = at;
 }
 
 void Sim::toggle_learning() {
     manual_at_.store(0, std::memory_order_relaxed);
     std::lock_guard<std::mutex> lock(mu_);
-    toggle_learning_ = !toggle_learning_;
+    commands_.toggle_learning = !commands_.toggle_learning;
 }
 
 void Sim::note_manual_input() {
@@ -150,7 +147,7 @@ std::optional<Sim::LiveView> Sim::live_view() const {
     return LiveView{*camera, xy->first, xy->second};
 }
 
-void Sim::run_queued(const Controls& ctl) {
+void Sim::run_queued(const PlayerSnapshot& player) {
     std::vector<int> flasks;
     std::vector<SkillUse> skills;
     {
@@ -159,10 +156,10 @@ void Sim::run_queued(const Controls& ctl) {
         skills.swap(queued_skills_);
     }
     for (const int slot : flasks) {
-        ctl.actions.use_flask(ctl.player, slot);
+        actions_.use_flask(player, slot);
     }
     for (const auto& use : skills) {
-        ctl.actions.use_skill(ctl.player, use);
+        actions_.use_skill(player, use);
     }
 }
 
@@ -179,18 +176,14 @@ void Sim::resume(std::uintptr_t area, const ActivitySnapshot& activity, Clock::t
                (activity.walk->width != r.walk_w || activity.walk->height != r.walk_h)) {
         e.add("dropped", "another walk grid");
     } else {
-        explorer_.restore(activity.walk, r.seen, r.skipped);
+        auto_play_.restore(activity.walk, r.seen, r.skipped);
         if (r.running) {
-            auto_play_ = true;
-            if (r.destination) {
-                explorer_.go_to(*r.destination);
-            } else {
-                explorer_.start();
-            }
+            std::vector<std::pair<TaskKey, Memo>> memos;
             for (const auto& m : r.memos) {
-                pilot_.memory()[m.key] = memo_from(m, now);
+                memos.emplace_back(m.key, memo_from(m, now));
             }
-            memo_log_.adopt(pilot_.memory());
+            auto_play_.resume(r.destination, memos);
+            memo_log_.adopt(auto_play_.memory());
         }
         e.add("seen", static_cast<std::int64_t>(r.seen.size()));
         e.add("skipped", static_cast<std::int64_t>(r.skipped.size()));
@@ -229,7 +222,7 @@ void Sim::tick(const std::function<void()>& request_pause) {
                 records.push_back(*r);
             }
         }
-        pilot_.seed_moves(records);
+        auto_play_.seed_moves(records);
     }
     if (!resume_taken_) {
         resume_taken_ = true;
@@ -248,15 +241,11 @@ void Sim::tick(const std::function<void()>& request_pause) {
         return;
     }
     Config cfg;
-    bool toggle = false;
-    bool toggle_learning = false;
-    std::optional<GridPoint> go_to;
+    AutoPlayCommands commands;
     {
         std::lock_guard<std::mutex> lock(mu_);
         cfg = cfg_;
-        toggle = std::exchange(toggle_auto_play_, false);
-        toggle_learning = std::exchange(toggle_learning_, false);
-        go_to = std::exchange(go_to_, std::nullopt);
+        commands = std::exchange(commands_, {});
     }
     events_.configure(static_cast<std::uint64_t>(cfg.event_log_cap_mb) << 20);
     if (player->life) {
@@ -281,7 +270,7 @@ void Sim::tick(const std::function<void()>& request_pause) {
         }
     }
     const LifeSnapshot* life = player->life ? &*player->life : nullptr;
-    const Controls ctl{actions_, *player};
+    GameControls ctl{actions_, *player};
     const auto now = Clock::now();
 
     snap.paused = escape_menu_on_stack(game_, *player);
@@ -311,7 +300,7 @@ void Sim::tick(const std::function<void()>& request_pause) {
                           snap.flask_status)) {
             dbg("flask: %d (%s) used", slot + 1,
                 snap.flasks->slots[static_cast<std::size_t>(slot)].name.c_str());
-            ctl.actions.use_flask(*player, slot);
+            actions_.use_flask(*player, slot);
         }
     }
     if (!stat_ids_.ready() && now >= stat_ids_retry_) {
@@ -328,79 +317,49 @@ void Sim::tick(const std::function<void()>& request_pause) {
                 [&](const SkillSnapshot& s) { return s.address == use.skill; });
             dbg("skill: %s used",
                 it != snap.skills->skills.end() ? it->name.c_str() : "detonate mines");
-            ctl.actions.use_skill(*player, use);
+            actions_.use_skill(*player, use);
         }
     } else {
         skills_.reset();
     }
-    run_queued(ctl);
+    run_queued(*player);
 
     if (resume_ && area != 0) {
         resume(area, snap.activity, now);
     }
 
-    // Auto-play. The route plans with the movement the Pilot has. The Pilot
-    // neither fights nor moves while the game is paused or the player is in
-    // control; planning carries on.
-    if (toggle) {
-        auto_play_ = !auto_play_;
-        if (auto_play_) {
-            explorer_.start();
-        }
-    }
-    if (toggle_learning && !learning_ && snap.activity.valid) {
-        // Stays here, as a trip to where the player stands.
-        go_to = snap.activity.pos;
-        learning_ = true;
-    } else if (toggle_learning && learning_) {
-        auto_play_ = false;
-    }
-    if (go_to) {
-        auto_play_ = true;
-        explorer_.go_to(*go_to);
-        auto e = events_.event("go_to");
-        e.add("pos", *go_to);
-        events_.write(std::move(e));
-    }
-    if (!auto_play_ && explorer_.running()) {
-        explorer_.stop();
-    }
+    // Auto-play. The Pilot neither fights nor moves while the game is paused
+    // or the player is in control; planning carries on.
     float manual_left_s = 0.0f;
     if (const auto at = manual_at_.load(std::memory_order_relaxed);
-        at != 0 && auto_play_) {
+        at != 0 && (auto_play_.on() || commands.toggle || commands.go_to)) {
         const std::chrono::duration<float> idle =
             now - Clock::time_point(Clock::duration(at));
         manual_left_s = (std::max)(0.0f, cfg.auto_play.manual_pause_s - idle.count());
     }
-    const auto* skills = snap.skills ? &*snap.skills : nullptr;
-    const MoveSkills move =
-        skills != nullptr ? movement_skills(*skills, cfg.auto_play.travel_id,
-                                            cfg.auto_play.blink_id)
-                          : MoveSkills{};
-    const auto explore_from = Clock::now();
-    explorer_.update(snap.activity, pilot_.model(move), now);
-    if (const auto cells = explorer_.take_skipped(); !cells.empty()) {
-        log_skipped(events_, cells);
-    }
-    // The Explorer ends auto-play when the area is explored; the learning
-    // mode ends with it, and ends it when its plan is over.
-    auto_play_ = auto_play_ && explorer_.running() && !pilot_.learn_done();
-    learning_ = learning_ && auto_play_;
-    pilot_.learn(learning_);
     const PilotHold hold = snap.paused            ? PilotHold::Paused
                            : manual_left_s > 0.0f ? PilotHold::Manual
                                                   : PilotHold::None;
-    const auto pilot_from = Clock::now();
-    snap.pilot = pilot_.tick(cfg.auto_play, snap.activity, skills, life, move,
-                             explorer_, ctl, now, hold);
-    memo_log_.tick(pilot_.memory(), now, events_);
-    for (const auto& r : pilot_.take_move_records()) {
+    const auto auto_play_from = Clock::now();
+    AutoPlayFrame frame =
+        auto_play_.tick(cfg.auto_play, commands, snap.activity,
+                        snap.skills ? &*snap.skills : nullptr, life, ctl, now, hold);
+    if (frame.went_to) {
+        auto e = events_.event("go_to");
+        e.add("pos", *frame.went_to);
+        events_.write(std::move(e));
+    }
+    if (const auto cells = auto_play_.take_skipped(); !cells.empty()) {
+        log_skipped(events_, cells);
+    }
+    memo_log_.tick(auto_play_.memory(), now, events_);
+    for (const auto& r : auto_play_.take_move_records()) {
         log_move(events_, r);
     }
     const auto publish_from = Clock::now();
-    snap.explore = explorer_.snapshot();
-    snap.explore.running = auto_play_;
-    snap.explore.manual_left_s = snap.paused ? 0.0f : manual_left_s;
+    snap.pilot = std::move(frame.pilot);
+    snap.explore = std::move(frame.explore);
+    snap.explore.manual_left_s = snap.paused || !auto_play_.on() ? 0.0f : manual_left_s;
     if (!resume_) {
         // Until then it would log the state before the resume.
         observer_.tick(snap, now, events_);
@@ -408,10 +367,10 @@ void Sim::tick(const std::function<void()>& request_pause) {
     snap.event_log = events_.path();
     const auto done = Clock::now();
     auto& t = snap.times;
-    t.player = ms(started, explore_from) - t.activity;
-    t.explore = ms(explore_from, pilot_from);
-    t.pilot = ms(pilot_from, publish_from);
-    t.publish = ms(publish_from, done);
+    t.player = ms(started, auto_play_from) - t.activity;
+    t.explore = frame.explore_ms;
+    t.pilot = frame.pilot_ms;
+    t.publish = frame.snapshot_ms + ms(publish_from, done);
     t.total = ms(started, done);
     if (t.total >= peak_ms_ || done - peak_at_ >= kPeakHold) {
         peak_ms_ = t.total;

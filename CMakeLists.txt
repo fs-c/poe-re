@@ -1,16 +1,17 @@
 cmake_minimum_required(VERSION 3.20)
 project(poe-re LANGUAGES C CXX)
 
-# The game-side code relies on MSVC structured exception handling (__try).
-if (NOT MSVC)
-    message(FATAL_ERROR "poe-re builds with MSVC or clang-cl only")
-endif()
+# The overlay and its loader are Windows code and rely on MSVC structured
+# exception handling (__try): MSVC or clang-cl. Any other compiler builds what
+# has no game in it: sim-test and explore-plan-cli (the `native` preset).
+set(POE_OVERLAY ${MSVC})
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}")
 
+if (POE_OVERLAY)
 include(FetchContent)
 
 FetchContent_Declare(imgui
@@ -42,12 +43,20 @@ target_include_directories(imgui PUBLIC
 )
 target_compile_features(imgui PUBLIC cxx_std_20)
 target_compile_definitions(imgui PRIVATE UNICODE _UNICODE)
+endif()
+
+find_package(Threads REQUIRED)
 
 function(poe_target name)
     target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_compile_features(${name} PRIVATE cxx_std_20)
-    target_compile_definitions(${name} PRIVATE UNICODE _UNICODE)
-    target_compile_options(${name} PRIVATE /W4 /permissive- /utf-8)
+    target_link_libraries(${name} PRIVATE Threads::Threads)
+    if (MSVC)
+        target_compile_definitions(${name} PRIVATE UNICODE _UNICODE)
+        target_compile_options(${name} PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(${name} PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+    endif()
 endfunction()
 
 # poe::kBuildId (include/build_id.hpp), from git at every build.
@@ -58,9 +67,11 @@ add_custom_target(build-id
     BYPRODUCTS "${POE_BUILD_ID}"
 )
 
-# Pure logic, no game reads: also built into the test and the planner CLI.
+# Pure logic, no game reads and nothing of Windows: also built into the test
+# and the planner CLI, natively too.
 set(POE_SIM_PURE_SOURCES
     src/sim/activate.cpp
+    src/sim/auto_play.cpp
     src/sim/combat.cpp
     src/sim/config.cpp
     src/sim/decide.cpp
@@ -71,17 +82,22 @@ set(POE_SIM_PURE_SOURCES
     src/sim/keep_up.cpp
     src/sim/loot.cpp
     src/sim/move_knowledge.cpp
+    src/sim/mover.cpp
+    src/sim/pilot.cpp
     src/sim/skill_auto.cpp
     src/sim/trainer.cpp
     src/sim/resume.cpp
     src/sim/observer.cpp
     src/game/event_log.cpp
     src/game/json_line.cpp
+    src/game/skills_snapshot.cpp
     ${POE_BUILD_ID}
 )
 
+if (POE_OVERLAY)
 set(POE_INPROC_SOURCES
     src/game/game.cpp
+    src/game/event_log_win.cpp
     src/game/pattern.cpp
     src/game/handle.cpp
     src/game/life.cpp
@@ -96,8 +112,6 @@ set(POE_INPROC_SOURCES
     src/game/actions.cpp
     src/game/game_ui.cpp
     ${POE_SIM_PURE_SOURCES}
-    src/sim/mover.cpp
-    src/sim/pilot.cpp
     src/sim/sim.cpp
     src/ui/panel.cpp
     src/ui/map.cpp
@@ -119,9 +133,17 @@ target_include_directories(poe-inproc PRIVATE "${minhook_SOURCE_DIR}/include")
 target_compile_options(poe-inproc PRIVATE /Zi)
 target_link_options(poe-inproc PRIVATE /DEBUG)
 
+add_executable(poe-load src/load.cpp ${POE_BUILD_ID})
+poe_target(poe-load)
+add_dependencies(poe-inproc build-id)
+add_dependencies(poe-load build-id)
+endif()
+
 set(POE_TEST_SOURCES
     ${POE_SIM_PURE_SOURCES}
     tests/main.cpp
+    tests/toy_world.cpp
+    tests/auto_play_test.cpp
     tests/explore_plan_test.cpp
     tests/automation_test.cpp
     tests/decide_test.cpp
@@ -131,15 +153,20 @@ set(POE_TEST_SOURCES
 add_executable(sim-test ${POE_TEST_SOURCES})
 poe_target(sim-test)
 target_include_directories(sim-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+add_dependencies(sim-test build-id)
+if (NOT POE_OVERLAY)
+    # The exported layouts are here to play on; the guest has only the build.
+    target_compile_definitions(sim-test PRIVATE
+        POE_LAYOUTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/layouts")
+endif()
+enable_testing()
+add_test(NAME sim COMMAND sim-test)
 
 # Plans a layout exported with poe_mem.py export-layout; see tools/render_route.py.
 set(POE_CLI_SOURCES src/sim/explore_plan.cpp src/sim/explore_plan_cli.cpp)
 add_executable(explore-plan-cli ${POE_CLI_SOURCES})
 poe_target(explore-plan-cli)
-
-add_executable(poe-load src/load.cpp ${POE_BUILD_ID})
-poe_target(poe-load)
-
-foreach(target poe-inproc sim-test poe-load)
-    add_dependencies(${target} build-id)
-endforeach()
+if (MSVC)
+    # std::fopen, as everywhere else it builds.
+    target_compile_definitions(explore-plan-cli PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()

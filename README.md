@@ -6,9 +6,10 @@ fighting and looting on the way).
 
 - `src/host` — DLL lifetime, DXGI/MinHook, scanner, Present / Area_Tick trampolines
 - `src/game` — in-process reads, AOBs, offsets, game function calls
-- `src/sim` — the tick: snapshot, automators, auto-play
+- `src/sim` — the tick: snapshot, automators, auto-play (`AutoPlay`: no game in it)
 - `src/ui` — ImGui panel, map, world overlay, settings
-- `tests` — `sim-test`, the planner and automators without the game
+- `tests` — `sim-test`: the planner, the automators, and auto-play whole,
+  playing in a world of its own (`tests/toy_world.hpp`), without the game
 - `tools` — `poe_mem.py` (read the running game), route planning and rendering
 
 Built on Linux with clang-cl and lld-link against an `xwin splat` of the MSVC
@@ -17,7 +18,9 @@ Windows guest reached with `win-vm`. `tools/deploy.sh` builds, copies to the
 guest (`~/poe-re`) and runs there:
 
 ```bash
-tools/deploy.sh test           # build, run sim-test in the guest
+tools/test.sh                  # sim-test built for this machine and run here (seconds)
+tools/test.sh auto_play        # only that suite
+tools/deploy.sh test           # the same tests as the overlay is built, in the guest
 tools/deploy.sh                # build, switch the game over to it, wait until it ticks
 tools/deploy.sh status         # how the overlay in the game is doing
 tools/deploy.sh unload
@@ -25,6 +28,11 @@ tools/deploy.sh mem roots      # tools/poe_mem.py against the live game
 tools/deploy.sh events range   # tools/events.py over the event log in the guest
 tools/deploy.sh pull           # the event log and layouts back into the repo
 ```
+
+Everything in `sim-test` (and `explore-plan-cli`) has nothing of Windows in it
+and also builds with any C++20 compiler: the `native` CMake preset
+(`build-native/`), which `tools/test.sh` uses. There the auto-play suite also
+explores every layout in `layouts/`.
 
 `poe-load` runs on the guest desktop; starting another one replaces it (the
 old one unloads the DLL first). A build is copied in beside the running one as

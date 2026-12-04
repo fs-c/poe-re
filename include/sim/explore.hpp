@@ -72,6 +72,14 @@ struct ExploreSnapshot {
     std::optional<GridPoint> destination;
 };
 
+// Where the Explorer plans: on a worker thread, taken when it is done (the
+// overlay: a plan takes longer than a tick may), or on the tick after the one
+// that asked for it (tests: the same ticks give the same route).
+enum class Planning : std::uint8_t {
+    Worker,
+    NextTick,
+};
+
 // The route: a tour that sees every reachable part of the area, walked a leg
 // at a time. It plans and tracks progress; the Pilot moves the character.
 // What lies off it (loot, chests) is priced as a detour by the parts that
@@ -88,8 +96,9 @@ struct ExploreSnapshot {
 // Coverage is stamped from the player's position every tick, running or not,
 // so manual play counts. Start plans a tour over whatever is still open from
 // where the player stands, which is also how a stopped run resumes.
-// Planning runs on a worker thread; the tick only polls it. Legs are priced
-// with the MoveModel (straighten), so they suit the movement skills.
+// Planning runs off the tick (Planning); the tick only takes what is done.
+// Legs are priced with the MoveModel (straighten), so they suit the movement
+// skills.
 //
 // Only following counts: a leg makes progress or is stuck while the Pilot
 // follows it. Afterwards the leg continues from wherever the player is; away
@@ -99,7 +108,7 @@ struct ExploreSnapshot {
 // planned again, and after a few tries its stop is skipped.
 class Explorer {
    public:
-    Explorer() = default;
+    explicit Explorer(Planning planning = Planning::Worker) : planning_(planning) {}
     ~Explorer();
     Explorer(const Explorer&) = delete;
     Explorer& operator=(const Explorer&) = delete;
@@ -119,8 +128,9 @@ class Explorer {
                 std::chrono::steady_clock::time_point now);
 
     // Following the route from `pos`: the furthest leg point within `cap` on
-    // a straight open line, or the way back to the leg by `around` (walking from
-    // `pos`); nothing while planning a leg, or when explored. `carried` while
+    // a straight open line (round a corner the leg has no line across, the
+    // first one a step on), or the way back to the leg by `around` (walking
+    // from `pos`); nothing while planning a leg, or when explored. `carried` while
     // a movement skill moves the player, which is never stuck.
     std::optional<GridPoint> follow(GridPoint pos, int cap, bool carried,
                                     const DistanceField& around,
@@ -179,6 +189,7 @@ class Explorer {
     // Leave the current stop for good with `state` and go on to the next.
     void leave_stop(StopState state);
 
+    const Planning planning_;
     bool running_ = false;
     bool done_ = false;
     std::optional<GridPoint> destination_;

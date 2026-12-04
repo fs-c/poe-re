@@ -4,12 +4,13 @@
 #include "game/json_line.hpp"
 #include "game/log.hpp"
 
-#define WIN32_LEAN_AND_MEAN
+#ifdef _WIN32
 #include <share.h>
-#include <windows.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 #include <fstream>
 #include <iterator>
 #include <optional>
@@ -45,29 +46,33 @@ void put_number(std::string& out, double v) {
     out += s;
 }
 
+// The local time, as strftime writes it.
 std::string local_time(const char* fmt) {
-    SYSTEMTIME st{};
-    GetLocalTime(&st);
+    const std::time_t now = std::time(nullptr);
+    std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &now);
+#else
+    localtime_r(&now, &tm);
+#endif
     char buf[32];
-    std::snprintf(buf, sizeof(buf), fmt, st.wYear, st.wMonth, st.wDay, st.wHour,
-                  st.wMinute, st.wSecond);
+    std::strftime(buf, sizeof(buf), fmt, &tm);
     return buf;
 }
 
 // Others may read it meanwhile (tools/events.py tail).
 std::FILE* open_for_write(const std::filesystem::path& path) {
+#ifdef _WIN32
     return _wfsopen(path.c_str(), L"wb", _SH_DENYWR);
-}
-
-std::int64_t unix_ms(const FILETIME& ft) {
-    const auto ticks = (static_cast<std::int64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
-    return (ticks - 116444736000000000LL) / 10000;  // 100 ns since 1601
+#else
+    return std::fopen(path.c_str(), "wb");
+#endif
 }
 
 std::int64_t unix_ms_now() {
-    FILETIME ft{};
-    GetSystemTimeAsFileTime(&ft);
-    return unix_ms(ft);
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
 }
 
 std::string segment_name(const std::string& stem, int segment) {
@@ -265,17 +270,6 @@ std::string Event::finish() && {
     return std::move(line_);
 }
 
-LogProcess LogProcess::current() {
-    LogProcess p;
-    p.pid = GetCurrentProcessId();
-    FILETIME created{};
-    FILETIME unused[3]{};
-    if (GetProcessTimes(GetCurrentProcess(), &created, &unused[0], &unused[1], &unused[2])) {
-        p.created_ms = unix_ms(created);
-    }
-    return p;
-}
-
 std::vector<std::string> files_over_cap(std::vector<LogFile> files, std::uint64_t cap,
                                         const std::vector<std::string>& keep) {
     std::uint64_t total = 0;
@@ -338,12 +332,12 @@ void EventLog::open_session(const LogProcess& process) {
         write(std::move(e));
         return;
     }
-    stem_ = local_time("%04u%02u%02u-%02u%02u%02u");
+    stem_ = local_time("%Y%m%d-%H%M%S");
     segment_ = 0;
     start_ = Clock::now();
     auto e = event("session");
     e.add("what", "start");
-    e.add("when", local_time("%04u-%02u-%02u %02u:%02u:%02u"));
+    e.add("when", local_time("%Y-%m-%d %H:%M:%S"));
     e.add("build", kBuildId).add("log", kFormat);
     e.add("pid", process.pid).add("process", process.created_ms).add("epoch_ms", now_ms);
     write(std::move(e));
@@ -577,21 +571,6 @@ std::vector<std::string> recent_events(const std::filesystem::path& dir,
     }
     std::reverse(out.begin(), out.end());
     return out;
-}
-
-std::filesystem::path default_event_dir() {
-    HMODULE mod = nullptr;
-    wchar_t path[MAX_PATH]{};
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                            reinterpret_cast<LPCWSTR>(&default_event_dir), &mod)) {
-        return {};
-    }
-    const DWORD n = GetModuleFileNameW(mod, path, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH) {
-        return {};
-    }
-    return std::filesystem::path(std::wstring(path, n)).parent_path() / L"events";
 }
 
 }  // namespace poe

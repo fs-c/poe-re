@@ -18,9 +18,6 @@ constexpr float kCutMargin = 2.0f;
 constexpr auto kCommit = std::chrono::milliseconds(300);
 // No task is quicker than this: a rate stays finite.
 constexpr float kMinCost = 0.2f;
-// A move toward a point closer than this short of the goal does not move the
-// player (the click lands where it stands).
-constexpr float kMinStep = 8.0f;
 // Moves that keep the player within kStallMove cells for kStall are stalled.
 constexpr float kStallMove = 3.0f;
 constexpr auto kStall = std::chrono::milliseconds(600);
@@ -79,6 +76,22 @@ const char* lock_name(Lock lock) {
             return "costly";
         case Lock::Atomic:
             return "atomic";
+    }
+    return "?";
+}
+
+const char* intent_name(Intent::Do what) {
+    switch (what) {
+        case Intent::Do::Wait:
+            return "wait";
+        case Intent::Do::Move:
+            return "move";
+        case Intent::Do::Cast:
+            return "cast";
+        case Intent::Do::Interact:
+            return "interact";
+        case Intent::Do::Route:
+            return "route";
     }
     return "?";
 }

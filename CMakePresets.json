@@ -15,6 +15,14 @@
       "cacheVariables": {
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
       }
+    },
+    {
+      "name": "native",
+      "displayName": "This machine: sim-test and explore-plan-cli only",
+      "binaryDir": "${sourceDir}/build-native",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+      }
     }
   ],
   "buildPresets": [
@@ -27,6 +35,10 @@
       "name": "release",
       "configurePreset": "win64",
       "configuration": "Release"
+    },
+    {
+      "name": "native",
+      "configurePreset": "native"
     }
   ]
 }

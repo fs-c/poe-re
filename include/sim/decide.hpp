@@ -122,6 +122,8 @@ struct Intent {
     std::string note;
 };
 
+[[nodiscard]] const char* intent_name(Intent::Do what);
+
 // Every task, scored, and which won and why.
 struct DecisionTrace {
     std::vector<Task> tasks;

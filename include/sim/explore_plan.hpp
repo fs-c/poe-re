@@ -10,7 +10,7 @@
 #include <vector>
 
 // Exploration planning. Pure functions over the walk grid; no game reads, so
-// it runs on a worker thread and in explore-plan-test.
+// it runs on a worker thread and in sim-test.
 //
 // Points are location cells (the walk grid, Location grid x/y, 23 per tile).
 // Two coarser grids, both row-major:

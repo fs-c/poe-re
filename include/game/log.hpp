@@ -1,7 +1,9 @@
 #pragma once
 
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -10,7 +12,9 @@
 
 namespace poe {
 
-// DebugView Include filter: *[poe-re]*
+// The debug log: to a listening debugger or DebugView (Include filter:
+// *[poe-re]*) on Windows, and to the sink. Built natively (sim-test, see
+// README) there is no debugger output: only the sink gets the lines.
 inline constexpr char kDbgTag[] = "[poe-re]";
 
 // Also handed every line (without the tag) while set: the event log.
@@ -37,7 +41,9 @@ inline void dbg(const char* fmt, ...) {
     const auto end = (std::min)(static_cast<std::size_t>(n + m), sizeof(buf) - 2);
     buf[end] = '\n';
     buf[end + 1] = '\0';
+#ifdef _WIN32
     OutputDebugStringA(buf);
+#endif
     buf[end] = '\0';
     if (const auto sink = g_dbg_sink.load(std::memory_order_acquire)) {
         sink(buf + n);

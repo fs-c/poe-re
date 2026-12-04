@@ -7,12 +7,11 @@
 #include "game/game.hpp"
 #include "game/player.hpp"
 #include "game/stats.hpp"
+#include "sim/auto_play.hpp"
 #include "sim/config.hpp"
-#include "sim/explore.hpp"
 #include "sim/flask_auto.hpp"
 #include "sim/low_life_pause.hpp"
 #include "sim/observer.hpp"
-#include "sim/pilot.hpp"
 #include "sim/resume.hpp"
 #include "sim/skill_auto.hpp"
 #include "sim/snapshot.hpp"
@@ -28,8 +27,8 @@
 
 namespace poe::sim {
 
-// Reads the game each tick, runs the automation and auto-play, and publishes
-// what it saw. The tick runs on the game's Area_Tick (a worker thread); game
+// Reads the game each tick, runs the automation and auto-play (AutoPlay,
+// which has no game in it), and publishes what it saw. The tick runs on the game's Area_Tick (a worker thread); game
 // calls are made from there, except the escape menu, which belongs to the
 // window thread. What it reads goes to `events` too (EntityCensus, Observer).
 //
@@ -94,7 +93,7 @@ class Sim {
     void reset();
     void publish(FrameSnapshot snap);
     // The UI's queued flasks and skills.
-    void run_queued(const Controls& ctl);
+    void run_queued(const PlayerSnapshot& player);
     // Puts back what the event log says, once in the area it was in (the
     // walk grid read); dropped, logged, in another.
     void resume(std::uintptr_t area, const ActivitySnapshot& activity,
@@ -111,8 +110,7 @@ class Sim {
     SkillAutomator skills_;
     LowLifePauser pauser_;
     ActivityTracker activity_;
-    Explorer explorer_;
-    Pilot pilot_;
+    AutoPlay auto_play_;
     EventLog& events_;
     EntityCensus census_;
     Observer observer_;
@@ -129,11 +127,8 @@ class Sim {
     mutable std::mutex mu_;
     Config cfg_;
     std::shared_ptr<const FrameSnapshot> snap_ = std::make_shared<FrameSnapshot>();
-    bool toggle_auto_play_ = false;
-    std::optional<GridPoint> go_to_;
-    bool toggle_learning_ = false;
-    bool auto_play_ = false;
-    bool learning_ = false;
+    // What the UI asked of auto-play, for the next tick (under mu_).
+    AutoPlayCommands commands_;
     // Window thread: when the mouse moving was last logged.
     std::chrono::steady_clock::time_point input_moved_{};
     std::vector<int> queued_flasks_;

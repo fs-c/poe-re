@@ -46,6 +46,28 @@ void log_move(EventLog& log, const MoveRecord& r);
 // other line.
 [[nodiscard]] std::optional<MoveRecord> read_move(std::string_view line);
 
+// What auto-play decided (Pilot): a "decision" event, "v" kDecisionVersion.
+//   chosen   the task it went with ({kind, id, label, worth, cost, risk,
+//            rate}; `safety` for the safety tier), absent when there was
+//            nothing to do
+//   why      why that one (Arbiter), `lock` what the action in flight allowed
+//   mode, note, did, at
+//            what carrying it out came to this tick: the Pilot's mode and
+//            note, what it handed the game (wait, move, cast, interact) and
+//            where
+//   careful, danger, health, threat, crowd, enclosed
+//            Combat's stance and what it goes by (PilotSnapshot)
+//   offered, vetoed
+//            how many tasks could have been chosen, and how many were listed
+//            only with why not
+//   tasks    the best kDecisionTasks of those on offer by rate, the chosen
+//            one among them
+//   not      the first kDecisionTasks of those not wanted ({kind, id, label,
+//            why_not})
+inline constexpr int kDecisionVersion = 1;
+inline constexpr std::size_t kDecisionTasks = 8;
+void log_decision(EventLog& log, const PilotSnapshot& pilot);
+
 // Writes to the event log what each tick's snapshot shows changing:
 //   player    the player's cell, at most every kMoveEvery
 //   vitals    life, mana and energy shield, when one crosses a 5% step of its
@@ -66,6 +88,8 @@ void log_move(EventLog& log, const MoveRecord& r);
 //             walk-<hash>.bin (poe_mem.py export-layout's packing)
 //   autoplay  auto-play started or stopped, its destination (`to`, when going
 //             somewhere instead of exploring), and the Pilot's mode changing
+//   decision  the task auto-play chose changing, or Combat's careful stance
+//             (log_decision)
 //   ui        the game's menus: a game state above the in-game one (the Esc
 //             menu, `state`) and the open panels, each as "<index under the
 //             UI root>@x,y wxh" (UI reference space, 1600 high)
@@ -109,6 +133,9 @@ class Observer {
     bool running_ = false;
     std::optional<GridPoint> to_;
     PilotMode mode_ = PilotMode::Off;
+    // The task last logged as chosen, and the stance with it.
+    std::optional<TaskKey> chosen_;
+    bool careful_ = false;
     std::pair<bool, std::vector<std::string>> ui_;  // state above, panels
 };
 

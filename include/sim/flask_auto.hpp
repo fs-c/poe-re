@@ -26,6 +26,11 @@ namespace poe::sim {
 //   OnLowMana  the effect is off, at most every `retrigger_s`.
 class FlaskAutomator {
    public:
+    // `seed` is for the jitter of recasts: a test gives one to play the same
+    // every time.
+    explicit FlaskAutomator(std::uint32_t seed = std::random_device{}()) : rng_(seed) {}
+
+    // Another area: what it kept track of is forgotten (not the jitter's seed).
     void reset();
 
     // Slots to use now. `why` gets each slot's state for the HUD.
@@ -42,7 +47,7 @@ class FlaskAutomator {
     };
 
     std::unordered_map<std::string, Watch> watch_;  // by flask key, or buff kept up
-    std::mt19937 rng_{std::random_device{}()};
+    std::mt19937 rng_;
 };
 
 }  // namespace poe::sim

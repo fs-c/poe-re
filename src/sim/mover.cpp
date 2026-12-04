@@ -247,7 +247,7 @@ void Mover::close_record(GridPoint pos, Clock::time_point now) {
 }
 
 void Mover::cast_travel(GridPoint pos, GridPoint aim, const MoveSkills& move,
-                        const Controls& ctl, Clock::time_point now, bool trial,
+                        Controls& ctl, Clock::time_point now, bool trial,
                         float chain_s) {
     close_record(pos, now);
     if (move.travel->id != travel_skill_) {
@@ -291,7 +291,7 @@ void Mover::cast_travel(GridPoint pos, GridPoint aim, const MoveSkills& move,
 }
 
 void Mover::blink(GridPoint pos, GridPoint aim, const MoveSkills& move,
-                  const Controls& ctl, Clock::time_point now, bool trial) {
+                  Controls& ctl, Clock::time_point now, bool trial) {
     ctl.cast(*move.blink, aim);
     blink_rec_ = MoveRecord{};
     blink_rec_.blink = true;
@@ -316,7 +316,7 @@ void Mover::blink(GridPoint pos, GridPoint aim, const MoveSkills& move,
     landed_at_ = {};
 }
 
-void Mover::click(GridPoint at, std::uint16_t move_key, const Controls& ctl,
+void Mover::click(GridPoint at, std::uint16_t move_key, Controls& ctl,
                   Clock::time_point now) {
     if (now >= next_click_) {
         ctl.move(move_key, at);
@@ -326,7 +326,7 @@ void Mover::click(GridPoint at, std::uint16_t move_key, const Controls& ctl,
 }
 
 void Mover::chain_cast(GridPoint pos, GridPoint aim, const MoveSkills& move,
-                       const SkillsSnapshot& skills, const Controls& ctl,
+                       const SkillsSnapshot& skills, Controls& ctl,
                        Clock::time_point now) {
     // When it says, whatever the recovery (the game holds it until that is
     // over); walking on meanwhile.
@@ -349,7 +349,7 @@ void Mover::chain_cast(GridPoint pos, GridPoint aim, const MoveSkills& move,
 
 void Mover::go(GridPoint pos, GridPoint aim, const MoveSkills& move,
                MoveOptions opts, const SkillsSnapshot& skills,
-               const Controls& ctl, Clock::time_point now, const MoveTrial* trial) {
+               Controls& ctl, Clock::time_point now, const MoveTrial* trial) {
     if (travel_) {
         finish_travel(pos, aim, move, opts, skills, ctl, now);
         return;
@@ -404,7 +404,7 @@ void Mover::go(GridPoint pos, GridPoint aim, const MoveSkills& move,
 
 void Mover::finish_travel(GridPoint pos, GridPoint aim, const MoveSkills& move,
                           MoveOptions opts, const SkillsSnapshot& skills,
-                          const Controls& ctl, Clock::time_point now) {
+                          Controls& ctl, Clock::time_point now) {
     note_ = "travel skill";
     if (!travel_live_) {
         return;

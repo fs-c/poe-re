@@ -1,3 +1,5 @@
 - save info about areas for future use
 - some kind of menu automation for automated farming etc
 - are settings saved?
+- create feedback loops for agents
+    - one idea: toy_world for auto-play development (already created), but have to validate it against the game

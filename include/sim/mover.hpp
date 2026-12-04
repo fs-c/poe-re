@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/actions.hpp"
+#include "game/controls.hpp"
 #include "game/skills.hpp"
 #include "sim/move_knowledge.hpp"
 #include "sim/movement.hpp"
@@ -64,7 +64,7 @@ class Mover {
     // `trial`, while nothing is being measured: its skill is cast as it says
     // once ready (standing meanwhile), whatever `opts` allow.
     void go(GridPoint pos, GridPoint aim, const MoveSkills& move,
-            MoveOptions opts, const SkillsSnapshot& skills, const Controls& ctl,
+            MoveOptions opts, const SkillsSnapshot& skills, Controls& ctl,
             std::chrono::steady_clock::time_point now,
             const MoveTrial* trial = nullptr);
 
@@ -90,25 +90,25 @@ class Mover {
 
    private:
     void blink(GridPoint pos, GridPoint aim, const MoveSkills& move,
-               const Controls& ctl, std::chrono::steady_clock::time_point now,
+               Controls& ctl, std::chrono::steady_clock::time_point now,
                bool trial = false);
     void cast_travel(GridPoint pos, GridPoint aim, const MoveSkills& move,
-                     const Controls& ctl, std::chrono::steady_clock::time_point now,
+                     Controls& ctl, std::chrono::steady_clock::time_point now,
                      bool trial, float chain_s = -1.0f);
     // A use of the travel skill ended: when the next cast may go.
     void travel_ended(const SkillSnapshot& skill, std::chrono::steady_clock::time_point now);
     // Ends the record of the travel cast, and learns from it.
     void close_record(GridPoint pos, std::chrono::steady_clock::time_point now);
-    void click(GridPoint at, std::uint16_t move_key, const Controls& ctl,
+    void click(GridPoint at, std::uint16_t move_key, Controls& ctl,
                std::chrono::steady_clock::time_point now);
     // While a travel cast is out: finish it toward `aim`.
     void finish_travel(GridPoint pos, GridPoint aim, const MoveSkills& move,
                        MoveOptions opts, const SkillsSnapshot& skills,
-                       const Controls& ctl,
+                       Controls& ctl,
                        std::chrono::steady_clock::time_point now);
     // A chain trial's second cast, when due.
     void chain_cast(GridPoint pos, GridPoint aim, const MoveSkills& move,
-                    const SkillsSnapshot& skills, const Controls& ctl,
+                    const SkillsSnapshot& skills, Controls& ctl,
                     std::chrono::steady_clock::time_point now);
     [[nodiscard]] static bool ready(const SkillSnapshot* skill,
                                     std::chrono::steady_clock::time_point next,

@@ -374,6 +374,18 @@ void auto_play_debug(const sim::FrameSnapshot& snap) {
     }
     ImGui::TextDisabled("damage taken %.0f%%/s · dps %.0f", pilot.danger * 100.0f,
                         pilot.dps);
+    ImGui::TextDisabled("%s · health %.0f%% · threat %.1f · crowd %.1f · ways out blocked %.0f%%",
+                        pilot.careful ? "careful" : "at ease", pilot.health * 100.0f,
+                        pilot.threat, pilot.crowd, pilot.enclosed * 100.0f);
+    tooltip("Combat's stance and what it goes by. Careful: no fight is started with "
+            "a monster out of range, worths halve, errands into a crowd are a risk. "
+            "Threat is what an errand (loot, a chest) risks per second it takes.");
+    if (pilot.did == sim::Intent::Do::Wait || pilot.did == sim::Intent::Do::Route) {
+        ImGui::TextDisabled("handed the game: nothing");
+    } else {
+        ImGui::TextDisabled("handed the game: %s at %d,%d", sim::intent_name(pilot.did),
+                            pilot.did_at.x, pilot.did_at.y);
+    }
     ImGui::TextDisabled("attack %s · blink %s · travel %s%s",
                         pilot.attack_ready ? "ready" : "waiting",
                         !pilot.model.blink.usable ? "off"

@@ -509,7 +509,9 @@ std::vector<GridPoint> straighten(const NavGrid& nav,
             if (best[i] >= best[j]) {
                 continue;
             }
-            // Neighbouring points are linked, so i = j - 1 is always open.
+            // Neighbouring points are linked: joined by floor, taken as a
+            // stretch though not always on one open line (Explorer::follow
+            // rounds such a corner).
             if (i + 1 < j && !nav.line_open(path[i], path[j])) {
                 continue;
             }

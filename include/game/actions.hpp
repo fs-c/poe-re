@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/controls.hpp"
 #include "game/game.hpp"
 #include "game/grid.hpp"
 #include "game/player.hpp"
@@ -89,20 +90,25 @@ class Actions {
     std::string note_ = "resolving...";
 };
 
-// The game calls of one tick, for that tick's player.
-struct Controls {
-    Actions& actions;
-    const PlayerSnapshot& player;
+// Controls that call the game, for one tick's player.
+class GameControls final : public Controls {
+   public:
+    GameControls(Actions& actions, const PlayerSnapshot& player)
+        : actions_(actions), player_(player) {}
 
-    void cast(const SkillSnapshot& skill, std::optional<GridPoint> aim = {}) const {
-        actions.use_skill(player, skill_use(skill, aim));
+    void cast(const SkillSnapshot& skill, GridPoint at) override {
+        actions_.use_skill(player_, skill_use(skill, at));
     }
-    void move(std::uint16_t move_key, GridPoint at) const {
-        actions.move_to(player, move_key, at);
+    void move(std::uint16_t move_key, GridPoint at) override {
+        actions_.move_to(player_, move_key, at);
     }
-    void interact(std::int32_t entity_id, GridPoint at) const {
-        actions.interact(player, entity_id, at);
+    void interact(std::int32_t entity_id, GridPoint at) override {
+        actions_.interact(player_, entity_id, at);
     }
+
+   private:
+    Actions& actions_;
+    const PlayerSnapshot& player_;
 };
 
 }  // namespace poe

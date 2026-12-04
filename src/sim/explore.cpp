@@ -59,7 +59,10 @@ void Explorer::cancel_job() {
         return;
     }
     job_cancel_->store(true);
-    job_.wait();
+    if (planning_ == Planning::Worker) {
+        job_.wait();
+    }
+    // One not made yet (Planning::NextTick) never is.
     job_ = {};
 }
 
@@ -194,7 +197,7 @@ void Explorer::launch(GridPoint from, std::optional<GridPoint> goal) {
         }
     }
     job_ = std::async(
-        std::launch::async,
+        planning_ == Planning::Worker ? std::launch::async : std::launch::deferred,
         [walk = walk_, nav = nav_, coverage = std::move(coverage), from, goal,
          model = model_, destination = destination_,
          cancel = job_cancel_]() {
@@ -225,7 +228,11 @@ void Explorer::launch(GridPoint from, std::optional<GridPoint> goal) {
 }
 
 void Explorer::take_job() {
-    if (!job_.valid() ||
+    if (!job_.valid()) {
+        return;
+    }
+    // A deferred plan is made here, on the tick after it was asked for.
+    if (planning_ == Planning::Worker &&
         job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
         return;
     }
@@ -521,6 +528,19 @@ std::optional<GridPoint> Explorer::follow(GridPoint pos, int cap, bool carried,
             if (dist_sq(path_[i], pos) <= sq(cap) && nav_->line_open(pos, path_[i])) {
                 aim = path_[i];
                 break;
+            }
+        }
+        // With none a real step away (a click closer than kMinStep does not
+        // move the player), the leg rounds a corner right here: neighbouring
+        // leg points are joined by floor, not always by a line. The first leg
+        // point a step on then, as World::step_to does off the route; the game
+        // walks round what is in between.
+        if (!aim || dist(*aim, pos) < kMinStep) {
+            for (std::size_t i = path_i_; i <= last; ++i) {
+                if (dist(path_[i], pos) >= kMinStep) {
+                    aim = path_[i];
+                    break;
+                }
             }
         }
     }

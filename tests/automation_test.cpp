@@ -149,7 +149,7 @@ void test_flasks() {
         Config cfg;
         cfg.jitter_s = 0.0f;  // recast exactly as the effect drops
         cfg.flasks.push_back({"Quicksilver Flask", FlaskMode::KeepUp, 0.5f, 1.0f, false});
-        FlaskAutomator a;
+        FlaskAutomator a(1);
         const auto used = a.tick(cfg, bar, nullptr, false, t0(), why);
         check(used.size() == 1 && used[0] == 3, "same flask: one use, from the slot that pays");
         check(why[1] == why[3], "same flask: one status");
@@ -177,7 +177,7 @@ void test_flasks() {
         }
         bar.slots[0] = flask(0, "Divine Life Flask");
         Config cfg;
-        FlaskAutomator a;
+        FlaskAutomator a(1);
         auto high = life_at(0.9f);
         auto low = life_at(0.3f);
         check(a.tick(cfg, bar, &high, true, t0(), why).empty(), "low life: not above");
@@ -216,7 +216,7 @@ void test_flasks() {
         cfg.flasks.push_back({bar.slots[0].key, FlaskMode::OnLowLife, 0.3f, 1.0f});
         cfg.flasks.push_back({bar.slots[1].key, FlaskMode::OnLowLife, 0.7f, 1.0f});
         check(default_flask_rule(bar.slots[0]).key == bar.slots[0].key, "flask rule: by key");
-        FlaskAutomator a;
+        FlaskAutomator a(1);
         auto mid = life_at(0.5f);
         auto low = life_at(0.2f);
         auto used = a.tick(cfg, bar, &mid, true, t0(), why);
@@ -242,7 +242,7 @@ void test_flasks() {
         cfg.jitter_s = 0.0f;
         cfg.flasks.push_back({bar.slots[2].key, FlaskMode::KeepUp, 0.5f, 1.0f, false});
         cfg.flasks.push_back({bar.slots[3].key, FlaskMode::KeepUp, 0.5f, 1.0f, false});
-        FlaskAutomator a;
+        FlaskAutomator a(1);
         auto used = a.tick(cfg, bar, nullptr, false, t0(), why);
         check(used.size() == 1 && used[0] == 2, "one buff kept up: one use");
         bar.slots[2].effect_active = true;
@@ -264,7 +264,7 @@ void test_flasks() {
         bar.slots[0] = flask(0, "Divine Life Flask");
         bar.slots[0].key.clear();
         Config cfg;
-        FlaskAutomator a;
+        FlaskAutomator a(1);
         auto low = life_at(0.1f);
         check(a.tick(cfg, bar, &low, true, t0(), why).empty() &&
                   std::string(why[0]) == "mods unreadable",
@@ -310,7 +310,7 @@ void test_skills() {
         skills.skills.push_back(skill("Shout", 10));
         Config cfg;
         cfg.skills.push_back({"Shout", SkillMode::OnInterval, 2.0f, true, true});
-        SkillAutomator a;
+        SkillAutomator a(1);
         check(a.tick(cfg, skills, empty, nullptr, t0(), why).empty(), "interval: waits for enemies");
         check(a.tick(cfg, skills, near, nullptr, t0(), why).size() == 1, "interval: casts");
         check(a.tick(cfg, skills, near, nullptr, t0() + std::chrono::seconds(1), why).empty(),
@@ -334,7 +334,7 @@ void test_skills() {
         skills.skills[0].aura = true;
         Config cfg;
         cfg.skills.push_back({"Grace", SkillMode::KeepUp});
-        SkillAutomator a;
+        SkillAutomator a(1);
         check(a.tick(cfg, skills, empty, nullptr, t0(), why).size() == 1, "aura: on");
         skills.skills[0].effect_active = true;
         check(a.tick(cfg, skills, empty, nullptr, t0() + std::chrono::seconds(3), why).empty(),
@@ -347,7 +347,7 @@ void test_skills() {
         skills.skills[0].warcry = true;
         Config cfg;
         cfg.skills.push_back({"Rallying", SkillMode::KeepUp});
-        SkillAutomator a;
+        SkillAutomator a(1);
         check(a.tick(cfg, skills, near, nullptr, t0(), why).size() == 1, "warcry: cast");
         skills.skills[0].effect_charges = 4;
         skills.skills[0].effect_active = true;
@@ -363,7 +363,7 @@ void test_skills() {
         skills.skills.push_back(skill("Molten", 40));
         Config cfg;
         cfg.skills.push_back({"Molten", SkillMode::OnDamage});
-        SkillAutomator a;
+        SkillAutomator a(1);
         auto full = life_at(1.0f);
         auto hit = life_at(0.8f);
         check(a.tick(cfg, skills, empty, &full, t0(), why).empty(), "damage: none yet");

@@ -234,8 +234,8 @@ int main(int argc, char** argv) {
         tour->stops.size(), legs.size(), skipped, unreachable, cells, seconds,
         left, reachable, ms(t0, t1), ms(t1, t2), ms(t2, t3));
 
-    std::FILE* f = nullptr;
-    if (fopen_s(&f, out.c_str(), "w") != 0 || f == nullptr) {
+    std::FILE* const f = std::fopen(out.c_str(), "w");
+    if (f == nullptr) {
         std::fprintf(stderr, "cannot write %s\n", out.c_str());
         return 1;
     }

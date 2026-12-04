@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <chrono>
 #include <memory>
-#include <thread>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -424,12 +423,12 @@ void test_explorer_trip() {
     act.valid = true;
     act.walk = walk;
     act.pos = {100, 150};
-    Explorer e;
+    Explorer e(Planning::NextTick);
     e.go_to({400, 150});
     const auto now = std::chrono::steady_clock::now();
-    for (int i = 0; i < 1000 && e.snapshot().path.empty(); ++i) {
+    // The tour is asked for on one tick and taken on the next, then its leg.
+    for (int i = 0; i < 4; ++i) {
         e.update(act, MoveModel{}, now);
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     check(e.snapshot().stop_total == 1 && e.snapshot().destination == GridPoint{400, 150},
           "explorer trip: one stop, the destination");

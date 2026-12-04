@@ -41,6 +41,11 @@ struct SkillStatus {
 // gated by nothing.
 class SkillAutomator {
    public:
+    // `seed` is for the jitter of recasts: a test gives one to play the same
+    // every time.
+    explicit SkillAutomator(std::uint32_t seed = std::random_device{}()) : rng_(seed) {}
+
+    // Another area: what it kept track of is forgotten (not the jitter's seed).
     void reset();
 
     [[nodiscard]] std::vector<SkillUse> tick(const Config& cfg,
@@ -76,7 +81,7 @@ class SkillAutomator {
     // Health falls before this are the cost of our own cast.
     std::chrono::steady_clock::time_point damage_ignore_until_{};
     std::chrono::steady_clock::time_point last_detonate_{};
-    std::mt19937 rng_{std::random_device{}()};
+    std::mt19937 rng_;
 };
 
 }  // namespace poe::sim

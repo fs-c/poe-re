@@ -1,7 +1,7 @@
 #pragma once
 
 #include "game/activity.hpp"
-#include "game/actions.hpp"
+#include "game/controls.hpp"
 #include "game/life.hpp"
 #include "game/skills.hpp"
 #include "sim/activate.hpp"
@@ -85,7 +85,8 @@ struct PilotSnapshot {
 //      (StallWatch) is left alone kStallBan, and given up after kMaxStalls. A move
 //      whose way crosses a closed door (the walk grid has them open) opens
 //      it first, whichever part moves.
-// The debug log gets a "decide:" line (JSON) whenever the chosen task changes.
+// The event log gets each change of the chosen task whole, as a "decision"
+// event (sim/observer.hpp).
 class Pilot {
    public:
     void reset();
@@ -114,13 +115,13 @@ class Pilot {
 
     PilotSnapshot tick(const AutoPlayConfig& cfg, const ActivitySnapshot& activity,
                        const SkillsSnapshot* skills, const LifeSnapshot* life,
-                       const MoveSkills& move, Explorer& route, const Controls& ctl,
+                       const MoveSkills& move, Explorer& route, Controls& ctl,
                        std::chrono::steady_clock::time_point now, PilotHold hold);
 
    private:
     PilotSnapshot decide(const AutoPlayConfig& cfg, const ActivitySnapshot& activity,
                          const SkillsSnapshot* skills, const LifeSnapshot* life,
-                         const MoveSkills& move, Explorer& route, const Controls& ctl,
+                         const MoveSkills& move, Explorer& route, Controls& ctl,
                          std::chrono::steady_clock::time_point now, PilotHold hold);
     // Walking distances from `pos` and from the route ahead, built again once
     // their origin has moved on.
@@ -131,7 +132,7 @@ class Pilot {
     // A move from `here` whose straight line crosses a closed door (the walk
     // grid has them open) opens the door instead, whichever part it is for.
     void open_doors(const World& w, GridPoint here, Intent& in);
-    // Debug log: a change of mode, of the chosen task.
+    // Debug log: a change of mode.
     void log_changes(const PilotSnapshot& s);
 
     Mover mover_;
@@ -149,7 +150,6 @@ class Pilot {
     std::optional<TaskKey> acting_;
     std::chrono::steady_clock::time_point last_tick_{};
     PilotMode logged_mode_ = PilotMode::Off;
-    std::optional<TaskKey> logged_task_;
 };
 
 }  // namespace poe::sim

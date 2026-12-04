@@ -35,7 +35,7 @@ class Event {
     Event& add(std::string_view key, GridPoint v);
     Event& add(std::string_view key, const std::vector<GridPoint>& v);
     Event& add(std::string_view key, const std::vector<std::string>& v);
-    // `json` is written as it is.
+    // `json` (an object, a list of them) is written as it is.
     Event& raw(std::string_view key, std::string_view json);
 
     // The line, closed, without the newline.
@@ -67,7 +67,7 @@ struct LogFile {
 struct LogProcess {
     std::uint32_t pid = 0;
     std::int64_t created_ms = 0;  // Unix time
-    // This process.
+    // This process (the overlay's: event_log_win.cpp).
     [[nodiscard]] static LogProcess current();
 };
 
@@ -103,9 +103,9 @@ class EventLog {
     // are only ever added).
     static constexpr int kFormat = 1;
 
-    // Starts the writer, beginning the session or continuing the one this
-    // process began. False when it already runs.
-    bool start(std::filesystem::path dir, LogProcess process = LogProcess::current());
+    // Starts the writer, beginning the session or continuing the one
+    // `process` began. False when it already runs.
+    bool start(std::filesystem::path dir, LogProcess process);
     // Writes a "session" stop line, flushes and stops the writer. Idempotent.
     void stop();
     // Any thread.
@@ -174,7 +174,8 @@ class EventLog {
     mutable std::mutex path_mu_;
 };
 
-// <directory of this DLL>/events, empty when it cannot be found.
+// <directory of this DLL>/events, empty when it cannot be found (the
+// overlay's: event_log_win.cpp).
 [[nodiscard]] std::filesystem::path default_event_dir();
 
 // The newest lines of the kinds `evs` in a log directory, every session's,

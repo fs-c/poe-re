@@ -54,40 +54,6 @@ PilotMode mode_of(TaskKind kind) {
     return PilotMode::Route;
 }
 
-std::string decision_json(const DecisionTrace& d) {
-    const auto entry = [](const Task& t) {
-        char buf[160];
-        std::snprintf(buf, sizeof(buf),
-                      "{\"do\":\"%s\",\"what\":\"%s\",\"worth\":%.1f,\"cost\":%.1f,"
-                      "\"risk\":%.1f,\"rate\":%.2f}",
-                      task_kind_name(t.key.kind), t.label.c_str(), t.worth, t.cost_s,
-                      t.risk, t.rate);
-        return std::string(buf);
-    };
-    std::string out = "{\"chosen\":";
-    out += entry(d.tasks[static_cast<std::size_t>(d.chosen)]);
-    out += ",\"why\":\"";
-    out += d.why;
-    out += "\",\"lock\":\"";
-    out += lock_name(d.lock);
-    out += "\",\"next\":[";
-    // The best of the rest.
-    std::vector<const Task*> rest;
-    for (std::size_t i = 0; i < d.tasks.size(); ++i) {
-        if (static_cast<int>(i) != d.chosen && d.tasks[i].why_not == nullptr) {
-            rest.push_back(&d.tasks[i]);
-        }
-    }
-    std::sort(rest.begin(), rest.end(),
-              [](const Task* a, const Task* b) { return a->rate > b->rate; });
-    for (std::size_t i = 0; i < rest.size() && i < 2; ++i) {
-        out += i > 0 ? "," : "";
-        out += entry(*rest[i]);
-    }
-    out += "]}";
-    return out;
-}
-
 }  // namespace
 
 void Pilot::reset() {
@@ -126,21 +92,11 @@ void Pilot::log_changes(const PilotSnapshot& s) {
         dbg("pilot: %s%s%s (damage %.0f%%/s)", pilot_mode_name(s.mode),
             s.note.empty() ? "" : " · ", s.note.c_str(), s.danger * 100.0f);
     }
-    const auto& d = s.decision;
-    const std::optional<TaskKey> chosen =
-        d.chosen >= 0 ? std::optional<TaskKey>(d.tasks[static_cast<std::size_t>(d.chosen)].key)
-                      : std::nullopt;
-    if (chosen != logged_task_) {
-        logged_task_ = chosen;
-        if (chosen) {
-            dbg("decide: %s", decision_json(d).c_str());
-        }
-    }
 }
 
 PilotSnapshot Pilot::tick(const AutoPlayConfig& cfg, const ActivitySnapshot& activity,
                           const SkillsSnapshot* skills, const LifeSnapshot* life,
-                          const MoveSkills& move, Explorer& route, const Controls& ctl,
+                          const MoveSkills& move, Explorer& route, Controls& ctl,
                           Clock::time_point now, PilotHold hold) {
     PilotSnapshot s = decide(cfg, activity, skills, life, move, route, ctl, now, hold);
     log_changes(s);
@@ -172,7 +128,7 @@ PilotSnapshot Pilot::tick(const AutoPlayConfig& cfg, const ActivitySnapshot& act
 
 PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& activity,
                             const SkillsSnapshot* skills, const LifeSnapshot* life,
-                            const MoveSkills& move, Explorer& route, const Controls& ctl,
+                            const MoveSkills& move, Explorer& route, Controls& ctl,
                             Clock::time_point now, PilotHold hold) {
     PilotSnapshot s;
     // Time the Pilot did not act (paused, manual, off, or the game not ticking)
@@ -215,7 +171,9 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
     }
     if (!activity.valid || skills == nullptr || skills->move_key() == 0) {
         s.mode = PilotMode::Waiting;
-        s.note = "no Move skill bound";
+        s.note = !activity.valid     ? "the area is not read"
+                 : skills == nullptr ? "the skills are not read"
+                                     : "no Move skill bound";
         return s;
     }
     mover_.observe(activity.pos, *skills, move, now);

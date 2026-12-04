@@ -433,25 +433,4 @@ std::optional<SkillsSnapshot> read_skills(const Game& game,
     return snap;
 }
 
-std::uint16_t SkillsSnapshot::move_key() const {
-    for (const auto& skill : skills) {
-        if (skill.id == off::kSkillIdMove && skill.key != 0) {
-            return skill.key;
-        }
-    }
-    return 0;
-}
-
-const SkillSnapshot* SkillsSnapshot::find(std::string_view id_name) const {
-    if (id_name.empty()) {
-        return nullptr;
-    }
-    for (const auto& skill : skills) {
-        if (skill.id != off::kSkillIdMove && skill.id_name == id_name) {
-            return &skill;
-        }
-    }
-    return nullptr;
-}
-
 }  // namespace poe

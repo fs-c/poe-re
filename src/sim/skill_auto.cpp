@@ -102,7 +102,9 @@ const Monster* curse_target(const ActivitySnapshot& activity,
 }  // namespace
 
 void SkillAutomator::reset() {
+    const std::mt19937 rng = rng_;
     *this = SkillAutomator{};
+    rng_ = rng;
 }
 
 int SkillAutomator::damage_taken(const LifeSnapshot* life) {

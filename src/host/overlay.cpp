@@ -1556,7 +1556,7 @@ bool start_overlay() {
         return false;
     }
     const auto from = std::chrono::steady_clock::now();
-    g_events.start(poe::default_event_dir());
+    g_events.start(poe::default_event_dir(), poe::LogProcess::current());
     for (const auto& line : std::exchange(g_prepare_lines, {})) {
         dbg("prepare: %s", line.c_str());
     }

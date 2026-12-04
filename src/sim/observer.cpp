@@ -2,6 +2,7 @@
 
 #include "game/json_line.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <string_view>
@@ -130,6 +131,65 @@ std::optional<MoveRecord> read_move(std::string_view line) {
     return r;
 }
 
+void log_decision(EventLog& log, const PilotSnapshot& pilot) {
+    const auto& d = pilot.decision;
+    const auto object = [](const Task& t) {
+        Event o;
+        o.add("kind", task_kind_name(t.key.kind)).add("id", t.key.id).add("label", t.label);
+        if (t.why_not != nullptr) {
+            o.add("why_not", t.why_not);
+        } else {
+            o.add("worth", t.worth).add("cost", t.cost_s).add("risk", t.risk).add("rate", t.rate);
+            if (t.tier == Tier::Safety) {
+                o.add("safety", true);
+            }
+        }
+        return std::move(o).finish();
+    };
+    const auto list = [&](const std::vector<const Task*>& tasks) {
+        std::string out = "[";
+        for (std::size_t i = 0; i < tasks.size() && i < kDecisionTasks; ++i) {
+            out += i > 0 ? "," : "";
+            out += object(*tasks[i]);
+        }
+        return out + "]";
+    };
+    const Task* chosen =
+        d.chosen >= 0 ? &d.tasks[static_cast<std::size_t>(d.chosen)] : nullptr;
+    std::vector<const Task*> offered;
+    std::vector<const Task*> vetoed;
+    for (const auto& t : d.tasks) {
+        (t.why_not == nullptr ? offered : vetoed).push_back(&t);
+    }
+    // Best first; the chosen one (kept by the Arbiter's margin, it may not
+    // be the best) is always among those written.
+    std::stable_sort(offered.begin(), offered.end(),
+                     [](const Task* a, const Task* b) { return a->rate > b->rate; });
+    if (const auto at = std::find(offered.begin(), offered.end(), chosen);
+        chosen != nullptr && at != offered.end() &&
+        static_cast<std::size_t>(at - offered.begin()) >= kDecisionTasks) {
+        std::rotate(offered.begin() + (kDecisionTasks - 1), at, at + 1);
+    }
+
+    auto e = log.event("decision");
+    e.add("v", kDecisionVersion);
+    if (chosen != nullptr) {
+        e.raw("chosen", object(*chosen));
+    }
+    e.add("why", d.why).add("lock", lock_name(d.lock));
+    e.add("mode", pilot_mode_name(pilot.mode)).add("note", pilot.note);
+    e.add("did", intent_name(pilot.did));
+    if (pilot.did != Intent::Do::Wait && pilot.did != Intent::Do::Route) {
+        e.add("at", pilot.did_at);
+    }
+    e.add("careful", pilot.careful).add("danger", pilot.danger).add("health", pilot.health);
+    e.add("threat", pilot.threat).add("crowd", pilot.crowd).add("enclosed", pilot.enclosed);
+    e.add("offered", static_cast<std::int64_t>(offered.size()));
+    e.add("vetoed", static_cast<std::int64_t>(vetoed.size()));
+    e.raw("tasks", list(offered)).raw("not", list(vetoed));
+    log.write(std::move(e));
+}
+
 void log_input(EventLog& log, const InputEvent& e) {
     using Kind = InputEvent::Kind;
     auto ev = log.event("input");
@@ -165,7 +225,7 @@ void Observer::resume(const std::vector<std::string>& lines) {
         const auto ev = l->ev();
         const auto what = l->str("what").value_or("");
         if (ev == "ui") {
-            ui_ = {l->boolean("state").value_or(false), l->strings("panels").value_or({})};
+            ui_ = {l->boolean("state").value_or(false), l->strings("panels").value_or(std::vector<std::string>{})};
         } else if (ev == "player") {
             pos_ = l->point("pos").value_or(pos_);
         } else if (ev == "vitals") {
@@ -404,6 +464,20 @@ void Observer::tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_p
         }
         e.add("mode", pilot_mode_name(mode_)).add("note", snap.pilot.note);
         log.write(std::move(e));
+    }
+
+    const auto& d = snap.pilot.decision;
+    const std::optional<TaskKey> chosen =
+        d.chosen >= 0 ? std::optional<TaskKey>(d.tasks[static_cast<std::size_t>(d.chosen)].key)
+                      : std::nullopt;
+    // Decisions are made only while the Pilot acts (a hold leaves none).
+    const bool deciding = snap.explore.running && !d.tasks.empty();
+    if (deciding && (chosen != chosen_ || snap.pilot.careful != careful_)) {
+        log_decision(log, snap.pilot);
+    }
+    if (deciding || !snap.explore.running) {
+        chosen_ = deciding ? chosen : std::nullopt;
+        careful_ = deciding && snap.pilot.careful;
     }
 }
 
