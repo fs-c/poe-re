@@ -10,8 +10,10 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -26,11 +28,11 @@ constexpr float kMaxCellPx = 24.0f;
 ImU32 poi_color(MapPoiKind kind) {
     switch (kind) {
         case MapPoiKind::Exit:
-            return IM_COL32(220, 80, 220, 255);
+            return IM_COL32(255, 140, 30, 255);
         case MapPoiKind::Portal:
             return IM_COL32(160, 120, 255, 255);
         case MapPoiKind::Waypoint:
-            return IM_COL32(90, 200, 255, 255);
+            return IM_COL32(70, 160, 255, 255);
         case MapPoiKind::Strongbox:
             return IM_COL32(230, 180, 50, 255);
         case MapPoiKind::Shrine:
@@ -38,7 +40,7 @@ ImU32 poi_color(MapPoiKind kind) {
         case MapPoiKind::Stash:
             return IM_COL32(196, 150, 90, 255);
         case MapPoiKind::Boss:
-            return IM_COL32(255, 255, 255, 255);
+            return IM_COL32(255, 60, 60, 255);
         case MapPoiKind::League:
             return IM_COL32(120, 170, 255, 255);
         case MapPoiKind::Chest:
@@ -56,6 +58,192 @@ ImU32 poi_color(MapPoiKind kind) {
     }
     return IM_COL32(120, 170, 255, 255);
 }
+
+// POIs told apart by a symbol of their own rather than a dot and a label: by
+// kind, and some League POIs by their icon: an augury encounter, a breach's
+// stabiliser ("Breach"), a blight pump ("BlightCore"), a monster the minimap
+// marks ("BlightMonster", the breach's monsters too), and an abyss: a trail of
+// cracks ("AbyssCrack…", an entity every ~12 cells) ending in pits
+// ("AbyssPit…").
+enum class Symbol : std::uint8_t {
+    Dot, Exit, Waypoint, Boss, Augury, Rift, Pump, Monster, Crack, Pit
+};
+
+Symbol poi_symbol(MapPoiKind kind, std::string_view icon) {
+    switch (kind) {
+        case MapPoiKind::Exit:
+            return Symbol::Exit;
+        case MapPoiKind::Waypoint:
+            return Symbol::Waypoint;
+        case MapPoiKind::Boss:
+            return Symbol::Boss;
+        case MapPoiKind::League:
+            if (icon == "AuguryEncounter") {
+                return Symbol::Augury;
+            }
+            if (icon == "Breach") {
+                return Symbol::Rift;
+            }
+            if (icon == "BlightCore") {
+                return Symbol::Pump;
+            }
+            if (icon.starts_with("AbyssCrack")) {
+                return Symbol::Crack;
+            }
+            if (icon.starts_with("AbyssPit")) {
+                return Symbol::Pit;
+            }
+            return icon == "BlightMonster" ? Symbol::Monster : Symbol::Dot;
+        default:
+            return Symbol::Dot;
+    }
+}
+
+ImU32 poi_color(MapPoiKind kind, std::string_view icon) {
+    switch (poi_symbol(kind, icon)) {
+        case Symbol::Augury:
+            return IM_COL32(255, 60, 60, 255);
+        case Symbol::Rift:
+            return IM_COL32(200, 90, 255, 255);
+        case Symbol::Pump:
+            return IM_COL32(170, 220, 60, 255);
+        case Symbol::Monster:
+            return IM_COL32(200, 90, 255, 170);
+        case Symbol::Crack:
+        case Symbol::Pit:
+            return IM_COL32(80, 210, 150, 255);
+        default:
+            return poi_color(kind);
+    }
+}
+
+// A symbol, r about a dot's radius: an exit is a triangle, a waypoint a ring
+// with a triangle inside, a boss a spiked star, an augury encounter an eye, a
+// breach a disc split by a crack, a blight pump a ring about a core, a monster
+// a small dot, an abyss crack a smaller one (map_cracks joins them), an abyss
+// pit a dark hole in a ring. Hollow when the game does not show it yet.
+void draw_symbol(ImDrawList* dl, Symbol symbol, ImVec2 p, float r, ImU32 color, bool hollow) {
+    constexpr ImU32 kEdge = IM_COL32(0, 0, 0, 200);
+    const auto triangle = [&](float R, bool filled) {
+        const ImVec2 a(p.x, p.y - R);
+        const ImVec2 b(p.x - 0.866f * R, p.y + 0.5f * R);
+        const ImVec2 c(p.x + 0.866f * R, p.y + 0.5f * R);
+        if (filled) {
+            dl->AddTriangleFilled(a, b, c, color);
+            dl->AddTriangle(a, b, c, kEdge, 1.0f);
+        } else {
+            dl->AddTriangle(a, b, c, color, 1.5f);
+        }
+    };
+    switch (symbol) {
+        case Symbol::Dot:
+            break;
+        case Symbol::Exit:
+            triangle(r * 3.6f, !hollow);
+            break;
+        case Symbol::Waypoint: {
+            const float R = r * 3.2f;
+            dl->AddCircle(p, R + 1.0f, kEdge, 20, 1.0f);
+            dl->AddCircle(p, R, color, 20, 2.0f);
+            triangle(R * 0.55f, !hollow);
+            break;
+        }
+        case Symbol::Boss: {
+            // Eight spikes, filled as a fan from the centre (the star is not
+            // convex).
+            constexpr int kSpikes = 8;
+            const float R = r * 3.8f;
+            ImVec2 pts[kSpikes * 2];
+            for (int i = 0; i < kSpikes * 2; ++i) {
+                const float a = static_cast<float>(i) * 3.14159265f / kSpikes - 1.5707963f;
+                const float d = i % 2 == 0 ? R : R * 0.45f;
+                pts[i] = ImVec2(p.x + std::cos(a) * d, p.y + std::sin(a) * d);
+            }
+            if (!hollow) {
+                for (int i = 0; i < kSpikes * 2; ++i) {
+                    dl->AddTriangleFilled(p, pts[i], pts[(i + 1) % (kSpikes * 2)], color);
+                }
+            }
+            dl->AddPolyline(pts, kSpikes * 2, hollow ? color : kEdge, ImDrawFlags_Closed,
+                            hollow ? 1.5f : 1.0f);
+            break;
+        }
+        case Symbol::Augury: {
+            // An almond of two arcs with a dark pupil.
+            const float R = r * 3.6f;
+            const float h = R * 0.5f;
+            const auto almond = [&] {
+                dl->PathLineTo(ImVec2(p.x - R, p.y));
+                dl->PathBezierQuadraticCurveTo(ImVec2(p.x, p.y - 2.0f * h), ImVec2(p.x + R, p.y));
+                dl->PathBezierQuadraticCurveTo(ImVec2(p.x, p.y + 2.0f * h), ImVec2(p.x - R, p.y));
+            };
+            if (hollow) {
+                almond();
+                dl->PathStroke(color, ImDrawFlags_Closed, 1.5f);
+                dl->AddCircle(p, h * 0.55f, color, 12, 1.5f);
+            } else {
+                almond();
+                dl->PathFillConvex(color);
+                almond();
+                dl->PathStroke(kEdge, ImDrawFlags_Closed, 1.0f);
+                dl->AddCircleFilled(p, h * 0.55f, IM_COL32(20, 0, 0, 255), 12);
+            }
+            break;
+        }
+        case Symbol::Rift: {
+            const float R = r * 3.2f;
+            constexpr float kCrack[][2] = {
+                {0.05f, -0.85f}, {-0.25f, -0.3f}, {0.2f, 0.05f}, {-0.15f, 0.45f}, {0.05f, 0.85f}};
+            ImVec2 crack[std::size(kCrack)];
+            for (std::size_t i = 0; i < std::size(kCrack); ++i) {
+                crack[i] = ImVec2(p.x + kCrack[i][0] * R, p.y + kCrack[i][1] * R);
+            }
+            if (hollow) {
+                dl->AddCircle(p, R, color, 20, 1.5f);
+                dl->AddPolyline(crack, static_cast<int>(std::size(crack)), color,
+                                ImDrawFlags_None, 1.5f);
+            } else {
+                dl->AddCircleFilled(p, R, color, 20);
+                dl->AddCircle(p, R, kEdge, 20, 1.0f);
+                dl->AddPolyline(crack, static_cast<int>(std::size(crack)),
+                                IM_COL32(25, 0, 40, 255), ImDrawFlags_None, 2.0f);
+            }
+            break;
+        }
+        case Symbol::Pump: {
+            const float R = r * 3.2f;
+            dl->AddCircle(p, R + 1.0f, kEdge, 20, 1.0f);
+            dl->AddCircle(p, R, color, 20, 2.0f);
+            if (hollow) {
+                dl->AddCircle(p, R * 0.45f, color, 12, 1.5f);
+            } else {
+                dl->AddCircleFilled(p, R * 0.45f, color, 12);
+                dl->AddCircle(p, R * 0.45f, kEdge, 12, 1.0f);
+            }
+            break;
+        }
+        case Symbol::Monster:
+            if (hollow) {
+                dl->AddCircle(p, r * 0.8f, color, 8, 1.0f);
+            } else {
+                dl->AddCircleFilled(p, r * 0.8f, color, 8);
+            }
+            break;
+        case Symbol::Crack:
+            dl->AddCircleFilled(p, r * 0.5f, color, 8);
+            break;
+        case Symbol::Pit: {
+            const float R = r * 2.8f;
+            if (!hollow) {
+                dl->AddCircleFilled(p, R, IM_COL32(10, 30, 20, 230), 20);
+            }
+            dl->AddCircle(p, R + 1.0f, kEdge, 20, 1.0f);
+            dl->AddCircle(p, R, color, 20, hollow ? 1.5f : 2.0f);
+            break;
+        }
+    }
+}
+
 
 // League POIs by their icon (e.g. "AuguryEncounter"), the rest by kind.
 const char* poi_label(const MapPoi& poi) {
@@ -467,6 +655,40 @@ struct Xform {
     }
 };
 
+// An abyss's trail: each crack joined to its neighbours, the last ones to
+// their pit. Measured: cracks sit on a ~11.5-cell lattice (16.3 diagonally), a
+// pit 23-26 cells past the last crack.
+void map_cracks(ImDrawList* dl, const std::vector<MapPoi>& pois, const Xform& x, float width) {
+    constexpr int kCrackGap = 17;
+    constexpr int kPitGap = 27;
+    std::vector<const MapPoi*> nodes;
+    for (const auto& poi : pois) {
+        const Symbol symbol = poi_symbol(poi.kind, poi.icon);
+        if (symbol == Symbol::Crack || symbol == Symbol::Pit) {
+            nodes.push_back(&poi);
+        }
+    }
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        const bool pit_i = poi_symbol(nodes[i]->kind, nodes[i]->icon) == Symbol::Pit;
+        for (std::size_t j = i + 1; j < nodes.size(); ++j) {
+            const bool pit_j = poi_symbol(nodes[j]->kind, nodes[j]->icon) == Symbol::Pit;
+            if (pit_i && pit_j) {
+                continue;
+            }
+            const int gap = pit_i || pit_j ? kPitGap : kCrackGap;
+            const int dx = nodes[i]->at.x - nodes[j]->at.x;
+            const int dy = nodes[i]->at.y - nodes[j]->at.y;
+            if (dx * dx + dy * dy > gap * gap) {
+                continue;
+            }
+            const bool hidden = nodes[i]->hidden && nodes[j]->hidden;
+            const ImU32 color = poi_color(MapPoiKind::League, "AbyssCrack");
+            dl->AddLine(x.centre(nodes[i]->at), x.centre(nodes[j]->at),
+                        hidden ? (color & 0x00FFFFFF) | 0x80000000 : color, width);
+        }
+    }
+}
+
 // Grid offsets to screen offsets for a zoom of 1, at one pixel per cell (by
 // area, for the perspective).
 std::array<float, 4> turn_matrix(MapTurn turn, const sim::FrameSnapshot& snap,
@@ -557,6 +779,54 @@ Xform step_view(MapView& view, MapLook& look, const WalkMap& walk, ImVec2 size,
         view.zoom_at = {};
     }
     return x;
+}
+
+// The cells a door blocks while closed (its passage), as rectangles: runs of
+// a row, joined with the same run of the row above. Kept per passage, which a
+// door keeps until it is read anew.
+const std::vector<TerrainRect>& door_cells(const Door& door) {
+    struct Entry {
+        std::weak_ptr<const std::vector<std::uint8_t>> passage;
+        std::vector<TerrainRect> rects;
+    };
+    static std::unordered_map<const void*, Entry> cache;
+    if (const auto it = cache.find(door.passage.get());
+        it != cache.end() && it->second.passage.lock() == door.passage) {
+        return it->second.rects;
+    }
+    if (cache.size() > 4096) {
+        std::erase_if(cache, [](const auto& e) { return e.second.passage.expired(); });
+    }
+    std::vector<TerrainRect> rects;
+    std::vector<std::size_t> above;  // rects ending at the row above
+    std::vector<std::size_t> row;
+    for (int y = door.y0; y < door.y1; ++y) {
+        row.clear();
+        for (int x = door.x0; x < door.x1;) {
+            if (door.nibble(x, y) == 0) {
+                ++x;
+                continue;
+            }
+            const int first = x;
+            while (x < door.x1 && door.nibble(x, y) != 0) {
+                ++x;
+            }
+            const auto same = std::find_if(above.begin(), above.end(), [&](std::size_t i) {
+                return rects[i].x == first && rects[i].w == x - first;
+            });
+            if (same != above.end()) {
+                ++rects[*same].h;
+                row.push_back(*same);
+            } else {
+                row.push_back(rects.size());
+                rects.push_back({first, y, x - first, 1, 0});
+            }
+        }
+        std::swap(above, row);
+    }
+    auto& entry = cache[door.passage.get()];
+    entry = {door.passage, std::move(rects)};
+    return entry.rects;
 }
 
 // ---- Drawing --------------------------------------------------------------
@@ -854,34 +1124,39 @@ void draw_body(ImDrawList* dl, const sim::FrameSnapshot& snap, const MapOptions&
         }
     }
     if (opts.pois) {
-        // Doors: the walk grid has them all open, so the route goes through.
-        const float door_r = (std::max)(mark * 1.2f, 3.0f);
+        // Doors (and a breach's walls): the walk grid has them all open, so
+        // the route goes through. A closed one tints the cells it blocks.
         for (const auto& door : activity.doors) {
-            const ImVec2 p = x.centre(door.at);
-            const ImVec2 a(p.x - door_r, p.y - door_r);
-            const ImVec2 b(p.x + door_r, p.y + door_r);
-            if (door.closed) {
-                dl->AddRectFilled(a, b, IM_COL32(230, 170, 60, 255));
-            } else {
-                dl->AddRect(a, b, IM_COL32(230, 170, 60, 110));
+            if (!door.closed || door.x1 < x_first || door.x0 > x_last || door.y1 < y_first ||
+                door.y0 > y_last) {
+                continue;
+            }
+            for (const TerrainRect& r : door_cells(door)) {
+                quad(static_cast<float>(r.x), static_cast<float>(r.y),
+                     static_cast<float>(r.x + r.w), static_cast<float>(r.y + r.h),
+                     IM_COL32(230, 150, 60, 90));
             }
         }
+        map_cracks(dl, activity.pois, x, (std::max)(zoom * 0.4f, 1.5f) * s);
         for (const auto& poi : activity.pois) {
-            const bool boss = poi.kind == MapPoiKind::Boss;
-            const float r = boss ? (std::max)(mark * 1.35f, 3.5f) : (std::max)(mark, 2.5f);
+            const float r = (std::max)(mark, 2.5f);
             const ImVec2 p = x.centre(poi.at);
             // An opened chest or finished essence is spent; a hidden one is
             // known but not there yet: a faint ring.
             const bool spent = activatable(poi.kind) && (poi.opened || !poi.targetable);
-            const ImU32 color = poi.hidden ? (poi_color(poi.kind) & 0x00FFFFFF) | 0x80000000
-                                           : poi_color(poi.kind);
+            const ImU32 full = poi_color(poi.kind, poi.icon);
+            const ImU32 color = poi.hidden ? (full & 0x00FFFFFF) | 0x80000000 : full;
+            if (const Symbol symbol = poi_symbol(poi.kind, poi.icon); symbol != Symbol::Dot) {
+                // A monster the game shows is drawn with the monsters.
+                if (symbol != Symbol::Monster || poi.hidden) {
+                    draw_symbol(dl, symbol, p, r, color, poi.hidden);
+                }
+                continue;
+            }
             if (poi.hidden) {
                 dl->AddCircle(p, r, color, 16, 1.5f);
             } else {
                 dl->AddCircleFilled(p, r, spent ? IM_COL32(110, 110, 110, 160) : color);
-            }
-            if (boss) {
-                dl->AddCircle(p, r + 1.5f, color, 16, 1.5f);
             }
             if (opts.labels && poi.kind != MapPoiKind::Chest && !spent) {
                 const char* name = poi_label(poi);
@@ -1152,12 +1427,14 @@ bool map_tab(const sim::FrameSnapshot& snap, View& view) {
     box("monsters", &o.monsters, "Filled awake, hollow asleep (as last seen).", false);
     box("POIs", &o.pois,
         "Everything the game's minimap has an icon for (exits, portals, waypoints, "
-        "NPCs, quest objects, lore, league mechanics, ...), chests, bosses, doors. "
+        "NPCs, quest objects, lore, league mechanics, ...), chests, bosses, closed doors "
+        "and walls (the cells they block). "
         "A faint ring: the game knows of it but does not show it yet.",
         true);
     box("POI names", &o.labels,
-        "Beside every POI that is not a plain chest; league mechanics by their "
-        "minimap icon.",
+        "Beside every POI that is neither a plain chest nor has a symbol of its own "
+        "(exits, waypoints, bosses, augury encounters, breaches, blight pumps, league "
+        "monsters); league mechanics by their minimap icon.",
         false);
     box("route", &o.route, "Auto-play's tour, the path ahead, and where it is sent.", true);
     box("auto-play", &o.autoplay,
@@ -1176,14 +1453,31 @@ bool map_tab(const sim::FrameSnapshot& snap, View& view) {
                             walk->tile_rows, snap.activity.pois.size(),
                             snap.activity.monsters.size());
     }
-    for (std::size_t i = 0; i < kMapPoiKinds; ++i) {
-        const auto kind = static_cast<MapPoiKind>(i);
+    // Every kind, then the league icons with a symbol of their own.
+    const auto legend = [](std::size_t i, MapPoiKind kind, std::string_view icon,
+                           const char* name) {
         if (i % 6 != 0) {
             ImGui::SameLine();
         }
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(poi_color(kind)), "%s",
-                           poi_name(kind));
+        const ImU32 color = poi_color(kind, icon);
+        if (const Symbol symbol = poi_symbol(kind, icon); symbol != Symbol::Dot) {
+            const float h = ImGui::GetTextLineHeight();
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            draw_symbol(ImGui::GetWindowDrawList(), symbol,
+                        ImVec2(at.x + h * 0.5f, at.y + h * 0.55f), h * 0.13f, color, false);
+            ImGui::Dummy(ImVec2(h, h));
+            ImGui::SameLine(0.0f, 2.0f);
+        }
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(color), "%s", name);
+    };
+    for (std::size_t i = 0; i < kMapPoiKinds; ++i) {
+        const auto kind = static_cast<MapPoiKind>(i);
+        legend(i, kind, "", poi_name(kind));
     }
+    legend(kMapPoiKinds, MapPoiKind::League, "AuguryEncounter", "augury");
+    legend(kMapPoiKinds + 1, MapPoiKind::League, "Breach", "breach");
+    legend(kMapPoiKinds + 2, MapPoiKind::League, "BlightCore", "blight pump");
+    legend(kMapPoiKinds + 3, MapPoiKind::League, "AbyssPit", "abyss");
     ImGui::TextDisabled("F11 map · Shift+F11 layout · Ctrl on the map to pan and zoom");
     return changed;
 }

@@ -315,6 +315,10 @@ const ActivityTracker::Kind* ActivityTracker::classify(const Game& game,
             }
         }
     }
+    // A POI is where its entity is now (a boss walks).
+    if (const auto poi = pois_.find(id); poi != pois_.end()) {
+        poi->second.at = at;
+    }
     Kind& kind = it->second;
     if (!kind.components_read) {
         const auto handle = read_handle(game, entity);
