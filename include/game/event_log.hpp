@@ -37,6 +37,8 @@ class Event {
     Event& add(std::string_view key, const std::vector<std::string>& v);
     // `json` (an object, a list of them) is written as it is.
     Event& raw(std::string_view key, std::string_view json);
+    // Fields already written out ("key":value,...), appended as they are.
+    Event& splice(std::string_view fields);
 
     // The line, closed, without the newline.
     [[nodiscard]] std::string finish() &&;

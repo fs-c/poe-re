@@ -351,4 +351,64 @@ std::optional<std::vector<std::string>> JsonLine::strings(std::string_view key) 
     return out;
 }
 
+std::optional<std::vector<double>> JsonLine::numbers(std::string_view key) const {
+    const auto* v = raw(key);
+    const auto xs = v != nullptr ? elements(*v) : std::nullopt;
+    if (!xs) {
+        return std::nullopt;
+    }
+    std::vector<double> out;
+    out.reserve(xs->size());
+    for (const auto x : *xs) {
+        const auto n = number_of(x);
+        if (!n) {
+            return std::nullopt;
+        }
+        out.push_back(*n);
+    }
+    return out;
+}
+
+std::optional<std::vector<std::int64_t>> JsonLine::integers(std::string_view key) const {
+    const auto* v = raw(key);
+    const auto xs = v != nullptr ? elements(*v) : std::nullopt;
+    if (!xs) {
+        return std::nullopt;
+    }
+    std::vector<std::int64_t> out;
+    out.reserve(xs->size());
+    for (const auto x : *xs) {
+        std::int64_t n = 0;
+        const auto r = std::from_chars(x.data(), x.data() + x.size(), n);
+        if (r.ec != std::errc{} || r.ptr != x.data() + x.size()) {
+            return std::nullopt;
+        }
+        out.push_back(n);
+    }
+    return out;
+}
+
+std::optional<JsonLine> JsonLine::object(std::string_view key) const {
+    const auto* v = raw(key);
+    return v != nullptr ? parse(*v) : std::nullopt;
+}
+
+std::optional<std::vector<JsonLine>> JsonLine::objects(std::string_view key) const {
+    const auto* v = raw(key);
+    const auto xs = v != nullptr ? elements(*v) : std::nullopt;
+    if (!xs) {
+        return std::nullopt;
+    }
+    std::vector<JsonLine> out;
+    out.reserve(xs->size());
+    for (const auto x : *xs) {
+        auto o = parse(x);
+        if (!o) {
+            return std::nullopt;
+        }
+        out.push_back(std::move(*o));
+    }
+    return out;
+}
+
 }  // namespace poe

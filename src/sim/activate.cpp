@@ -1,6 +1,7 @@
 #include "sim/activate.hpp"
 
 #include "game/log.hpp"
+#include "sim/beliefs.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,9 +12,8 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-// Time after the last moment of walking to the POI before the click is judged:
-// its state shows within a scan pass (80ms) of the click.
-constexpr auto kSettle = std::chrono::milliseconds(400);
+// Time after the last moment of walking to the POI before the click is judged.
+constexpr auto kSettle = belief::kPoiSettles;
 // Clicks that did not take, and walks cut short, before a POI is left alone.
 constexpr int kMaxFailures = 3;
 constexpr int kMaxCutShort = 3;
@@ -21,12 +21,12 @@ constexpr int kMaxCutShort = 3;
 constexpr int kMaxGivenUp = 3;
 // A walk that ended further than this from the POI (location cells) was cut
 // short, which says nothing about the click.
-constexpr float kReach = 10.0f;
+constexpr float kReach = belief::kPoiReach;
 // Location cells from the POI that the floor to walk to may be.
 constexpr int kFloorNear = 4;
 // Location cells from the floor by it that it is clicked within; the game's
 // Interact walks the rest.
-constexpr float kClickNear = 24.0f;
+constexpr float kClickNear = belief::kPoiClickRange;
 // Seconds a click takes once there.
 constexpr float kClick = 0.3f;
 // Staying by a POI: nothing fought or clicked for kQuiet once it is spent ends

@@ -1,6 +1,7 @@
 #include "sim/combat.hpp"
 
 #include "game/log.hpp"
+#include "sim/beliefs.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -67,8 +68,8 @@ constexpr float kTrailJump = 100.0f;
 // A track not seen for this long is gone; killed when it was hit and was
 // this close (location cells): well inside kAwakeRange, so it did not just
 // fall asleep.
-constexpr auto kTrackForget = std::chrono::milliseconds(500);
-constexpr float kKillNear = 120.0f;
+constexpr auto kTrackForget = belief::kMonsterGone;
+constexpr float kKillNear = belief::kKillNear;
 constexpr float kNever = 1e6f;
 // A monster missing from the fight list for this long is not there. While the
 // scan is known to be incomplete, for kBlindHold.
@@ -78,7 +79,7 @@ constexpr auto kBlindHold = std::chrono::milliseconds(2000);
 constexpr float kGuard = 60.0f;
 // UseSkill returns before the actor's current action exists: an attack that
 // has not shown by then did not go out.
-constexpr auto kAttackStartGrace = std::chrono::milliseconds(250);
+constexpr auto kAttackStartGrace = belief::kAttackShows;
 // A live CurrentAction is one swing. Past this, stop waiting so a channel
 // that is never destroyed cannot hold the Pilot.
 constexpr auto kAttackHoldMax = std::chrono::milliseconds(2000);
@@ -551,15 +552,18 @@ bool Combat::propose(const World& w, EntityMemory& memory, std::vector<Task>& ou
             continue;
         }
         task.worth = worth(rule, careful_);
+        // How long it may take is its rule's worth. Being careful makes it
+        // worth less for now (the price above), not given up for good in
+        // half the time.
+        const float budget = worth(rule, false);
         const float elapsed = memo.invested_s(w.now);
         const float left = eta(t, memo.first, w.now);
         if (rule.worth > 0.0f && memo.first != Clock::time_point{} &&
-            (elapsed > task.worth || (left >= 0.0f && elapsed + left > task.worth * 1.25f))) {
+            (elapsed > budget || (left >= 0.0f && elapsed + left > budget * 1.25f))) {
             memo.gave_up = kGaveUpBudget;
             dbg("combat: #%d gave up: %.1fs since first hit, %.1fs more expected, "
-                "worth %.1f%s, life %d/%d",
-                id, elapsed, left, task.worth, careful_ ? " (halved)" : "", t.life,
-                t.life_max);
+                "worth %.1f, life %d/%d",
+                id, elapsed, left, budget, t.life, t.life_max);
             if (!self_defence()) {
                 task.why_not = kGaveUpBudget;
             }
@@ -583,6 +587,13 @@ bool Combat::propose(const World& w, EntityMemory& memory, std::vector<Task>& ou
         }
         task.worth = (std::min)(pack_worth, kUnlimited);
         task.cost_s = w.time_s(*detour) + pack_kill_s;
+        // One that hits while its kill is priced out (it would take longer
+        // than it is worth) is hit back all the same: an attack at it in
+        // reach is worth at least what the damage costs.
+        if (danger_ > 0.0f && in_reach(w, t) &&
+            task.worth / (std::max)(task.cost_s, kSwingCost) < kLifeWorth * danger_) {
+            self_defence();
+        }
         if (t.dist <= range * kLeash) {
             fighting = true;
             threat_ += kThreatPerMonster;

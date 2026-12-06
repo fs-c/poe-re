@@ -1,6 +1,7 @@
 #include "sim/door.hpp"
 
 #include "game/log.hpp"
+#include "sim/beliefs.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,14 +12,14 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 // Time after a click (or the walk it started) before the door is clicked again.
-constexpr auto kRetry = std::chrono::milliseconds(1500);
+constexpr auto kRetry = belief::kDoorSettles;
 // Location cells from the door it is clicked within; the route walks there
 // first, the game's Interact the rest.
-constexpr float kClickNear = 24.0f;
+constexpr float kClickNear = belief::kDoorClickRange;
 // A click that had its time with the player further than this from the door
 // (location cells) was cut short, which says nothing about the door. Doors
 // are wide, the player stops at its middle or a side.
-constexpr float kReach = 15.0f;
+constexpr float kReach = belief::kDoorReach;
 // Clicks that did not take, and walks cut short, before a door is left alone.
 constexpr int kMaxFailures = 3;
 constexpr int kMaxCutShort = 3;

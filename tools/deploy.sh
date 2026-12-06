@@ -16,6 +16,11 @@
 #   py SCRIPT [ARG...]  run a Python script in the guest with tools/ importable
 #                  (`from poe_mem import Poe`), for one-off probes
 #   events ARG...  run tools/events.py in the guest, over the event log there
+#   beliefs [ARG...]  build and run belief-check in the guest, over the event
+#                  log there: what we hold the game to do, measured from the
+#                  frames of the newest session (tools/beliefs.sh does the
+#                  same here, over a log pulled back). Exit 1 when a belief
+#                  is contradicted
 #   pull           copy the guest's event log and layouts back into the repo
 #   exe [DIR]      copy the game's PathOfExileSteam.exe to DIR (default build/)
 #
@@ -137,6 +142,13 @@ run_test() {
     guest "./build/sim-test-$h.exe $*; \$code = \$LASTEXITCODE; Remove-Item build/sim-test-$h.exe; exit \$code"
 }
 
+run_beliefs() {
+    local h
+    h=$(sha256sum "$ROOT/build/belief-check.exe" | cut -c1-10)
+    win-vm cp "$ROOT/build/belief-check.exe" "win:$GUEST_DIR/build/belief-check-$h.exe" >/dev/null
+    guest "./build/belief-check-$h.exe --dir build/events $*; \$code = \$LASTEXITCODE; Remove-Item build/belief-check-$h.exe; exit \$code"
+}
+
 cmd=${1:-load}
 shift || true
 case "$cmd" in
@@ -148,10 +160,11 @@ case "$cmd" in
     py)     sync_tools; win-vm cp "$1" "win:$GUEST_DIR/build/probe.py" >/dev/null; shift
             guest "\$env:PYTHONPATH='tools'; $PY build/probe.py $*; exit \$LASTEXITCODE" ;;
     events) sync_tools; guest "uv run -q --python 3.13 tools/events.py $*; exit \$LASTEXITCODE" ;;
+    beliefs) build; run_beliefs "$@" ;;
     pull)   mkdir -p "$ROOT/build/events" "$ROOT/layouts"
             win-vm cp -r "win:$GUEST_DIR/build/events/." "$ROOT/build/events/" || true
             win-vm cp -r "win:$GUEST_DIR/layouts/." "$ROOT/layouts/" || true ;;
     exe)    win-vm cp "win:$GAME_EXE" "${1:-$ROOT/build}/" ;;
-    -h|--help|help) sed -n '2,28p' "$0" ;;
+    -h|--help|help) sed -n '2,32p' "$0" ;;
     *)      echo "deploy: unknown command: $cmd (try --help)" >&2; exit 2 ;;
 esac

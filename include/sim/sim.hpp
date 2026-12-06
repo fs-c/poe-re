@@ -10,6 +10,7 @@
 #include "sim/auto_play.hpp"
 #include "sim/config.hpp"
 #include "sim/flask_auto.hpp"
+#include "sim/frame_log.hpp"
 #include "sim/low_life_pause.hpp"
 #include "sim/observer.hpp"
 #include "sim/resume.hpp"
@@ -111,6 +112,8 @@ class Sim {
     LowLifePauser pauser_;
     ActivityTracker activity_;
     AutoPlay auto_play_;
+    // Auto-play's ticks, written to the event log while it is on.
+    FrameWriter frames_;
     EventLog& events_;
     EntityCensus census_;
     Observer observer_;

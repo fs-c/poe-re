@@ -53,6 +53,7 @@ void Sim::reset() {
     pauser_.reset();
     activity_.reset();
     auto_play_.reset();
+    frames_.reset();
 }
 
 void Sim::publish(FrameSnapshot snap) {
@@ -341,9 +342,19 @@ void Sim::tick(const std::function<void()>& request_pause) {
                            : manual_left_s > 0.0f ? PilotHold::Manual
                                                   : PilotHold::None;
     const auto auto_play_from = Clock::now();
-    AutoPlayFrame frame =
-        auto_play_.tick(cfg.auto_play, commands, snap.activity,
-                        snap.skills ? &*snap.skills : nullptr, life, ctl, now, hold);
+    // The tick, and its frame for the event log: what it was given and what
+    // it handed the game (sim/frame_log.hpp).
+    auto frame_event = events_.event("frame");
+    RecordedTick recorded =
+        record_tick(auto_play_, frames_, frame_event, cfg.auto_play, commands, snap.activity,
+                    snap.skills ? &*snap.skills : nullptr, life, ctl, now, hold);
+    AutoPlayFrame frame = std::move(recorded.frame);
+    if (recorded.written.frame) {
+        if (!recorded.written.walk_file.empty() && snap.activity.walk) {
+            events_.write_file(recorded.written.walk_file, snap.activity.walk->packed);
+        }
+        events_.write(std::move(frame_event));
+    }
     if (frame.went_to) {
         auto e = events_.event("go_to");
         e.add("pos", *frame.went_to);

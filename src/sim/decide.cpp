@@ -1,5 +1,7 @@
 #include "sim/decide.hpp"
 
+#include "sim/beliefs.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <mutex>
@@ -19,8 +21,8 @@ constexpr auto kCommit = std::chrono::milliseconds(300);
 // No task is quicker than this: a rate stays finite.
 constexpr float kMinCost = 0.2f;
 // Moves that keep the player within kStallMove cells for kStall are stalled.
-constexpr float kStallMove = 3.0f;
-constexpr auto kStall = std::chrono::milliseconds(600);
+constexpr float kStallMove = belief::kMoveTakesCells;
+constexpr auto kStall = belief::kMoveTakes;
 
 }  // namespace
 

@@ -13,7 +13,8 @@ namespace poe {
 
 // One event log line read back: a JSON object whose fields are looked up by
 // key. Values nested deeper than a list of numbers or strings are kept as
-// their text. A field that is missing or of another type reads as empty.
+// their text (an object or a list of objects reads as JsonLines of its own).
+// A field that is missing or of another type reads as empty.
 class JsonLine {
    public:
     // Empty when `line` is not one JSON object.
@@ -30,6 +31,14 @@ class JsonLine {
     [[nodiscard]] std::optional<std::vector<GridPoint>> points(std::string_view key) const;
     // ["a",...]
     [[nodiscard]] std::optional<std::vector<std::string>> strings(std::string_view key) const;
+    // [1,2.5,...]
+    [[nodiscard]] std::optional<std::vector<double>> numbers(std::string_view key) const;
+    // [1,2,...]
+    [[nodiscard]] std::optional<std::vector<std::int64_t>> integers(std::string_view key) const;
+    // {...}
+    [[nodiscard]] std::optional<JsonLine> object(std::string_view key) const;
+    // [{...},...]
+    [[nodiscard]] std::optional<std::vector<JsonLine>> objects(std::string_view key) const;
     // A value's JSON text as it stands (an object, a list of them); empty
     // when missing.
     [[nodiscard]] std::string text(std::string_view key) const {

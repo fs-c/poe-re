@@ -1,6 +1,7 @@
 #include "sim/loot.hpp"
 
 #include "game/log.hpp"
+#include "sim/beliefs.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -14,23 +15,22 @@ using Clock = std::chrono::steady_clock;
 // Quiet time (no Interact action, no getting closer) after which the walk is
 // taken to be over: the action only shows up a tick or two after the click.
 // Closer is by more than kCloser location cells a tick.
-constexpr auto kStart = std::chrono::milliseconds(150);
+constexpr auto kStart = belief::kInteractShows;
 constexpr float kCloser = 0.5f;
 // Time after the last moment of walking to the item before the pickup is
-// judged: the ground list refreshes every 80ms and the server confirms a pickup
-// a little after the action ends. The next item is not waited for it.
-constexpr auto kSettle = std::chrono::milliseconds(600);
+// judged. The next item is not waited for it.
+constexpr auto kSettle = belief::kItemSettles;
 // Failed pickups in a row that stop looting.
 constexpr int kMaxFailures = 2;
 // A walk that ended further than this from the item (location cells) was cut
 // short, not a failed pickup.
-constexpr float kReach = 10.0f;
+constexpr float kReach = belief::kItemReach;
 // Walks to one item cut short before it is left alone.
 constexpr int kMaxCutShort = 3;
 // A re-dropped item lands by the one that was clicked.
 constexpr float kRedropNear = 30.0f;
 // Location cells from the item it is clicked within; the game walks the rest.
-constexpr float kClickNear = 60.0f;
+constexpr float kClickNear = belief::kItemClickRange;
 // Seconds a pickup takes once there.
 constexpr float kPickup = 0.3f;
 

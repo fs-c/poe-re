@@ -107,6 +107,8 @@ ToyWorld::ToyWorld(std::shared_ptr<const WalkMap> walk, GridPoint start)
     hit.name = "Toy Attack";
     hit.granted = true;
     skills_.skills = {move, hit};
+    // The pace believed (kWalkSpeed) is the one measured at +20%.
+    skills_.player_stats.values[static_cast<std::size_t>(Stat::MovementSpeed)] = 20;
     life_now_ = life_max;
     lowest_life = life_max;
     snapshot();
@@ -172,11 +174,17 @@ void ToyWorld::place(GridPoint at) {
     snapshot();
 }
 
+void ToyWorld::hurt(int life) {
+    life_now_ = (std::max)(0.0, life_now_ - static_cast<double>(life));
+    lowest_life = (std::min)(lowest_life, static_cast<int>(life_now_));
+    snapshot();
+}
+
 void ToyWorld::cast(const SkillSnapshot& skill, GridPoint at) {
     calls.push_back({tick_, 'c', at, 0});
     furthest_aim = (std::max)(furthest_aim, dist(pos(), at));
     if (skill.id == kAttackSkill) {
-        pending_.push_back({'c', at, 0});
+        pending_.push_back({'c', at, 0, tick_ + quirks.late_ticks});
     }
 }
 
@@ -184,13 +192,13 @@ void ToyWorld::move(std::uint16_t move_key, GridPoint at) {
     calls.push_back({tick_, 'm', at, 0});
     furthest_aim = (std::max)(furthest_aim, dist(pos(), at));
     if (move_key == kMoveKey) {
-        pending_.push_back({'m', at, 0});
+        pending_.push_back({'m', at, 0, tick_ + quirks.late_ticks});
     }
 }
 
 void ToyWorld::interact(std::int32_t entity_id, GridPoint at) {
     calls.push_back({tick_, 'i', at, entity_id});
-    pending_.push_back({'i', at, entity_id});
+    pending_.push_back({'i', at, entity_id, tick_ + quirks.late_ticks});
 }
 
 int ToyWorld::count(char what) const {
@@ -210,6 +218,10 @@ bool ToyWorld::was_opened(std::int32_t id) const {
     return std::find(opened.begin(), opened.end(), id) != opened.end();
 }
 
+bool ToyWorld::takes(GridPoint at) const {
+    return dist_to(px_, py_, centre(at.x), centre(at.y)) < quirks.aim_dropped;
+}
+
 void ToyWorld::set_out(GridPoint to) {
     way_.clear();
     way_i_ = 0;
@@ -227,7 +239,15 @@ void ToyWorld::set_out(GridPoint to) {
                                    static_cast<int>(py_ + (ty - py_) * at / d));
     }
     if (straight) {
+        if (quirks.drift > 0.0f && d > 2.0 * quirks.drift) {
+            // Off to the side halfway.
+            way_.push_back({static_cast<int>((px_ + tx) / 2.0 - (ty - py_) / d * quirks.drift),
+                            static_cast<int>((py_ + ty) / 2.0 + (tx - px_) / d * quirks.drift)});
+        }
         way_.push_back(to);
+        return;
+    }
+    if (quirks.no_way_round) {
         return;
     }
     // Round what is in between: the shortest way over the cells of the box
@@ -289,9 +309,16 @@ bool ToyWorld::walk_on(double len) {
 
 void ToyWorld::hit_lands() {
     for (auto& m : monsters_) {
+        if (m.hidden_until > tick_) {
+            continue;
+        }
         if (dist_to(m.x, m.y, centre(target_.x), centre(target_.y)) <= attack.radius) {
             m.life -= static_cast<int>(
                 std::lround(static_cast<float>(attack.damage) * (1.0f - m.resist)));
+            if (quirks.burrows && !m.burrowed && m.life > 0 && m.life * 2 < m.life_max) {
+                m.burrowed = true;
+                m.hidden_until = tick_ + 30;
+            }
         }
     }
     for (auto it = monsters_.begin(); it != monsters_.end();) {
@@ -312,11 +339,25 @@ void ToyWorld::hit_lands() {
     }
 }
 
-void ToyWorld::arrive() {
+void ToyWorld::pick_up(std::int32_t id) {
     for (auto it = items_.begin(); it != items_.end(); ++it) {
-        if (it->item.id == interact_id_) {
-            picked_up.push_back(it->item.id);
+        if (it->item.id == id) {
+            picked_up.push_back(id);
             items_.erase(it);
+            return;
+        }
+    }
+}
+
+void ToyWorld::arrive() {
+    for (const auto& it : items_) {
+        if (it.item.id == interact_id_) {
+            if (quirks.pickup_s > 0.0f) {
+                late_pickups_.push_back(
+                    {interact_id_, tick_ + static_cast<int>(quirks.pickup_s / kTick)});
+            } else {
+                pick_up(interact_id_);
+            }
             return;
         }
     }
@@ -339,11 +380,29 @@ void ToyWorld::arrive() {
 }
 
 void ToyWorld::step() {
+    for (auto it = late_pickups_.begin(); it != late_pickups_.end();) {
+        if (it->due <= tick_) {
+            pick_up(it->id);
+            it = late_pickups_.erase(it);
+        } else {
+            ++it;
+        }
+    }
     // The calls of the tick, in order: the last one stands.
     for (const auto& p : std::exchange(pending_, {})) {
+        if (p.due > tick_) {
+            pending_.push_back(p);
+            continue;
+        }
+        if (p.what != 'i' && !takes(p.at)) {
+            continue;
+        }
         if (p.what == 'm') {
-            if (act_ == Act::Swing) {
+            if (act_ == Act::Swing && !quirks.move_cuts_swing) {
                 held_move_ = p.at;
+            } else if (act_ == Act::Idle &&
+                       dist_to(px_, py_, centre(p.at.x), centre(p.at.y)) < quirks.min_step) {
+                // Too near to be a step.
             } else {
                 act_ = Act::Walk;
                 set_out(p.at);
@@ -375,9 +434,10 @@ void ToyWorld::step() {
                 act_ = Act::Idle;
             }
             break;
-        case Act::Swing:
+        case Act::Swing: {
+            const float time_s = attack.time_s * quirks.swing_stretch;
             swing_s_ += kTick;
-            if (!swing_hit_ && swing_s_ >= attack.time_s * attack.hit_at) {
+            if (!swing_hit_ && swing_s_ >= time_s * attack.hit_at) {
                 swing_hit_ = true;
                 hit_lands();
             }
@@ -386,13 +446,14 @@ void ToyWorld::step() {
                 act_ = Act::Walk;
                 set_out(*held_move_);
                 held_move_.reset();
-            } else if (swing_s_ >= attack.time_s) {
+            } else if (swing_s_ >= time_s) {
                 act_ = Act::Idle;
             }
             break;
+        }
         case Act::Interact: {
             const auto there = [&] {
-                return dist_to(px_, py_, centre(target_.x), centre(target_.y)) <= kTouch;
+                return dist_to(px_, py_, centre(target_.x), centre(target_.y)) <= quirks.touch;
             };
             // There, or no way on (the walk was cut short).
             if (there() || !walk_on(stride)) {
@@ -407,6 +468,9 @@ void ToyWorld::step() {
 
     double hurt = 0.0;
     for (auto& m : monsters_) {
+        if (m.hidden_until > tick_) {
+            continue;
+        }
         const double d = dist_to(m.x, m.y, px_, py_);
         if (m.speed > 0.0f && d <= m.aggro && d > kMelee * 0.8) {
             const double step = (std::min)(static_cast<double>(m.speed) * kTick, d);
@@ -441,7 +505,7 @@ void ToyWorld::snapshot() {
     for (const auto& m : monsters_) {
         const GridPoint p{static_cast<int>(m.x), static_cast<int>(m.y)};
         const int d = square_dist(p, at);
-        if (d > kKnownRange) {
+        if (d > quirks.known_range || m.hidden_until > tick_) {
             continue;
         }
         Monster out;
@@ -476,7 +540,7 @@ void ToyWorld::snapshot() {
                                                        : std::int16_t{0};
     skills_.using_skill = act_ == Act::Swing;
     skills_.anim_elapsed = act_ == Act::Swing ? swing_s_ : 0.0f;
-    skills_.anim_duration = act_ == Act::Swing ? attack.time_s : 0.0f;
+    skills_.anim_duration = act_ == Act::Swing ? attack.time_s * quirks.swing_stretch : 0.0f;
     auto& hit = skills_.skills[1];
     hit.stats.values[static_cast<std::size_t>(Stat::AttacksPerSecond)] =
         static_cast<int>(std::lround(100.0f / attack.time_s));
@@ -488,13 +552,40 @@ void ToyWorld::snapshot() {
     life_.life.current = static_cast<std::int32_t>(life_now_);
 }
 
-ToyRun::ToyRun(ToyWorld& w) : world(w) {
+FrameReader ToyTape::reader() const {
+    return FrameReader([this](const std::string& file) {
+        const auto it = walks.find(file);
+        return it != walks.end() ? it->second : std::vector<std::uint8_t>{};
+    });
+}
+
+ToyRun::ToyRun(ToyWorld& w, ToyTape* record) : world(w), tape(record) {
     cfg.attack_id = ToyWorld::kAttackId;
 }
 
 void ToyRun::tick(const AutoPlayCommands& commands, PilotHold hold) {
-    frame = auto_play.tick(cfg, commands, world.activity(), &world.skills(), &world.life(),
-                           world, world.now(), hold);
+    // The event's header, as EventLog::event writes it.
+    Event e;
+    if (log != nullptr) {
+        e = log->event("frame");
+    } else {
+        e.add("t", static_cast<double>(world.seconds())).add("area", 1).add("ev", "frame");
+    }
+    auto rec = record_tick(auto_play, frames, e, cfg, commands, world.activity(),
+                           &world.skills(), &world.life(), world, world.now(), hold);
+    frame = std::move(rec.frame);
+    if (log != nullptr && rec.written.frame) {
+        // As the Sim does it.
+        if (!rec.written.walk_file.empty()) {
+            log->write_file(rec.written.walk_file, world.activity().walk->packed);
+        }
+        log->write(std::move(e));
+    } else if (tape != nullptr && rec.written.frame) {
+        if (!rec.written.walk_file.empty()) {
+            tape->walks.try_emplace(rec.written.walk_file, world.activity().walk->packed);
+        }
+        tape->lines.push_back(std::move(e).finish());
+    }
     world.step();
 }
 

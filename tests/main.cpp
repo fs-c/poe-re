@@ -12,8 +12,10 @@ int main(int argc, char** argv) {
     };
     const Suite suites[] = {
         {"auto_play", &test_auto_play},   {"automation", &test_automation},
+        {"beliefs", &test_beliefs},
         {"decide", &test_decide},         {"event_log", &test_event_log},
-        {"explore_plan", &test_explore_plan}, {"reload", &test_reload},
+        {"explore_plan", &test_explore_plan}, {"frame_log", &test_frame_log},
+        {"reload", &test_reload},
     };
     for (int i = 1; i < argc; ++i) {
         bool known = false;

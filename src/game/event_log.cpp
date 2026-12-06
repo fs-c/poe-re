@@ -265,6 +265,14 @@ Event& Event::raw(std::string_view k, std::string_view json) {
     return *this;
 }
 
+Event& Event::splice(std::string_view fields) {
+    if (!fields.empty()) {
+        line_ += line_.empty() ? "{" : ",";
+        line_ += fields;
+    }
+    return *this;
+}
+
 std::string Event::finish() && {
     line_ += line_.empty() ? "{}" : "}";
     return std::move(line_);

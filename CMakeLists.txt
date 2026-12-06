@@ -72,6 +72,7 @@ add_custom_target(build-id
 set(POE_SIM_PURE_SOURCES
     src/sim/activate.cpp
     src/sim/auto_play.cpp
+    src/sim/belief_check.cpp
     src/sim/combat.cpp
     src/sim/config.cpp
     src/sim/decide.cpp
@@ -79,6 +80,7 @@ set(POE_SIM_PURE_SOURCES
     src/sim/explore.cpp
     src/sim/explore_plan.cpp
     src/sim/flask_auto.cpp
+    src/sim/frame_log.cpp
     src/sim/keep_up.cpp
     src/sim/loot.cpp
     src/sim/move_knowledge.cpp
@@ -145,7 +147,9 @@ set(POE_TEST_SOURCES
     tests/toy_world.cpp
     tests/auto_play_test.cpp
     tests/explore_plan_test.cpp
+    tests/frame_log_test.cpp
     tests/automation_test.cpp
+    tests/belief_test.cpp
     tests/decide_test.cpp
     tests/event_log_test.cpp
     tests/resume_test.cpp
@@ -161,6 +165,12 @@ if (NOT POE_OVERLAY)
 endif()
 enable_testing()
 add_test(NAME sim COMMAND sim-test)
+
+# Measures the beliefs about the game (sim/beliefs.hpp) from the frames in an
+# event log; see tools/beliefs.sh.
+add_executable(belief-check ${POE_SIM_PURE_SOURCES} src/sim/belief_check_cli.cpp)
+poe_target(belief-check)
+add_dependencies(belief-check build-id)
 
 # Plans a layout exported with poe_mem.py export-layout; see tools/render_route.py.
 set(POE_CLI_SOURCES src/sim/explore_plan.cpp src/sim/explore_plan_cli.cpp)

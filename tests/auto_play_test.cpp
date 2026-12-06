@@ -164,6 +164,62 @@ void test_gives_up_what_takes_too_long() {
     check(world.seconds() > 13.0f + 0.25f * worth, "give up: not at the first swing");
 }
 
+// Health drops below the careful mark in the middle of a fight, with nothing
+// more coming in: being careful makes the rare worth less for the moment, not
+// something to give up for good in half the time it is worth. (The time it
+// may take was counted against the halved worth.)
+void test_careful_does_not_give_up_early() {
+    ToyWorld world(hall(), {60, 150});
+    // About six seconds of the eight a rare is worth, and priced so from the
+    // start: it takes a third less of a hit than the tooltip says, which is
+    // about what the first guess of the damage that lands assumes.
+    const auto rare = world.add_monster({300, 150}, kRarityRare, 600);
+    world.monster(rare)->resist = 0.35f;
+    ToyRun run(world);
+    Seen seen;
+    bool careful = false;
+    int ticks_in = 0;
+    bool hurt = false;
+    AutoPlayCommands on;
+    on.toggle = true;
+    run.tick(on);
+    const bool done = run.until(
+        [&] {
+            seen.note(run.frame);
+            careful = careful || run.frame.pilot.careful;
+            if (world.monster(rare) != nullptr && world.monster(rare)->life < 600 &&
+                ticks_in < 50) {
+                // Down to 60% over the first seconds of the fight, slowly
+                // enough not to flee from.
+                ++ticks_in;
+                hurt = true;
+                world.hurt(8);
+            }
+            return !run.auto_play.on();
+        },
+        120.0f);
+    check(done && hurt && careful, "careful: hurt in the middle of the fight");
+    check(world.was_killed(rare), "careful: the rare is killed within what it is worth");
+}
+
+// A rare that chases and hits, and would take longer to kill than it is
+// worth: not gone for, but not walked on from while it hits either. An attack
+// at it in reach is self-defence, whatever its kill is priced at.
+void test_defends_itself_against_what_is_not_worth_killing() {
+    ToyWorld world(hall(), {60, 150});
+    const auto rare = world.add_monster({300, 150}, kRarityRare, 900);
+    world.monster(rare)->aggro = 200.0f;
+    world.monster(rare)->speed = 60.0f;
+    world.monster(rare)->hit = 90.0f;
+    ToyRun run(world);
+    Seen seen;
+    const bool done = explore(run, seen, 120.0f);
+    check(done && seen.mode(PilotMode::Attack), "self-defence: hits back");
+    check(world.was_killed(rare), "self-defence: until it is dead");
+    check(world.lowest_life > static_cast<int>(run.cfg.flee_health * 1000.0f),
+          "self-defence: before it comes to fleeing");
+}
+
 void test_loots_what_the_rules_want() {
     ToyWorld world(hall(), {60, 150});
     const auto orb = world.add_item({300, 100}, "Chaos Orb");
@@ -358,6 +414,8 @@ void test_auto_play() {
     test_rounds_a_corner();
     test_kills_by_the_rules();
     test_gives_up_what_takes_too_long();
+    test_careful_does_not_give_up_early();
+    test_defends_itself_against_what_is_not_worth_killing();
     test_loots_what_the_rules_want();
     test_opens_chests();
     test_flees_and_lives();
