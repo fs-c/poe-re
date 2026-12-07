@@ -1,6 +1,5 @@
 #include "sim/door.hpp"
 
-#include "base/log.hpp"
 #include "sim/beliefs.hpp"
 
 #include <algorithm>
@@ -91,13 +90,17 @@ std::optional<Door> DoorOpener::tick(const ActivitySnapshot& activity,
         Memo& m = memory[door_key(*door)];
         if (away <= kReach) {
             count_try(m, Try::Failed, kMaxFailures, kMaxCutShort);
-            dbg("door: #%d did not open (%d in a row)", door->id, m.failures);
+            auto e = interact_event("missed", "door", door->id, door->at);
+            e.add("streak", m.failures);
+            events().write(std::move(e));
         } else if (away <= kClickNear) {
             count_try(m, Try::CutShort, kMaxFailures, kMaxCutShort);
-            dbg("door: #%d walk cut short %.0f cells away (%d)", door->id, away, m.cut_short);
+            auto e = interact_event("cut_short", "door", door->id, door->at);
+            e.add("away", away).add("n", m.cut_short);
+            events().write(std::move(e));
         }
         if (given_up(*door)) {
-            dbg("door: leaving #%d shut", door->id);
+            events().write(interact_event("gave_up", "door", door->id, door->at));
             return std::nullopt;
         }
     }
@@ -107,8 +110,9 @@ std::optional<Door> DoorOpener::tick(const ActivitySnapshot& activity,
     }
     clicks_[door->id].last = now;
     const Memo* m = memory.find(door_key(*door));
-    dbg("door: opening #%d at %d,%d from %.0f cells (try %d)", door->id, door->at.x,
-        door->at.y, away, m != nullptr ? m->failures + m->cut_short + 1 : 1);
+    auto e = interact_event("try", "door", door->id, door->at);
+    e.add("d", away).add("attempt", m != nullptr ? m->failures + m->cut_short + 1 : 1);
+    events().write(std::move(e));
     note_ = "opening a door";
     return *door;
 }

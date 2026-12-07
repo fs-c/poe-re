@@ -1,6 +1,6 @@
 #include "parts.hpp"
 
-#include "base/log.hpp"
+#include "base/event_log.hpp"
 
 #include <d3d11.h>
 
@@ -64,7 +64,9 @@ bool hook_d3d11_dummy(HWND dummy) {
     if (FAILED(D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0,
                                              levels, 1, D3D11_SDK_VERSION, &sd, &swap,
                                              &device, &level, &context))) {
-        dbg("d3d11 dummy swapchain failed");
+        auto e = host_event("d3d11_dummy", false);
+        e.add("why", "swapchain");
+        events().write(std::move(e));
         return false;
     }
     IDXGISwapChain1* sc1 = nullptr;
@@ -81,25 +83,31 @@ bool hook_d3d11_dummy(HWND dummy) {
 bool dx11_init(IDXGISwapChain* swap) {
     ID3D11Device* device = nullptr;
     if (FAILED(swap->GetDevice(IID_PPV_ARGS(&device))) || device == nullptr) {
-        dbg("GetDevice ID3D11Device failed");
+        auto e = host_event("dx11_init", false);
+        e.add("why", "GetDevice");
+        events().write(std::move(e));
         return false;
     }
     ID3D11DeviceContext* context = nullptr;
     device->GetImmediateContext(&context);
     if (context == nullptr) {
-        dbg("no D3D11 immediate context");
+        auto e = host_event("dx11_init", false);
+        e.add("why", "no immediate context");
+        events().write(std::move(e));
         device->Release();
         return false;
     }
     g_device = device;
     g_ctx = context;
     if (!ImGui_ImplDX11_Init(device, context)) {
-        dbg("ImGui_ImplDX11_Init failed");
+        auto e = host_event("dx11_init", false);
+        e.add("why", "ImGui_ImplDX11_Init");
+        events().write(std::move(e));
         dx11_shutdown();
         return false;
     }
     g_backend = true;
-    dbg("imgui dx11 init ok");
+    events().write(host_event("dx11_init"));
     return true;
 }
 

@@ -25,11 +25,10 @@ void crash_uninstall();
 // The unhandled-exception filter goes in and out with the overlay (start,
 // uninstall), not with the DLL: a reload's new DLL is loaded while the old one
 // still runs, and puts its filter in only once the old one has taken its own
-// out, so the chain never runs through a DLL that is gone. False when another
-// filter went in after ours: that one is left in place (logged), with ours in
-// its chain.
+// out, so the chain never runs through a DLL that is gone. Another filter that
+// went in after ours is left in place, with ours in its chain.
 void crash_filter_install();
-bool crash_filter_uninstall();
+void crash_filter_uninstall();
 
 // Nested, per thread. Faults raised while entered are expected (reads, scans,
 // guarded calls: caught where they are raised) and are not recorded.

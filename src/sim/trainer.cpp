@@ -1,6 +1,6 @@
 #include "sim/trainer.hpp"
 
-#include "base/log.hpp"
+#include "base/event_log.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -29,6 +29,21 @@ constexpr float kSpotNear = 6.0f;
 // A line is open this far, in steps of kOpenStep, at most.
 constexpr int kOpenStep = 10;
 constexpr int kOpenMax = 200;
+
+// A "learn" event: `what` the learning mode did, with the trial's fields
+// when there is one.
+Event learn_event(const char* what, const MoveTrial* t = nullptr) {
+    auto e = events().event("learn");
+    e.add("what", what);
+    if (t != nullptr) {
+        e.add("skill", t->blink ? "blink" : "travel").add("angle", t->angle_deg);
+        e.add("dist", t->dist);
+        if (t->chain()) {
+            e.add("chain_s", t->chain_s).add("chain_dist", t->chain_dist);
+        }
+    }
+    return e;
+}
 
 std::string describe(const MoveTrial& t) {
     char buf[96];
@@ -95,7 +110,9 @@ void Trainer::start() {
     }
     total_ = static_cast<int>(pending_.size());
     note_ = "starting";
-    dbg("learn: %d trials", total_);
+    auto e = learn_event("start");
+    e.add("trials", total_);
+    events().write(std::move(e));
 }
 
 void Trainer::finish(const char* why) {
@@ -103,7 +120,9 @@ void Trainer::finish(const char* why) {
     current_.reset();
     spot_.reset();
     note_ = why;
-    dbg("learn: done, %d of %d trials (%s)", total_ - left(), total_, why);
+    auto e = learn_event("done");
+    e.add("done", total_ - left()).add("trials", total_).add("why", why);
+    events().write(std::move(e));
 }
 
 float Trainer::needs(const MoveTrial& t, const World& w) const {
@@ -182,15 +201,16 @@ void Trainer::propose(const World& w, const TrainerMover& m, std::vector<Task>& 
         current_.reset();
     }
     if (current_ && !started_ && w.now - picked_at_ >= kCastWait) {
-        dbg("learn: %s given up, the skill did not go out", describe(*current_).c_str());
+        events().write(learn_event("not_out", &*current_));
         current_.reset();
     }
     // Not cast yet, and the player has moved on (walking on from the last
     // one, it drifts): its line from here, where it will be cast, or back to
     // the rest.
     if (current_ && !started_ && !can_do(*current_, w, w.pos)) {
-        dbg("learn: %s put back, its line is not open from %d,%d",
-            describe(*current_).c_str(), w.pos.x, w.pos.y);
+        auto e = learn_event("put_back", &*current_);
+        e.add("from", w.pos);
+        events().write(std::move(e));
         pending_.push_back(*current_);
         current_.reset();
     }
@@ -230,7 +250,9 @@ void Trainer::propose(const World& w, const TrainerMover& m, std::vector<Task>& 
             spot_.reset();
             note_ = "trial " + std::to_string(total_ - left() + 1) + "/" +
                     std::to_string(total_) + ": " + describe(t);
-            dbg("learn: %s from %d,%d", note_.c_str(), w.pos.x, w.pos.y);
+            auto e = learn_event("trial", &t);
+            e.add("n", total_ - left() + 1).add("trials", total_).add("from", w.pos);
+            events().write(std::move(e));
         } else if (pending_.empty()) {
             finish("every trial done");
             return;
@@ -246,7 +268,9 @@ void Trainer::propose(const World& w, const TrainerMover& m, std::vector<Task>& 
             }
             note_ = "to open ground at " + std::to_string(spot_->x) + "," +
                     std::to_string(spot_->y);
-            dbg("learn: %s, %zu trials left", note_.c_str(), pending_.size());
+            auto e = learn_event("spot");
+            e.add("at", *spot_).add("left", static_cast<std::int64_t>(pending_.size()));
+            events().write(std::move(e));
         }
     }
     if (current_ && !started_) {

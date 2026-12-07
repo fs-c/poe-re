@@ -1,6 +1,5 @@
 #include "app/sim.hpp"
 
-#include "base/log.hpp"
 #include "game/activity.hpp"
 #include "game/buffs.hpp"
 #include "game/flask.hpp"
@@ -52,7 +51,10 @@ void Sim::scan() {
     auto lines = recent_events(default_event_dir(),
                                std::vector<std::string>(kMoveKinds.begin(), kMoveKinds.end()),
                                kSeedMoves, kSeedBytes);
-    dbg("%zu movement records from the event log in %.0f ms", lines.size(), ms(from, Clock::now()));
+    auto e = events().event("scan");
+    e.add("what", "moves").add("records", static_cast<std::int64_t>(lines.size()));
+    e.add("ms", ms(from, Clock::now()));
+    events().write(std::move(e));
     std::lock_guard<std::mutex> lock(mu_);
     move_lines_ = std::move(lines);
 }
@@ -118,7 +120,7 @@ void Sim::note_input(const InputEvent& e) {
         }
         input_moved_ = now;
     }
-    log_input(events_, e);
+    log_input(e);
 }
 
 void Sim::use_flask(int slot) {
@@ -219,7 +221,7 @@ void Sim::tick(const std::function<void()>& request_pause) {
     in.activity = activity_.update(game_, player->handle, player->session, cfg.near_range, in.now);
     // The area first, so that what the census logs is the new area's.
     const bool another = core_.enter(in.area, in.activity.pos);
-    census_.tick(game_, in.area, in.activity.pos, in.now, events_);
+    census_.tick(game_, in.area, in.activity.pos, in.now);
     const float activity_ms = ms(activity_from, Clock::now());
 
     auto camera = read_camera(game_, player->the_game);
@@ -267,9 +269,11 @@ void Sim::tick(const std::function<void()>& request_pause) {
     t.peak = peak_ms_;
     if (t.total >= kSlowTickMs && done - slow_logged_ >= kSlowLogEvery) {
         slow_logged_ = done;
-        dbg("perf: tick %.1f ms (player %.1f, activity %.1f, explore %.1f, pilot %.1f, "
-            "publish %.1f)",
-            t.total, t.player, t.activity, t.explore, t.pilot, t.publish);
+        auto e = events().event("perf");
+        e.add("what", "tick").add("ms", t.total).add("player", t.player);
+        e.add("activity", t.activity).add("explore", t.explore).add("pilot", t.pilot);
+        e.add("publish", t.publish);
+        events().write(std::move(e));
     }
     publish(std::move(snap));
 }

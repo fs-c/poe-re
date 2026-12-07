@@ -83,13 +83,15 @@ std::shared_ptr<WalkMap> hall() {
 
 void test_explores() {
     ToyWorld world(two_halls(), {60, 60});
-    ToyRun run(world);
-    Seen seen;
-    const bool done = explore(run, seen, 120.0f);
-    check_explored("explore", done, run, seen);
-    // Round the wall and back at walking pace is about 560 cells.
-    check(world.seconds() < 20.0f, "explore: at walking pace");
-    check(world.count('c') == 0 && world.count('i') == 0, "explore: only moves");
+    {
+        ToyRun run(world);
+        Seen seen;
+        const bool done = explore(run, seen, 120.0f);
+        check_explored("explore", done, run, seen);
+        // Round the wall and back at walking pace is about 560 cells.
+        check(world.seconds() < 20.0f, "explore: at walking pace");
+        check(world.count('c') == 0 && world.count('i') == 0, "explore: only moves");
+    }
 
     // The same ticks again: the same calls.
     ToyWorld again(two_halls(), {60, 60});
@@ -220,6 +222,16 @@ void test_defends_itself_against_what_is_not_worth_killing() {
           "self-defence: before it comes to fleeing");
 }
 
+// The lines of the run's tape with every one of `parts` in them.
+std::size_t lines_with(const ToyRun& run, std::initializer_list<std::string_view> parts) {
+    return static_cast<std::size_t>(
+        std::count_if(run.tape.events.begin(), run.tape.events.end(), [&](const std::string& l) {
+            return std::all_of(parts.begin(), parts.end(), [&](std::string_view p) {
+                return l.find(p) != std::string::npos;
+            });
+        }));
+}
+
 void test_loots_what_the_rules_want() {
     ToyWorld world(hall(), {60, 150});
     const auto orb = world.add_item({300, 100}, "Chaos Orb");
@@ -236,6 +248,15 @@ void test_loots_what_the_rules_want() {
     check(!world.was_picked_up(scroll), "loot: not what no rule wants");
     check(world.was_killed(rare) && world.picked_up.size() == 2, "loot: what the rare dropped");
     check(world.count('i') == 2, "loot: one click an item");
+    // What the parts did, as events (events() is the run's tape).
+    check(lines_with(run, {R"("ev":"interact")", R"("what":"try")", R"("on":"item")"}) == 2 &&
+              lines_with(run, {R"("ev":"interact")", R"("what":"took")", R"("on":"item")"}) == 2,
+          "loot: each click and its pickup an interact event");
+    check(lines_with(run, {R"("ev":"explore")", R"("what":"start")"}) == 1 &&
+              lines_with(run, {R"("ev":"explore")", R"("what":"end")", R"("why":"explored")"}) == 1,
+          "loot: exploring started and ended as explore events");
+    check(lines_with(run, {R"("ev":"combat")", R"("what":"attack")"}) > 0,
+          "loot: the attacks as combat events");
 }
 
 void test_opens_chests() {

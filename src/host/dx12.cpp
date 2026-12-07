@@ -1,6 +1,6 @@
 #include "parts.hpp"
 
-#include "base/log.hpp"
+#include "base/event_log.hpp"
 #include "host/overlay.hpp"
 
 #include <d3d12.h>
@@ -134,7 +134,9 @@ void learn_queue_offset(void* swap, ID3D12CommandQueue* queue) {
     if (const std::size_t off = offset_of_ptr(swap, queue, kSlots)) {
         g_queue_off = off;
         g_inner_sc_off = 0;
-        dbg("dxgi queue offset=0x%zx", off);
+        auto e = host_event("dx12_queue_offset");
+        e.hex("offset", off);
+        events().write(std::move(e));
         return;
     }
     auto* words = reinterpret_cast<void**>(swap);
@@ -146,11 +148,15 @@ void learn_queue_offset(void* swap, ID3D12CommandQueue* queue) {
         if (off != 0) {
             g_inner_sc_off = static_cast<std::size_t>(i) * sizeof(void*);
             g_queue_off = off;
-            dbg("dxgi queue offset=0x%zx via inner 0x%zx", off, g_inner_sc_off);
+            auto e = host_event("dx12_queue_offset");
+            e.hex("offset", off).hex("inner", g_inner_sc_off);
+            events().write(std::move(e));
             return;
         }
     }
-    dbg("dxgi queue offset not on the dummy swapchain: a D3D12 game cannot be drawn on");
+    auto e = host_event("dx12_queue_offset", false);
+    e.add("why", "not on the dummy swapchain");
+    events().write(std::move(e));
 }
 
 ID3D12CommandQueue* queue_at_learned_offset(void* swap) {
@@ -175,7 +181,9 @@ void wait_fence(UINT64 value) {
         return;
     }
     if (WaitForSingleObject(g_fence_event, 500) == WAIT_TIMEOUT) {
-        dbg("gpu wait timed out");
+        auto e = host_event("gpu_wait", false);
+        e.add("why", "timed out");
+        events().write(std::move(e));
     }
 }
 
@@ -206,10 +214,15 @@ bool ensure_buffers(IDXGISwapChain* swap, IDXGISwapChain3* sc3) {
     }
     if (g_bb[0] != nullptr) {
         if (g_bound_swap != swap) {
-            dbg("swapchain object %p -> %p", g_bound_swap, swap);
+            auto e = host_event("swapchain_replaced");
+            e.hex("was", reinterpret_cast<std::uintptr_t>(g_bound_swap));
+            e.hex("now", reinterpret_cast<std::uintptr_t>(swap));
+            events().write(std::move(e));
         } else {
-            dbg("swapchain resize %ux%u fmt %d -> %ux%u fmt %d", g_bb_w, g_bb_h,
-                static_cast<int>(g_bb_format), d1.Width, d1.Height, static_cast<int>(d1.Format));
+            auto e = host_event("swapchain_resized");
+            e.add("was_w", g_bb_w).add("was_h", g_bb_h).add("was_format", static_cast<int>(g_bb_format));
+            e.add("w", d1.Width).add("h", d1.Height).add("format", static_cast<int>(d1.Format));
+            events().write(std::move(e));
         }
         dx12_drop_buffers();
     }
@@ -221,7 +234,9 @@ bool ensure_buffers(IDXGISwapChain* swap, IDXGISwapChain3* sc3) {
     D3D12_CPU_DESCRIPTOR_HANDLE cpu = g_rtv_heap->GetCPUDescriptorHandleForHeapStart();
     for (UINT i = 0; i < g_bb_count; ++i) {
         if (FAILED(sc3->GetBuffer(i, IID_PPV_ARGS(&g_bb[i])))) {
-            dbg("GetBuffer(%u) failed", i);
+            auto e = host_event("dx12_buffers", false);
+            e.add("why", "GetBuffer").add("buffer", i);
+            events().write(std::move(e));
             dx12_drop_buffers();
             return false;
         }
@@ -270,20 +285,26 @@ void release(bool queue) {
 bool hook_d3d12_dummy(HWND dummy) {
     ID3D12Device* device = nullptr;
     if (FAILED(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)))) {
-        dbg("D3D12CreateDevice dummy failed");
+        auto e = host_event("d3d12_dummy", false);
+        e.add("why", "D3D12CreateDevice");
+        events().write(std::move(e));
         return false;
     }
     D3D12_COMMAND_QUEUE_DESC qd{};
     qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
     ID3D12CommandQueue* queue = nullptr;
     if (FAILED(device->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue)))) {
-        dbg("d3d12 dummy command queue failed");
+        auto e = host_event("d3d12_dummy", false);
+        e.add("why", "command queue");
+        events().write(std::move(e));
         device->Release();
         return false;
     }
     IDXGIFactory4* factory = nullptr;
     if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) {
-        dbg("d3d12 dummy DXGI factory failed");
+        auto e = host_event("d3d12_dummy", false);
+        e.add("why", "DXGI factory");
+        events().write(std::move(e));
         queue->Release();
         device->Release();
         return false;
@@ -298,7 +319,9 @@ bool hook_d3d12_dummy(HWND dummy) {
     sd.SampleDesc.Count = 1;
     IDXGISwapChain1* sc1 = nullptr;
     if (FAILED(factory->CreateSwapChainForHwnd(queue, dummy, &sd, nullptr, nullptr, &sc1))) {
-        dbg("d3d12 CreateSwapChainForHwnd dummy failed");
+        auto e = host_event("d3d12_dummy", false);
+        e.add("why", "CreateSwapChainForHwnd");
+        events().write(std::move(e));
         factory->Release();
         queue->Release();
         device->Release();
@@ -336,7 +359,10 @@ bool dx12_queue(IDXGISwapChain* swap) {
                   "D3D12: no DIRECT command queue at the dummy's offset 0x%zx (inner 0x%zx) of "
                   "swapchain %p: nothing can be drawn",
                   g_queue_off, g_inner_sc_off, static_cast<void*>(swap));
-    dbg("%s", note);
+    auto e = host_event("dx12_queue", false);
+    e.add("why", "no DIRECT command queue at the dummy's offset").hex("offset", g_queue_off);
+    e.hex("inner", g_inner_sc_off).hex("swapchain", reinterpret_cast<std::uintptr_t>(swap));
+    events().write(std::move(e));
     report(Status::Failed, note);
     return false;
 }
@@ -347,18 +373,24 @@ bool dx12_init(IDXGISwapChain* swap) {
     }
     ID3D12Device* device = nullptr;
     if (FAILED(swap->GetDevice(IID_PPV_ARGS(&device))) || device == nullptr) {
-        dbg("GetDevice ID3D12Device failed");
+        auto e = host_event("dx12_init", false);
+        e.add("why", "GetDevice");
+        events().write(std::move(e));
         return false;
     }
     g_device = device;
     IDXGISwapChain3* sc3 = nullptr;
     if (FAILED(swap->QueryInterface(IID_PPV_ARGS(&sc3))) || sc3 == nullptr) {
-        dbg("QI IDXGISwapChain3 failed");
+        auto e = host_event("dx12_init", false);
+        e.add("why", "QueryInterface IDXGISwapChain3");
+        events().write(std::move(e));
         release(false);
         return false;
     }
     const auto fail = [&](const char* what) {
-        dbg("dx12 init: %s failed", what);
+        auto e = host_event("dx12_init", false);
+        e.add("why", what);
+        events().write(std::move(e));
         sc3->Release();
         release(false);
         return false;
@@ -413,8 +445,10 @@ bool dx12_init(IDXGISwapChain* swap) {
     }
     sc3->Release();
     g_backend = true;
-    dbg("imgui dx12 init ok, buffers=%u format=%d size=%ux%u", g_bb_count,
-        static_cast<int>(g_bb_format), g_bb_w, g_bb_h);
+    auto e = host_event("dx12_init");
+    e.add("buffers", g_bb_count).add("format", static_cast<int>(g_bb_format));
+    e.add("w", g_bb_w).add("h", g_bb_h);
+    events().write(std::move(e));
     return true;
 }
 
@@ -446,14 +480,18 @@ void dx12_render(IDXGISwapChain* swap) {
     }
     HRESULT hr = g_alloc[frame]->Reset();
     if (FAILED(hr)) {
-        dbg("allocator Reset failed 0x%08lX", static_cast<unsigned long>(hr));
+        auto e = host_event("dx12_draw", false);
+        e.add("why", "allocator Reset").hex("hr", static_cast<std::uint32_t>(hr));
+        events().write(std::move(e));
         sc3->Release();
         return;
     }
     auto* cmd = g_cmd[frame];
     hr = cmd->Reset(g_alloc[frame], nullptr);
     if (FAILED(hr)) {
-        dbg("cmd Reset failed 0x%08lX", static_cast<unsigned long>(hr));
+        auto e = host_event("dx12_draw", false);
+        e.add("why", "command list Reset").hex("hr", static_cast<std::uint32_t>(hr));
+        events().write(std::move(e));
         sc3->Release();
         return;
     }
@@ -478,7 +516,9 @@ void dx12_render(IDXGISwapChain* swap) {
     hr = cmd->Close();
     g_open_cmd = nullptr;
     if (FAILED(hr)) {
-        dbg("cmd Close failed 0x%08lX", static_cast<unsigned long>(hr));
+        auto e = host_event("dx12_draw", false);
+        e.add("why", "command list Close").hex("hr", static_cast<std::uint32_t>(hr));
+        events().write(std::move(e));
         sc3->Release();
         return;
     }

@@ -2,7 +2,6 @@
 
 #include "build_id.hpp"
 #include "base/json_line.hpp"
-#include "base/log.hpp"
 
 #ifdef _WIN32
 #include <share.h>
@@ -10,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <ctime>
 #include <fstream>
 #include <iterator>
@@ -29,8 +29,18 @@ constexpr auto kFlushEvery = std::chrono::seconds(1);
 // (a thread killed at process exit may hold it).
 constexpr auto kStopWait = std::chrono::milliseconds(200);
 
-// The log the debug log lines go to.
-std::atomic<EventLog*> g_sink_log{nullptr};
+// Drops every event: events() while no EventScope sets a sink.
+class NoSink final : public EventSink {
+   public:
+    [[nodiscard]] Event event(std::string_view) const override { return Event(); }
+    void write(Event&&) override {}
+    void write_file(const std::string&, std::span<const std::uint8_t>) override {}
+    void set_area(int) override {}
+    [[nodiscard]] int area() const override { return 0; }
+};
+
+NoSink g_no_sink;
+std::atomic<EventSink*> g_sink{nullptr};
 
 void put_number(std::string& out, double v) {
     char buf[32];
@@ -210,6 +220,18 @@ Event& Event::add(std::string_view k, std::int64_t v) {
     return *this;
 }
 
+Event& Event::add(std::string_view k, std::uint64_t v) {
+    key(k);
+    line_ += std::to_string(v);
+    return *this;
+}
+
+Event& Event::hex(std::string_view k, std::uint64_t v) {
+    char buf[24];
+    std::snprintf(buf, sizeof(buf), "0x%llx", static_cast<unsigned long long>(v));
+    return add(k, std::string_view(buf));
+}
+
 Event& Event::add(std::string_view k, double v) {
     key(k);
     put_number(line_, v);
@@ -278,6 +300,71 @@ std::string Event::finish() && {
     return std::move(line_);
 }
 
+EventSink& events() {
+    EventSink* sink = g_sink.load(std::memory_order_acquire);
+    return sink != nullptr ? *sink : g_no_sink;
+}
+
+EventScope::EventScope(EventSink& sink) {
+    EventSink* none = nullptr;
+    if (!g_sink.compare_exchange_strong(none, &sink, std::memory_order_acq_rel)) {
+        std::fputs("EventScope: another sink is set already\n", stderr);
+        std::abort();
+    }
+}
+
+EventScope::~EventScope() {
+    g_sink.store(nullptr, std::memory_order_release);
+}
+
+Event HeldEvents::event(std::string_view ev) const {
+    std::string head = "{\"ev\":";
+    json_string(head, ev);
+    return Event(std::move(head));
+}
+
+void HeldEvents::write(Event&& e) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (lines_.size() >= kMax) {
+        ++dropped_;
+        return;
+    }
+    lines_.push_back(std::move(e).finish());
+}
+
+void HeldEvents::write_file(const std::string& name, std::span<const std::uint8_t>) {
+    std::fprintf(stderr, "HeldEvents: side file %s before the event log runs\n", name.c_str());
+    std::abort();
+}
+
+void HeldEvents::release(EventSink& to) {
+    std::vector<std::string> lines;
+    std::uint64_t dropped = 0;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        lines.swap(lines_);
+        dropped = std::exchange(dropped_, 0);
+    }
+    // Each line is {"ev":"<kind>"[,<fields>]}, kinds plain names.
+    constexpr std::string_view kHead = "{\"ev\":\"";
+    for (const auto& line : lines) {
+        const auto kind_end = line.find('"', kHead.size());
+        const std::string_view kind(line.data() + kHead.size(), kind_end - kHead.size());
+        auto e = to.event(kind);
+        // Past the kind's closing quote and the comma, without the closing brace.
+        const auto from = kind_end + 2;
+        if (from < line.size()) {
+            e.splice(std::string_view(line).substr(from, line.size() - 1 - from));
+        }
+        to.write(std::move(e));
+    }
+    if (dropped > 0) {
+        auto e = to.event("dropped");
+        e.add("held", dropped);
+        to.write(std::move(e));
+    }
+}
+
 std::vector<std::string> files_over_cap(std::vector<LogFile> files, std::uint64_t cap,
                                         const std::vector<std::string>& keep) {
     std::uint64_t total = 0;
@@ -314,8 +401,6 @@ bool EventLog::start(std::filesystem::path dir, LogProcess process) {
     stopping_.store(false);
     open_session(process);
     thread_ = std::thread([this] { run(); });
-    g_sink_log.store(this, std::memory_order_release);
-    g_dbg_sink.store(&EventLog::sink, std::memory_order_release);
     return true;
 }
 
@@ -359,8 +444,6 @@ void EventLog::stop() {
     if (!thread_.joinable()) {
         return;
     }
-    g_dbg_sink.store(nullptr, std::memory_order_release);
-    g_sink_log.store(nullptr, std::memory_order_release);
     auto e = event("session");
     e.add("what", "stop");
     std::string line = std::move(e).finish();
@@ -425,13 +508,6 @@ std::string EventLog::path() const {
     return path_;
 }
 
-void EventLog::sink(const char* text) {
-    if (EventLog* log = g_sink_log.load(std::memory_order_acquire); log && log->on()) {
-        auto e = log->event("log");
-        e.add("text", text);
-        log->write(std::move(e));
-    }
-}
 
 void EventLog::open_segment() {
     const auto path = dir_ / segment_name(stem_, segment_++);

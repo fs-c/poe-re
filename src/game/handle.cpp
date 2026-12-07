@@ -1,6 +1,6 @@
 #include "game/handle.hpp"
 
-#include "base/log.hpp"
+#include "base/event_log.hpp"
 #include "game/offsets.hpp"
 #include "game/pattern.hpp"
 
@@ -50,26 +50,35 @@ bool learn_session_offsets(const Game& game, Learned& out) {
     const auto area =
         game.read<std::int32_t>(*hit + off::kUseFlaskSlotAreaDisp);
     if (!area || !plausible_session_disp(*area)) {
-        dbg("UseFlaskSlot area disp=%d rejected", area ? *area : -1);
+        auto e = events().event("scan");
+        e.add("what", "rejected").add("tag", "UseFlaskSlot area disp").add("disp", area ? *area : -1);
+        events().write(std::move(e));
         return false;
     }
 
     const auto local_pat = BytePattern::parse(off::kUseFlaskSlotLocalPlayerAob);
     std::uint8_t buf[off::kUseFlaskSlotScanBytes];
     if (!local_pat || !game.read(*hit, buf, sizeof(buf))) {
-        dbg("UseFlaskSlot body unreadable");
+        auto e = events().event("scan");
+        e.add("what", "rejected").add("tag", "UseFlaskSlot body unreadable");
+        events().write(std::move(e));
         return false;
     }
     const auto pos = local_pat->find_all(std::span<const std::uint8_t>(buf));
     if (pos.size() != 1) {
-        dbg("UseFlaskSlot local-player AOB hits=%zu", pos.size());
+        auto e = events().event("scan");
+        e.add("what", "not_unique").add("tag", "UseFlaskSlot local-player");
+        e.add("hits", std::uint64_t{pos.size()});
+        events().write(std::move(e));
         return false;
     }
     std::int32_t player = 0;
     std::memcpy(&player, buf + pos[0] + off::kUseFlaskSlotLocalPlayerDisp,
                 sizeof(player));
     if (!plausible_session_disp(player) || player == *area) {
-        dbg("UseFlaskSlot local-player disp=%d rejected", player);
+        auto e = events().event("scan");
+        e.add("what", "rejected").add("tag", "UseFlaskSlot local-player disp").add("disp", player);
+        events().write(std::move(e));
         return false;
     }
     out.session_area = static_cast<std::uint32_t>(*area);
@@ -112,25 +121,29 @@ bool learn_components(const Game& game) {
         }
         auto& key = learned.keys[static_cast<std::size_t>(*kind)];
         if (key != 0) {
-            dbg("GetComponent duplicate %s", name->c_str());
+            auto e = events().event("scan");
+            e.add("what", "component_twice").add("component", *name);
+            events().write(std::move(e));
             continue;
         }
         key = *name_va;
     }
     std::size_t keyed = 0;
+    std::vector<std::string> missing;
     for (std::size_t i = 0; i < kComponentNames.size(); ++i) {
         if (learned.keys[i] != 0) {
             ++keyed;
         } else {
-            dbg("component key missing %.*s",
-                static_cast<int>(kComponentNames[i].size()),
-                kComponentNames[i].data());
+            missing.emplace_back(kComponentNames[i]);
         }
     }
     const bool session = learn_session_offsets(game, learned);
-    dbg("component keys %zu/%zu thunks=%zu area=0x%X player=0x%X", keyed,
-        kComponentNames.size(), hits.size(), learned.session_area,
-        learned.session_local_player);
+    auto e = events().event("scan");
+    e.add("what", "components").add("keyed", std::uint64_t{keyed});
+    e.add("of", std::uint64_t{kComponentNames.size()}).add("missing", missing);
+    e.add("thunks", std::uint64_t{hits.size()}).hex("session_area", learned.session_area);
+    e.hex("session_player", learned.session_local_player);
+    events().write(std::move(e));
     // Every component is needed: a missing one would read as absent on
     // every entity.
     if (keyed != kComponentNames.size() || !session) {

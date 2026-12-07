@@ -1,7 +1,7 @@
 #include "sim/explore.hpp"
 #include "sim/beliefs.hpp"
 
-#include "base/log.hpp"
+#include "base/event_log.hpp"
 
 #include <algorithm>
 #include <climits>
@@ -11,6 +11,17 @@
 
 namespace poe::sim {
 namespace {
+
+// An "explore" event: `what` the Explorer did.
+Event explore_event(const char* what) {
+    auto e = events().event("explore");
+    e.add("what", what);
+    return e;
+}
+
+void write(Event&& e) {
+    events().write(std::move(e));
+}
 
 using Clock = std::chrono::steady_clock;
 
@@ -108,14 +119,16 @@ void Explorer::begin(std::optional<GridPoint> destination) {
     running_ = true;
     done_ = false;
     destination_ = destination;
+    auto e = explore_event("start");
     if (destination) {
         char buf[48];
         std::snprintf(buf, sizeof(buf), "going to %d,%d", destination->x, destination->y);
         replan_reason_ = buf;
+        e.add("to", *destination);
     } else {
         replan_reason_ = tour_id_ == 0 ? "started" : "restarted";
     }
-    dbg("explore: %s", replan_reason_.c_str());
+    write(std::move(e));
     tour_.reset();
     tour_wanted_.clear();
     followed_at_ = {};
@@ -127,12 +140,20 @@ void Explorer::begin(std::optional<GridPoint> destination) {
 
 void Explorer::stop() {
     cancel_job();
+    if (running_) {
+        end("stopped");
+    }
     running_ = false;
     destination_.reset();
     wiggle_until_ = {};
     drop_path();
     note_ = done_ ? "explored" : "stopped";
-    dbg("explore: stop requested (%s)", note_.c_str());
+}
+
+void Explorer::end(const char* why) {
+    auto e = explore_event("end");
+    e.add("why", why);
+    write(std::move(e));
 }
 
 void Explorer::drop_path() {
@@ -144,7 +165,9 @@ void Explorer::drop_path() {
 void Explorer::want_tour(const char* reason) {
     if (tour_wanted_.empty()) {
         tour_wanted_ = reason;
-        dbg("explore: tour to be planned again (%s)", reason);
+        auto e = explore_event("replan");
+        e.add("why", reason);
+        write(std::move(e));
     }
 }
 
@@ -168,7 +191,9 @@ void Explorer::track_walk(const std::shared_ptr<const WalkMap>& walk) {
     tour_.reset();
     stop_ = 0;
     replan_reason_ = "new area layout";
-    dbg("explore: %s", replan_reason_.c_str());
+    auto e = explore_event("replan");
+    e.add("why", replan_reason_);
+    write(std::move(e));
     coverage_.reset(walk->width, walk->height);
     skipped_.assign(static_cast<std::size_t>(coverage_.size()), 0);
 }
@@ -254,6 +279,7 @@ void Explorer::take_job() {
     if (!r.nav) {
         running_ = false;
         note_ = "walk grid has no floor";
+        end(note_.c_str());
         return;
     }
     nav_ = std::move(r.nav);
@@ -261,19 +287,21 @@ void Explorer::take_job() {
         if (!r.tour) {
             running_ = false;
             note_ = "no open floor near the player";
+            end(note_.c_str());
             return;
         }
         if (r.tour->stops.empty() && destination_) {
             running_ = false;
             destination_.reset();
             note_ = "no way there";
+            end(note_.c_str());
             return;
         }
         if (r.tour->stops.empty()) {
             done_ = true;
             running_ = false;
             note_ = "explored";
-            dbg("explore: explored");
+            end(note_.c_str());
             return;
         }
         tour_ = std::move(r.tour);
@@ -284,23 +312,34 @@ void Explorer::take_job() {
         drop_path();
         ++tour_id_;
         tour_reason_ = replan_reason_.empty() ? "replanned" : replan_reason_;
-        dbg("explore: tour %d (%s): %zu stops, first at %d,%d", tour_id_,
-            tour_reason_.c_str(), tour_->stops.size(),
-            tour_->stops.front().at.x, tour_->stops.front().at.y);
+        auto e = explore_event("tour");
+        e.add("id", tour_id_).add("why", tour_reason_);
+        e.add("stops", static_cast<std::int64_t>(tour_->stops.size()));
+        e.add("first", tour_->stops.front().at);
+        write(std::move(e));
     }
     if (!tour_ || stop_ >= tour_->stops.size()) {
         return;
     }
     if (r.path.empty()) {
-        dbg("explore: no way to stop %zu/%zu", stop_ + 1, tour_->stops.size());
+        auto e = explore_event("no_way");
+        add_stop(e);
+        write(std::move(e));
         leave_stop(StopState::Skipped);
         return;
     }
     path_ = std::move(r.path);
     path_i_ = 0;
-    dbg("explore: leg to stop %zu/%zu at %d,%d: %zu points", stop_ + 1,
-        tour_->stops.size(), tour_->stops[stop_].at.x, tour_->stops[stop_].at.y,
-        path_.size());
+    auto e = explore_event("leg");
+    add_stop(e);
+    e.add("points", static_cast<std::int64_t>(path_.size()));
+    write(std::move(e));
+}
+
+void Explorer::add_stop(Event& e) const {
+    e.add("stop", static_cast<std::int64_t>(stop_ + 1));
+    e.add("stops", static_cast<std::int64_t>(tour_->stops.size()));
+    e.add("at", tour_->stops[stop_].at);
 }
 
 bool Explorer::stop_done(const TourStop& stop) const {
@@ -324,9 +363,10 @@ void Explorer::leave_stop(StopState state) {
         }
     }
     stop_state_[stop_] = state;
-    dbg("explore: stop %zu/%zu %s%s", stop_ + 1, tour_->stops.size(),
-        state == StopState::Reached ? "reached" : "skipped",
-        unseen > 0 ? ", unseen cells given up" : "");
+    auto e = explore_event(state == StopState::Reached ? "reached" : "skipped");
+    add_stop(e);
+    e.add("unseen", unseen);
+    write(std::move(e));
     ++stop_;
     stuck_count_ = 0;
     drop_path();
@@ -334,8 +374,10 @@ void Explorer::leave_stop(StopState state) {
 
 void Explorer::on_stuck(GridPoint pos, Clock::time_point now) {
     ++stuck_count_;
-    dbg("explore: stuck %d/%d on stop %zu/%zu (%s)", stuck_count_, kStuckLimit,
-        stop_ + 1, tour_->stops.size(), note_.c_str());
+    auto e = explore_event("stuck");
+    add_stop(e);
+    e.add("n", stuck_count_).add("limit", kStuckLimit).add("why", note_);
+    write(std::move(e));
     // Whatever is in the way is towards the stop: try away from it first.
     wiggle_from_ = now;
     wiggle_until_ = now + kWiggleDirs * kWiggleStep;
@@ -385,10 +427,6 @@ void Explorer::update(const ActivitySnapshot& activity, const MoveModel& model,
     if (running_) {
         plan(pos, now);
     }
-    if (note_ != logged_note_) {
-        logged_note_ = note_;
-        dbg("explore: %s", note_.c_str());
-    }
 }
 
 void Explorer::plan(GridPoint pos, Clock::time_point now) {
@@ -414,7 +452,9 @@ void Explorer::plan(GridPoint pos, Clock::time_point now) {
     }
     while (stop_ < tour_->stops.size() && stop_done(tour_->stops[stop_])) {
         stop_state_[stop_] = StopState::Passed;
-        dbg("explore: stop %zu/%zu seen on the way", stop_ + 1, tour_->stops.size());
+        auto e = explore_event("passed");
+        add_stop(e);
+        write(std::move(e));
         ++stop_;
         stuck_count_ = 0;
         drop_path();
@@ -424,6 +464,7 @@ void Explorer::plan(GridPoint pos, Clock::time_point now) {
         running_ = false;
         destination_.reset();
         note_ = "could not get there";
+        end(note_.c_str());
         drop_path();
         return;
     }
@@ -431,7 +472,7 @@ void Explorer::plan(GridPoint pos, Clock::time_point now) {
         done_ = true;
         running_ = false;
         note_ = "explored";
-        dbg("explore: explored");
+        end(note_.c_str());
         drop_path();
         return;
     }
@@ -517,8 +558,9 @@ std::optional<GridPoint> Explorer::follow(GridPoint pos, int cap, bool carried,
         aim = rejoin(pos, cap, around);
         if (!aim) {
             note_ = "back to route";
-            dbg("explore: %d cells off the leg, no way back to it, planning it again",
-                static_cast<int>(std::sqrt(static_cast<double>(nearest_d))));
+            auto e = explore_event("off_leg");
+            e.add("cells", static_cast<int>(std::sqrt(static_cast<double>(nearest_d))));
+            write(std::move(e));
             drop_path();
             return std::nullopt;
         }

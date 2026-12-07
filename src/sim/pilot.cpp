@@ -1,6 +1,6 @@
 #include "sim/pilot.hpp"
 
-#include "base/log.hpp"
+#include "base/event_log.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -83,20 +83,11 @@ void Pilot::learn(bool on) {
     }
 }
 
-void Pilot::log_changes(const PilotSnapshot& s) {
-    if (s.mode != logged_mode_) {
-        logged_mode_ = s.mode;
-        dbg("pilot: %s%s%s (damage %.0f%%/s)", pilot_mode_name(s.mode),
-            s.note.empty() ? "" : " · ", s.note.c_str(), s.danger * 100.0f);
-    }
-}
-
 PilotSnapshot Pilot::tick(const AutoPlayConfig& cfg, const ActivitySnapshot& activity,
                           const SkillsSnapshot* skills, const LifeSnapshot* life,
                           const MoveSkills& move, Explorer& route, Controls& ctl,
                           Clock::time_point now, PilotHold hold) {
     PilotSnapshot s = decide(cfg, activity, skills, life, move, route, ctl, now, hold);
-    log_changes(s);
     s.range = static_cast<float>(cfg.range);
     s.travelling = mover_.travelling();
     s.move_estimates = mover_.estimates_note();
@@ -329,9 +320,11 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
         if (++m.stalls >= kMaxStalls) {
             m.gave_up = kGaveUpStalled;
         }
-        dbg("pilot: %s %s stalled at %d,%d (%d)%s", task_kind_name(task.key.kind),
-            task.label.c_str(), here.x, here.y, m.stalls,
-            m.gave_up == kGaveUpStalled ? ", given up" : "");
+        auto e = events().event("pilot");
+        e.add("what", "stalled").add("task", task_kind_name(task.key.kind));
+        e.add("id", task.key.id).add("label", task.label).add("at", here);
+        e.add("n", m.stalls).add("gave_up", m.gave_up == kGaveUpStalled);
+        events().write(std::move(e));
     }
     s.mode = in.mode;
     s.note = std::move(in.note);

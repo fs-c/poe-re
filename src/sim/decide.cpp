@@ -67,6 +67,12 @@ const char* gave_up_named(std::string_view text) {
     return nullptr;
 }
 
+Event interact_event(const char* what, const char* on, int id, GridPoint at) {
+    auto e = events().event("interact");
+    e.add("what", what).add("on", on).add("id", id).add("at", at);
+    return e;
+}
+
 bool count_try(Memo& m, Try t, int max_failures, int max_cut_short) {
     switch (t) {
         case Try::Took:

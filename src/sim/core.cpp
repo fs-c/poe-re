@@ -1,6 +1,5 @@
 #include "sim/core.hpp"
 
-#include "base/log.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -46,12 +45,11 @@ bool Core::enter(std::uintptr_t area, GridPoint pos) {
     area_ = area;
     reset();
     if (area != 0) {
-        log_.set_area(log_.area() + 1);
-        char addr[24];
-        std::snprintf(addr, sizeof(addr), "0x%llx", static_cast<unsigned long long>(area));
-        auto e = log_.event("area");
-        e.add("address", addr).add("player", pos);
-        log_.write(std::move(e));
+        EventSink& log = events();
+        log.set_area(log.area() + 1);
+        auto e = log.event("area");
+        e.hex("address", area).add("player", pos);
+        log.write(std::move(e));
     }
     return true;
 }
@@ -70,7 +68,7 @@ void Core::reset() {
 
 void Core::resume(const ActivitySnapshot& activity, Clock::time_point now) {
     const Resume& r = *resume_;
-    auto e = log_.event("resume");
+    auto e = events().event("resume");
     if (area_ != r.address) {
         e.add("dropped", "another area");
     } else if ((!activity.valid || !activity.walk) && now < *resume_by_) {
@@ -103,10 +101,8 @@ void Core::resume(const ActivitySnapshot& activity, Clock::time_point now) {
         if (!r.dropped.empty()) {
             e.add("dropped_kinds", r.dropped);
         }
-        dbg("resume: %zu positions, %zu cells given up, %zu memos, auto-play %s", r.seen.size(),
-            r.skipped.size(), r.memos.size(), r.running ? "on" : "off");
     }
-    log_.write(std::move(e));
+    events().write(std::move(e));
     resume_.reset();
 }
 
@@ -129,14 +125,18 @@ CoreTick Core::tick(const Config& cfg, Commands commands, TickInput in, Controls
 
     if (life != nullptr &&
         pauser_.tick(cfg.pause_at_low_health, cfg.pause_threshold, *life, in.paused)) {
-        dbg("pause: health at %.0f%%", life->ehp_unreserved_ratio() * 100.0f);
+        auto e = events().event("pause");
+        e.add("health", life->ehp_unreserved_ratio());
+        events().write(std::move(e));
         out.pause = true;
     }
     if (in.flasks) {
         for (const int slot : flasks_.tick(cfg, *in.flasks, life, in.activity.near_hostiles(), now,
                                            snap.flask_status)) {
-            dbg("flask: %d (%s) used", slot + 1,
-                in.flasks->slots[static_cast<std::size_t>(slot)].name.c_str());
+            auto e = events().event("use");
+            e.add("by", "flasks").add("slot", slot + 1);
+            e.add("name", in.flasks->slots[static_cast<std::size_t>(slot)].name);
+            events().write(std::move(e));
             rec.use_flask(slot);
         }
     }
@@ -146,8 +146,10 @@ CoreTick Core::tick(const Config& cfg, Commands commands, TickInput in, Controls
             const auto it =
                 std::find_if(skills->skills.begin(), skills->skills.end(),
                              [&](const SkillSnapshot& s) { return s.address == use.skill; });
-            dbg("skill: %s used",
-                it != skills->skills.end() ? it->name.c_str() : "detonate mines");
+            auto e = events().event("use");
+            e.add("by", "skills");
+            e.add("name", it != skills->skills.end() ? it->name : std::string("detonate mines"));
+            events().write(std::move(e));
             rec.use_skill(use);
         }
     }
@@ -183,28 +185,28 @@ CoreTick Core::tick(const Config& cfg, Commands commands, TickInput in, Controls
     if (!was_on && !auto_play_.on() && !told.toggle && !told.toggle_learning && !told.go_to) {
         frames_.pause();
     } else {
-        auto e = log_.event("frame");
+        auto e = events().event("frame");
         const auto written =
             frames_.write(e, FrameTick{cfg.auto_play, told, hold, in.activity, skills, life, now,
                                        rec.calls, auto_play_.on(), frame.pilot.mode});
         if (written.frame) {
             if (!written.walk_file.empty() && in.activity.walk) {
-                log_.write_file(written.walk_file, in.activity.walk->packed);
+                events().write_file(written.walk_file, in.activity.walk->packed);
             }
-            log_.write(std::move(e));
+            events().write(std::move(e));
         }
     }
     if (frame.went_to) {
-        auto e = log_.event("go_to");
+        auto e = events().event("go_to");
         e.add("pos", *frame.went_to);
-        log_.write(std::move(e));
+        events().write(std::move(e));
     }
     if (const auto cells = auto_play_.take_skipped(); !cells.empty()) {
-        log_skipped(log_, cells);
+        log_skipped(cells);
     }
-    memo_log_.tick(auto_play_.memory(), now, log_);
+    memo_log_.tick(auto_play_.memory(), now);
     for (const auto& r : auto_play_.take_move_records()) {
-        log_move(log_, r);
+        log_move(r);
     }
 
     snap.paused = in.paused;
@@ -219,7 +221,7 @@ CoreTick Core::tick(const Config& cfg, Commands commands, TickInput in, Controls
     snap.explore.manual_left_s = snap.paused || !auto_play_.on() ? 0.0f : manual_left_s;
     if (!resume_) {
         // Until then it would log the state before the resume.
-        observer_.tick(snap, now, log_);
+        observer_.tick(snap, now);
     }
     auto& t = snap.times;
     t.player = ms(started, automation_done);

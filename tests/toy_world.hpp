@@ -301,9 +301,11 @@ struct ToyRun {
     static constexpr std::uintptr_t kArea = 0x1000;
 
     ToyWorld& world;
-    // Where the run's events go: `log` when given, else `tape`.
+    // Where the run's events go (events(), while the run lives): `log` when
+    // given, else `tape`.
     ToyTape tape;
     EventSink& log;
+    EventScope scope;
     Config config;
     AutoPlayConfig& cfg = config.auto_play;
     Core core;

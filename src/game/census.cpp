@@ -106,7 +106,8 @@ void EntityCensus::resume(const std::vector<std::string>& lines) {
 }
 
 void EntityCensus::tick(const Game& game, std::uintptr_t area, GridPoint pos,
-                        std::chrono::steady_clock::time_point now, EventSink& log) {
+                        std::chrono::steady_clock::time_point now) {
+    EventSink& log = events();
     if (area != area_) {
         area_ = area;
         reset();
@@ -135,7 +136,7 @@ void EntityCensus::tick(const Game& game, std::uintptr_t area, GridPoint pos,
             address[s.id] = s.address;
         }
     }
-    apply(game, book_.pass(awake, full ? &sleep : nullptr), address, pos, log);
+    apply(game, book_.pass(awake, full ? &sleep : nullptr), address, pos);
 
     // The awake ones move and die.
     for (const auto& s : awake) {
@@ -162,7 +163,8 @@ void EntityCensus::tick(const Game& game, std::uintptr_t area, GridPoint pos,
 
 void EntityCensus::apply(const Game& game, const std::vector<CensusBook::Change>& changes,
                          const std::unordered_map<std::uint32_t, std::uintptr_t>& address,
-                         GridPoint pos, EventSink& log) {
+                         GridPoint pos) {
+    EventSink& log = events();
     for (const auto& c : changes) {
         const auto addr = address.find(c.id);
         if (c.what == CensusChange::Adopt) {

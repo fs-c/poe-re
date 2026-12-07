@@ -1,6 +1,6 @@
 #include "sim/combat.hpp"
 
-#include "base/log.hpp"
+#include "base/event_log.hpp"
 #include "sim/beliefs.hpp"
 
 #include <algorithm>
@@ -9,6 +9,13 @@
 
 namespace poe::sim {
 namespace {
+
+// A "combat" event: `what` the fight came to.
+Event combat_event(const char* what) {
+    auto e = events().event("combat");
+    e.add("what", what);
+    return e;
+}
 
 using Clock = std::chrono::steady_clock;
 
@@ -283,21 +290,25 @@ void Combat::take_stance(const AutoPlayConfig& cfg, Clock::time_point now) {
     const bool careful = now < careful_until_;
     if (careful != careful_) {
         careful_ = careful;
-        dbg("combat: %s, health %.0f%%, damage %.0f%%/s, crowd %.1f",
-            careful ? "careful" : "at ease", health_ * 100.0f, danger_ * 100.0f, crowd_);
+        auto e = combat_event(careful ? "careful" : "at_ease");
+        e.add("health", health_).add("damage", danger_).add("crowd", crowd_);
+        events().write(std::move(e));
     }
     const bool emptying = danger_ > 0.0f && health_ / danger_ < kFleeTte;
     const bool pinned = careful_ && crowd_ >= kCrowdPinned &&
                         enclosed_ >= (leaving_ ? kUnpinned : kPinned);
     if (!leaving_ && (health_ < cfg.flee_health || emptying || pinned)) {
         leaving_ = true;
-        dbg("combat: fleeing, health %.0f%%, damage %.0f%%/s, ways out blocked %.0f%%",
-            health_ * 100.0f, danger_ * 100.0f, enclosed_ * 100.0f);
+        auto e = combat_event("flee");
+        e.add("health", health_).add("damage", danger_).add("enclosed", enclosed_);
+        events().write(std::move(e));
     } else if (leaving_ && !emptying && !pinned &&
                ((health_ >= cfg.recover_health && danger_ < kCalm) ||
                 (now - hurt_at_ >= kFleeQuiet && health_ >= cfg.flee_health))) {
         leaving_ = false;
-        dbg("combat: done fleeing, health %.0f%%", health_ * 100.0f);
+        auto e = combat_event("flee_done");
+        e.add("health", health_);
+        events().write(std::move(e));
     }
 }
 
@@ -346,14 +357,18 @@ void Combat::track(const ActivitySnapshot& activity, EntityMemory& memory,
             if (took >= 0.2f && tooltip_dps_ > 0.0f) {
                 const float dealt = static_cast<float>(t.life_at_hit) / took;
                 dps_share_.add(dealt / tooltip_dps_);
-                dbg("combat: #%d killed, rarity %d life %d in %.1fs: %.0f/s, %.2f of the "
-                    "tooltip's %.0f (%zu samples)",
-                    it->first, t.rarity, t.life_at_hit, took, dealt, dps_share_.value(),
-                    tooltip_dps_, dps_share_.count());
+                auto e = combat_event("killed");
+                e.add("id", it->first).add("rarity", t.rarity).add("life", t.life_at_hit);
+                e.add("secs", took).add("dps", dealt).add("tooltip_dps", tooltip_dps_);
+                e.add("share", dps_share_.value());
+                e.add("samples", static_cast<std::int64_t>(dps_share_.count()));
+                events().write(std::move(e));
             }
         } else {
-            dbg("combat: #%d lost, rarity %d at %.0f cells, life %d/%d", it->first,
-                t.rarity, t.dist, t.life, t.life_max);
+            auto e = combat_event("lost");
+            e.add("id", it->first).add("rarity", t.rarity).add("d", t.dist);
+            e.add("life", t.life).add("life_max", t.life_max);
+            events().write(std::move(e));
         }
         it = tracks_.erase(it);
     }
@@ -559,9 +574,10 @@ bool Combat::propose(const World& w, EntityMemory& memory, std::vector<Task>& ou
         if (rule.worth > 0.0f && memo.first != Clock::time_point{} &&
             (elapsed > budget || (left >= 0.0f && elapsed + left > budget * 1.25f))) {
             memo.gave_up = kGaveUpBudget;
-            dbg("combat: #%d gave up: %.1fs since first hit, %.1fs more expected, "
-                "worth %.1f, life %d/%d",
-                id, elapsed, left, budget, t.life, t.life_max);
+            auto e = combat_event("gave_up");
+            e.add("id", id).add("secs", elapsed).add("more", left).add("worth", budget);
+            e.add("life", t.life).add("life_max", t.life_max);
+            events().write(std::move(e));
             if (!self_defence()) {
                 task.why_not = kGaveUpBudget;
             }
@@ -750,8 +766,10 @@ Intent Combat::attack(const World& w, const TaskKey& key, Track& t, EntityMemory
         t.life_at_hit = t.life;
         t.samples.assign(1, {w.now, t.life});
     }
-    dbg("combat: attack #%d with %s, rarity %d at %.0f cells, life %d/%d", key.id,
-        w.attack->name.c_str(), t.rarity, t.dist, t.life, t.life_max);
+    auto e = combat_event("attack");
+    e.add("id", key.id).add("skill", w.attack->name).add("rarity", t.rarity).add("d", t.dist);
+    e.add("life", t.life).add("life_max", t.life_max);
+    events().write(std::move(e));
     Intent in;
     in.mode = PilotMode::Attack;
     in.what = Intent::Do::Cast;

@@ -194,7 +194,8 @@ MemoLog::Seen MemoLog::seen(const Memo& m) {
             m.stalls};
 }
 
-void MemoLog::tick(const EntityMemory& memory, Clock::time_point now, EventSink& log) {
+void MemoLog::tick(const EntityMemory& memory, Clock::time_point now) {
+    EventSink& log = events();
     if (memory.all().empty()) {
         // Cleared with auto-play stopping, which the "autoplay" line says.
         logged_.clear();
@@ -235,7 +236,8 @@ void MemoLog::adopt(const EntityMemory& memory) {
     }
 }
 
-void log_skipped(EventSink& log, const std::vector<GridPoint>& cells) {
+void log_skipped(const std::vector<GridPoint>& cells) {
+    EventSink& log = events();
     auto e = log.event("skipped");
     e.add("v", kSkippedVersion).add("cells", cells);
     log.write(std::move(e));

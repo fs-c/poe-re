@@ -588,7 +588,7 @@ FrameReader ToyTape::reader() const {
 }
 
 ToyRun::ToyRun(ToyWorld& w, EventSink* to)
-    : world(w), log(to != nullptr ? *to : tape), core(log, Planning::NextTick) {
+    : world(w), log(to != nullptr ? *to : tape), scope(log), core(Planning::NextTick) {
     tape.world = &w;
     if (auto* given = dynamic_cast<ToyTape*>(to)) {
         given->world = &w;

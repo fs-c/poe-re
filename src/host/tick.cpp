@@ -1,6 +1,6 @@
 #include "parts.hpp"
 
-#include "base/log.hpp"
+#include "base/event_log.hpp"
 #include "game/offsets.hpp"
 #include "host/overlay.hpp"
 
@@ -8,6 +8,7 @@
 #include <format>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace poe::overlay {
 namespace {
@@ -73,20 +74,25 @@ int seh_keep(const EXCEPTION_POINTERS* ep, SehInfo& out) {
 }
 
 // "<what> raised <code> at <module>+<rva> (<access> <address>) from <callers>",
-// to the debug log; returned too.
+// returned; a "host" event too.
 std::string log_seh(const char* what, const SehInfo& seh) {
     std::string from;
+    std::vector<std::string> callers;
     for (const DWORD64 ret : seh.callers) {
         if (ret != 0) {
-            from += " " + code_name(reinterpret_cast<const void*>(ret));
+            callers.push_back(code_name(reinterpret_cast<const void*>(ret)));
+            from += " " + callers.back();
         }
     }
-    auto text = std::format("{} raised seh={:08X} at {} ({} 0x{:x}) from{}", what, seh.code,
-                            code_name(seh.at),
-                            seh.access == 1 ? "write" : seh.access == 8 ? "execute" : "read",
-                            static_cast<unsigned long long>(seh.data), from);
-    dbg("%s", text.c_str());
-    return text;
+    const char* access = seh.access == 1 ? "write" : seh.access == 8 ? "execute" : "read";
+    auto e = host_event("raised", false);
+    e.add("call", what).hex("code", static_cast<std::uint32_t>(seh.code));
+    e.add("at", code_name(seh.at)).add("access", access).hex("address", seh.data);
+    e.add("callers", callers);
+    events().write(std::move(e));
+    return std::format("{} raised seh={:08X} at {} ({} 0x{:x}) from{}", what, seh.code,
+                       code_name(seh.at), access, static_cast<unsigned long long>(seh.data),
+                       from);
 }
 
 // True when the tick raised.
@@ -127,7 +133,7 @@ void hk_area_tick(void* area, float dt) {
 }
 
 void scan_loop() {
-    dbg("scanner start");
+    events().write(host_event("scanner_start"));
     while (g_scan_run.load() && !g_unloading.load()) {
         if (!g_sim.ready()) {
             g_sim.scan();
@@ -136,7 +142,7 @@ void scan_loop() {
         }
         Sleep(g_sim.ready() ? 50 : 1000);
     }
-    dbg("scanner exit");
+    events().write(host_event("scanner_exit"));
 }
 
 }  // namespace
@@ -166,7 +172,9 @@ bool hook_area_tick(const poe::Game& game) {
         return true;
     }
     report(Status::Hooked);
-    dbg("Area_Tick hooked %p", target);
+    auto e = host_event("area_tick_hooked");
+    e.add("target", code_name(target));
+    events().write(std::move(e));
     return true;
 }
 

@@ -3,7 +3,7 @@
 #include "game/item.hpp"
 
 #include "game/buffs.hpp"
-#include "base/log.hpp"
+#include "base/event_log.hpp"
 #include "game/offsets.hpp"
 #include "game/std_map.hpp"
 
@@ -262,7 +262,9 @@ bool ActivityTracker::read_door(const Game& game, std::int32_t id, GridPoint at,
     if (!rect || !begin || !end || rect->x1 <= rect->x0 || rect->y1 <= rect->y0 ||
         rect->x1 - rect->x0 > kMaxDoorSize || rect->y1 - rect->y0 > kMaxDoorSize ||
         !plausible_ptr(*begin)) {
-        dbg("door #%d at %d,%d: rect or cells unreadable", id, at.x, at.y);
+        auto e = events().event("game");
+        e.add("what", "door_unreadable").add("id", id).add("at", at).add("why", "rect or cells");
+        events().write(std::move(e));
         return false;
     }
     Door door;
@@ -277,8 +279,10 @@ bool ActivityTracker::read_door(const Game& game, std::int32_t id, GridPoint at,
     const auto layer = static_cast<std::size_t>(door.row_bytes()) *
                        static_cast<std::size_t>(door.y1 - door.y0);
     if (*end < *begin || *end - *begin != 2 * layer) {
-        dbg("door #%d at %d,%d: %llu bytes of cells, expected %zu", id, at.x, at.y,
-            static_cast<unsigned long long>(*end - *begin), 2 * layer);
+        auto e = events().event("game");
+        e.add("what", "door_unreadable").add("id", id).add("at", at).add("why", "cell bytes");
+        e.add("bytes", std::uint64_t{*end - *begin}).add("expected", std::uint64_t{2 * layer});
+        events().write(std::move(e));
         return false;
     }
     auto cells = std::make_shared<std::vector<std::uint8_t>>(layer);
@@ -286,8 +290,6 @@ bool ActivityTracker::read_door(const Game& game, std::int32_t id, GridPoint at,
         return false;
     }
     door.passage = std::move(cells);
-    dbg("door #%d at %d,%d: %d,%d..%d,%d, %s", id, at.x, at.y, door.x0, door.y0,
-        door.x1, door.y1, door.closed ? "closed" : "open");
     doors_[id] = std::move(door);
     doors_found_ = true;
     return true;
@@ -314,9 +316,6 @@ const ActivityTracker::Kind* ActivityTracker::classify(const Game& game,
             it->second.path_read = true;
             if (const auto kind = classify_path(*path)) {
                 add_poi(*kind);
-                if (activatable(*kind)) {
-                    dbg("poi: #%d at %d,%d %ls", id, at.x, at.y, path->c_str());
-                }
             }
         }
     }
@@ -625,7 +624,6 @@ void ActivityTracker::remember(std::uintptr_t area, const std::vector<GroundItem
     }
     for (const auto& item : items) {
         items_.try_emplace(item.id, item);
-        logged_items_.insert(item.id);
     }
     for (const auto& poi : pois) {
         pois_.try_emplace(poi.id, poi);
@@ -642,17 +640,14 @@ void ActivityTracker::scan_and_log(const Game& game, const GameObjectHandle& pla
     }
     snap_.valid = scan(game, player, area, map_pass);
 
-    for (const auto& item : snap_.ground_items) {
-        if (logged_items_.insert(item.id).second) {
-            dbg("loot: %s %s at %d,%d id %d %s", kRarityNames[item.rarity],
-                item.name.c_str(), item.at.x, item.at.y, item.id, item.path.c_str());
-        }
-    }
     if (snap_.incomplete != logged_incomplete_) {
         logged_incomplete_ = snap_.incomplete;
-        dbg("activity: %s", snap_.incomplete.empty()
-                                ? "pass complete again"
-                                : ("incomplete pass: " + snap_.incomplete).c_str());
+        auto e = events().event("game");
+        e.add("what", "pass").add("complete", snap_.incomplete.empty());
+        if (!snap_.incomplete.empty()) {
+            e.add("missing", snap_.incomplete);
+        }
+        events().write(std::move(e));
     }
 }
 

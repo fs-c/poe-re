@@ -1,7 +1,7 @@
 #include "sim/mover.hpp"
 #include "sim/beliefs.hpp"
 
-#include "base/log.hpp"
+#include "base/event_log.hpp"
 
 #include <cmath>
 
@@ -72,8 +72,19 @@ void Mover::seed(const std::vector<MoveRecord>& records) {
         known_.learn(r, true);
         travel_skill_ = r.blink ? travel_skill_ : r.skill;
     }
-    dbg("move: learned from %zu records before: %s", records.size(),
-        known_.note(travel_skill_).c_str());
+    const auto& t = known_.travel(travel_skill_);
+    auto e = events().event("move");
+    e.add("what", "seeded").add("records", static_cast<std::int64_t>(records.size()));
+    e.add("use", t.use.value()).add("reach", t.reach.value()).add("share", t.share.value());
+    e.add("recover", t.recover.value());
+    events().write(std::move(e));
+}
+
+void Mover::drop_chain(const char* why) {
+    auto e = events().event("move");
+    e.add("what", "chain_dropped").add("why", why);
+    events().write(std::move(e));
+    chain_.reset();
 }
 
 GridPoint Mover::lands_at() const {
@@ -99,8 +110,7 @@ void Mover::interrupted(Clock::time_point now) {
     // A cast after it is not timed by the travel skill's recovery.
     landed_at_ = {};
     if (chain_) {
-        dbg("move chain trial dropped: another skill went out");
-        chain_.reset();
+        drop_chain("another skill went out");
     }
     if (!travel_) {
         close_record(rec_pos_, now);
@@ -140,9 +150,8 @@ void Mover::observe(GridPoint pos, const SkillsSnapshot& skills,
             if (travel_seen_ && !travel_blinked_ && move.travel != nullptr) {
                 travel_ended(*move.travel, now);
             } else if (chain_) {
-                dbg("move chain trial dropped: its first use %s",
-                    travel_seen_ ? "was cut short by a blink" : "did not go out");
-                chain_.reset();
+                drop_chain(travel_seen_ ? "first use cut short by a blink"
+                                        : "first use did not go out");
             }
         } else if (travel_live_) {
             if (pos != travel_pos_) {
@@ -195,9 +204,6 @@ void Mover::observe(GridPoint pos, const SkillsSnapshot& skills,
         }
         blink_last_ = pos;
         if (now - blink_at_ >= kBlinkLand) {
-            if (!blink_jumped_) {
-                dbg("move blink: no jump seen");
-            }
             blink_at_ = {};
             blink_rec_.out = blink_jumped_;
             blink_rec_.went = blink_jumped_ ? dist(blink_jump_to_, blink_jump_from_) : 0.0f;
@@ -233,13 +239,6 @@ void Mover::close_record(GridPoint pos, Clock::time_point now) {
     rec_.end = pos;
     trials_done_ += rec_.trial ? 1 : 0;
     known_.learn(rec_);
-    if (rec_.out) {
-        const auto& t = known_.travel(rec_.skill);
-        dbg("move travel took %.2fs, went %.0f of %.0f: use %.2f, reach %.0f, share %.2f, "
-            "recovery %.2f",
-            rec_.flight_s, rec_.went, dist(rec_.aim, rec_.takeoff), t.use.value(),
-            t.reach.value(), t.share.value(), t.recover.value());
-    }
     records_.push_back(rec_);
 }
 
@@ -283,8 +282,6 @@ void Mover::cast_travel(GridPoint pos, GridPoint aim, const MoveSkills& move,
     rec_pos_ = pos;
     still_since_ = now;
     trials_started_ += trial ? 1 : 0;
-    dbg("move travel from %d,%d to %d,%d%s", pos.x, pos.y, aim.x, aim.y,
-        trial ? " (trial)" : "");
 }
 
 void Mover::blink(GridPoint pos, GridPoint aim, const MoveSkills& move,
@@ -330,8 +327,7 @@ void Mover::chain_cast(GridPoint pos, GridPoint aim, const MoveSkills& move,
     if (chain_->from != Clock::time_point{}) {
         const auto due = chain_->from + secs(chain_->after_s);
         if (now >= due + kChainGrace) {
-            dbg("move chain trial dropped: its second cast did not go");
-            chain_.reset();
+            drop_chain("second cast did not go");
         } else if (now >= due && ready(move.travel, {}, now)) {
             const Chain c = *chain_;
             chain_.reset();
@@ -366,7 +362,6 @@ void Mover::go(GridPoint pos, GridPoint aim, const MoveSkills& move,
         }
         if (trial->blink) {
             blink(pos, at, move, ctl, now, true);
-            dbg("move blink from %d,%d to %d,%d (trial)", pos.x, pos.y, at.x, at.y);
         } else {
             cast_travel(pos, at, move, ctl, now, true);
         }
@@ -384,7 +379,6 @@ void Mover::go(GridPoint pos, GridPoint aim, const MoveSkills& move,
         ready(move.blink, next_blink_, now)) {
         blink(pos, aim, move, ctl, now);
         note_ = "blink";
-        dbg("move blink from %d,%d to %d,%d", pos.x, pos.y, aim.x, aim.y);
         return;
     }
     // Not before the last one's recovery is (about to be) over: a cast is held
@@ -414,9 +408,10 @@ void Mover::finish_travel(GridPoint pos, GridPoint aim, const MoveSkills& move,
     if (went >= ends_at - kTravelEndLead || stalled) {
         if (!travel_ending_) {
             travel_ending_ = true;
-            dbg("move travel ending went %.0f of %.0f%s, blink %s", went, ends_at,
-                stalled ? " (stopped)" : "",
-                ready(move.blink, next_blink_, now) ? "ready" : "not ready");
+            auto e = events().event("move");
+            e.add("what", "travel_ending").add("went", went).add("of", ends_at);
+            e.add("stalled", stalled).add("blink_ready", ready(move.blink, next_blink_, now));
+            events().write(std::move(e));
         }
         const MoveModel m = model(move);
         if (opts.blink && m.blink.usable && dist(aim, pos) >= m.blink.min_use &&
@@ -424,7 +419,6 @@ void Mover::finish_travel(GridPoint pos, GridPoint aim, const MoveSkills& move,
             blink(pos, aim, move, ctl, now);
             travel_blinked_ = true;
             note_ = "travel skill into blink";
-            dbg("move blink out of travel at %d,%d to %d,%d", pos.x, pos.y, aim.x, aim.y);
             return;
         }
     }

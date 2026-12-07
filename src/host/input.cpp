@@ -1,6 +1,6 @@
 #include "parts.hpp"
 
-#include "base/log.hpp"
+#include "base/event_log.hpp"
 
 #include "imgui.h"
 #include "imgui_impl_win32.h"
@@ -295,13 +295,17 @@ bool input_subclass(HWND hwnd) {
     const auto prev =
         SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&overlay_wndproc));
     if (prev == 0) {
-        dbg("GWLP_WNDPROC failed (%lu): no input would reach the overlay", GetLastError());
+        auto e = host_event("subclass", false);
+        e.add("error", static_cast<std::uint32_t>(GetLastError()));
+        events().write(std::move(e));
         return false;
     }
     orig_wndproc = reinterpret_cast<WNDPROC>(prev);
     g_window = hwnd;
-    dbg("subclass hwnd=%p ours=%p prev=%p", static_cast<void*>(hwnd),
-        reinterpret_cast<void*>(&overlay_wndproc), reinterpret_cast<void*>(orig_wndproc));
+    auto e = host_event("subclass");
+    e.hex("hwnd", reinterpret_cast<std::uintptr_t>(hwnd));
+    e.add("prev", code_name(reinterpret_cast<const void*>(orig_wndproc)));
+    events().write(std::move(e));
     return true;
 }
 
@@ -317,7 +321,9 @@ bool input_unsubclass() {
     if (GetWindowLongPtrW(hwnd, GWLP_WNDPROC) != ours) {
         // Another procedure went in after ours and calls it: taking ours out
         // would take that one out too, and leaving it means this DLL stays.
-        dbg("the game window's procedure is no longer ours: the overlay stays loaded");
+        auto e = host_event("unsubclass", false);
+        e.add("why", "the window's procedure is no longer ours");
+        events().write(std::move(e));
         return false;
     }
     SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(orig_wndproc));
@@ -327,7 +333,9 @@ bool input_unsubclass() {
 void request_pause() {
     const HWND hwnd = g_hwnd.load();
     if (hwnd == nullptr) {
-        dbg("pause skipped (no hwnd)");
+        auto e = host_event("pause", false);
+        e.add("why", "no window");
+        events().write(std::move(e));
         return;
     }
     PostMessageW(hwnd, kOpenPauseMsg, 0, 0);

@@ -1,6 +1,6 @@
 #include "ui/ui.hpp"
 
-#include "base/log.hpp"
+#include "base/event_log.hpp"
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -341,7 +341,9 @@ void install_settings(sim::Sim& sim, View& view) {
     handler.ApplyAllFn = &apply_all;
     handler.WriteAllFn = &write_all;
     ImGui::AddSettingsHandler(&handler);
-    dbg("settings %s", path.empty() ? "not saved (no path)" : path.c_str());
+    auto e = events().event("host");
+    e.add("what", "settings").add("ok", !path.empty()).add("path", path);
+    events().write(std::move(e));
 }
 
 void save_settings_when_changed() {

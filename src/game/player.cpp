@@ -1,7 +1,7 @@
 #include "game/player.hpp"
 #include "game/life.hpp"
 
-#include "base/log.hpp"
+#include "base/event_log.hpp"
 #include "game/offsets.hpp"
 
 #include <chrono>
@@ -32,7 +32,9 @@ std::uintptr_t escape_vtable_from_ctor(const Game& game) {
         *hit + off::kEscapeMenuCtorVtableLea, off::kRipRelCmpDisp,
         off::kRipRelCmpLen);
     if (!vt || !game.pointer_in_image(*vt)) {
-        dbg("EscapeMenu vtable rejected");
+        auto e = events().event("scan");
+        e.add("what", "rejected").add("tag", "EscapeMenu vtable");
+        events().write(std::move(e));
         return 0;
     }
     return *vt;
@@ -156,15 +158,14 @@ bool LocalPlayerLocator::scan(const Game& game) {
     const bool components = learn_components(game);
     const bool ok = session_holder_global_ != 0 && the_game_global_ != 0 &&
                     escape_vtable_ != 0 && components;
-    dbg("player globals session=%p the_game=%p escape_vt=%p components=%d "
-        "ok=%d %lldms",
-        reinterpret_cast<void*>(session_holder_global_),
-        reinterpret_cast<void*>(the_game_global_),
-        reinterpret_cast<void*>(escape_vtable_), components ? 1 : 0, ok ? 1 : 0,
-        static_cast<long long>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now() - t0)
-                .count()));
+    auto e = events().event("scan");
+    e.add("what", "player").add("ok", ok).hex("session", session_holder_global_);
+    e.hex("the_game", the_game_global_).hex("escape_vtable", escape_vtable_);
+    e.add("components", components);
+    e.add("ms", static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                              std::chrono::steady_clock::now() - t0)
+                                              .count()));
+    events().write(std::move(e));
     ready_.store(ok, std::memory_order_release);
     return ok;
 }

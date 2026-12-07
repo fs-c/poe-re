@@ -1,12 +1,12 @@
 - save info about areas for future use
 - some kind of menu automation for automated farming etc
-- are settings saved?
+- are settings saved? (the `host` event `what:"settings"` says where they go, `ok` false when nowhere)
 - improve feedback loops for agents (partially in progress: toy_world)
     - toy_world for auto-play development: validated against the game by `tools/deploy.sh beliefs` (first report from a real session still owed)
 - run the beliefs check, see if anything useful comes of it, but then we have to slim this part down again, too much machinery
-- consider getting rid of dbg logs & moving everything into events
+- events (dbg logs are gone, everything is an event)
     - maybe add a nice way to get a human-readable stream of events
-    - possible to consolidate some events?
+    - possible to consolidate some events? (loot, doors and POIs are one `interact` kind now; `interact` and `memo` still overlap)
 - leftover review findings (unverified)
     - The map and the world overlay each draw the same auto-play marks with their own code (range, aim, focus, tracks, path, grid)
     - The census and activity tracker each walk the entity lists

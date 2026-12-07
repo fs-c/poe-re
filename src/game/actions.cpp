@@ -2,7 +2,7 @@
 #include "game/player.hpp"
 #include "game/handle.hpp"
 
-#include "base/log.hpp"
+#include "base/event_log.hpp"
 #include "game/offsets.hpp"
 #include "host/crash.hpp"
 
@@ -49,7 +49,9 @@ bool guarded(const char* what, Fn&& fn) {
     if (ok) {
         return true;
     }
-    dbg("%s raised %08lX", what, code);
+    auto e = events().event("game");
+    e.add("what", "call_raised").add("call", what).hex("code", code);
+    events().write(std::move(e));
     return false;
 }
 
@@ -164,22 +166,29 @@ bool Actions::resolve() {
     const bool ok = f.use_flask != nullptr && f.pop_state != nullptr &&
                     f.queue_skill != nullptr && f.hover_set_entity != nullptr &&
                     f.use_at_target != nullptr;
-    char note[128];
-    std::snprintf(note, sizeof(note), "%s%s%s%s%s%s", ok ? "resolved" : "missing",
-                  f.use_flask ? "" : " UseFlaskSlot",
-                  f.pop_state ? "" : " PopGameState",
-                  f.queue_skill ? "" : " QueueSkill",
-                  f.hover_set_entity ? "" : " Hover_SetEntity",
-                  f.use_at_target ? "" : " UseSkillAtTarget");
-    dbg("actions %s (%lldms)", note,
-        static_cast<long long>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now() - t0)
-                .count()));
+    // The panel's note: "resolved", or "missing" and those not found.
+    std::string note = ok ? "resolved" : "missing";
+    std::vector<std::string> missing;
+    for (const auto& [fn, name] : {std::pair{f.use_flask != nullptr, "UseFlaskSlot"},
+                                   std::pair{f.pop_state != nullptr, "PopGameState"},
+                                   std::pair{f.queue_skill != nullptr, "QueueSkill"},
+                                   std::pair{f.hover_set_entity != nullptr, "Hover_SetEntity"},
+                                   std::pair{f.use_at_target != nullptr, "UseSkillAtTarget"}}) {
+        if (!fn) {
+            missing.emplace_back(name);
+            note += std::string(" ") + name;
+        }
+    }
+    auto e = events().event("scan");
+    e.add("what", "actions").add("ok", ok).add("missing", missing);
+    e.add("ms", static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                              std::chrono::steady_clock::now() - t0)
+                                              .count()));
+    events().write(std::move(e));
     std::lock_guard<std::mutex> lock(mu_);
     fns_ = f;
     ready_ = ok;
-    note_ = note;
+    note_ = std::move(note);
     return ok;
 }
 

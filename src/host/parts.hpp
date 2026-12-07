@@ -74,8 +74,10 @@ extern std::atomic<HWND> g_hwnd;
 // "<module>+0x<rva>" for a code address; the file name of a path.
 std::string code_name(const void* p);
 const char* file_base(const char* path);
-// "<tag> <address> <module>", to the debug log.
-void dbg_mod(const char* tag, const void* p);
+// A "host" event: `what` the host did (loading, hooks, the window, the
+// renderer), `ok` false when it failed; the caller adds the rest, and writes
+// it to events().
+[[nodiscard]] poe::Event host_event(const char* what, bool ok = true);
 
 // ---- hooks.cpp -------------------------------------------------------------
 

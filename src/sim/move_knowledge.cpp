@@ -1,7 +1,7 @@
 #include "sim/move_knowledge.hpp"
 #include "sim/beliefs.hpp"
 
-#include "base/log.hpp"
+#include "base/event_log.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -24,8 +24,10 @@ constexpr float kChainedAfterBlink = belief::kChainedAfterBlink;
 void sample(Estimate& e, float v, const char* what, bool quiet) {
     const float was = e.value();
     if (!e.add(v) && !quiet) {
-        dbg("move %s %.3f, expected %.3f: now %.3f (%zu samples)", what, v, was, e.value(),
-            e.count());
+        auto ev = events().event("move");
+        ev.add("what", "outlier").add("estimate", what).add("value", v).add("expected", was);
+        ev.add("now", e.value()).add("samples", static_cast<std::int64_t>(e.count()));
+        events().write(std::move(ev));
     }
 }
 
@@ -95,12 +97,16 @@ void MoveKnowledge::learn(const MoveRecord& r, bool quiet) {
     if (r.out && aimed > aim_ok_) {
         aim_ok_ = aimed;
         if (!quiet) {
-            dbg("move aim %.0f went out", aim_ok_);
+            auto e = events().event("move");
+            e.add("what", "aim_ok").add("aimed", aim_ok_);
+            events().write(std::move(e));
         }
     } else if (!r.out && aimed > aim_ok_ && aimed < aim_bad_) {
         aim_bad_ = aimed;
         if (!quiet) {
-            dbg("move aim %.0f dropped: aims go at most %.0f", aim_bad_, aim_ok_);
+            auto e = events().event("move");
+            e.add("what", "aim_dropped").add("aimed", aim_bad_).add("ok", aim_ok_);
+            events().write(std::move(e));
         }
     }
     if (!r.out) {

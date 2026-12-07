@@ -19,6 +19,23 @@ area (its number in the session), ev (the kind), every other field as a column
 [x, y] lists of location cells: pos[1], pos[2]. Ids from 3221225472 (0xC0000000)
 up are the client's own entities.
 
+Kinds, and where each is written (its fields described there):
+    session reload dropped                  the log itself (src/base/event_log.cpp)
+    area frame go_to resume use pause       the tick (src/sim/core.cpp)
+    player vitals action buff flask item poi door walk autoplay decision input ui
+    travel blink                            what the game shows (src/sim/observer.cpp)
+    memo skipped                            auto-play's memory, for a reload (src/sim/resume.cpp)
+    entity died                             the census (src/game/census.cpp)
+    explore combat interact move learn pilot
+                                            what auto-play's parts did, `what` saying what
+                                            (src/sim/{explore,combat,decide,mover,
+                                            move_knowledge,trainer,pilot}.cpp)
+    host scan game perf                     the overlay: loading, hooks and drawing (`ok`
+                                            false for a failure), finding the game's code,
+                                            reading it, slow ticks and draws (src/host,
+                                            src/game, src/app)
+Lines of the kind `log` (free text) are from builds before these.
+
 A session is one game process: an overlay loaded again (a reload) goes on with
 it, `t` and `area` included, after a `reload` line; `resume` says what it put
 back. The `build` (commit, branch) of the 'session' start line and of each

@@ -1,6 +1,6 @@
 #include "parts.hpp"
 
-#include "base/log.hpp"
+#include "base/event_log.hpp"
 #include "host/overlay.hpp"
 
 #include <d3d12.h>
@@ -142,7 +142,9 @@ void draw_frame(IDXGISwapChain* swap) {
             static IDXGISwapChain* logged = nullptr;
             if (logged != swap) {
                 logged = swap;
-                dbg("swapchain %p presents to no window: not drawn on", static_cast<void*>(swap));
+                auto e = host_event("no_window", false);
+                e.hex("swapchain", reinterpret_cast<std::uintptr_t>(swap));
+                events().write(std::move(e));
             }
             return;
         }
@@ -227,7 +229,9 @@ void draw_frame_timed(IDXGISwapChain* swap) {
                         static_cast<double>(freq.QuadPart);
     if (took >= kSlowDrawMs && to.QuadPart - logged_at.QuadPart >= freq.QuadPart) {
         logged_at = to;
-        dbg("perf: overlay draw %.1f ms", took);
+        auto e = events().event("perf");
+        e.add("what", "draw").add("ms", took);
+        events().write(std::move(e));
     }
 }
 
@@ -277,7 +281,9 @@ void draw_overlay(IDXGISwapChain* swap, UINT flags) {
     crash_probe_leave();
     imgui_lock_leave();
     if (raised) {
-        dbg("overlay raised 0x%08lX", code);
+        auto e = host_event("draw_raised", false);
+        e.hex("code", static_cast<std::uint32_t>(code));
+        events().write(std::move(e));
         release_drawn_buffers();
     }
     g_drawing.store(false);
@@ -337,7 +343,9 @@ HRESULT resize_seh(const char* name, Call& call) {
     __try {
         return call();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        dbg("%s raised 0x%08lX", name, GetExceptionCode());
+        auto e = host_event("resize_raised", false);
+        e.add("call", name).hex("code", static_cast<std::uint32_t>(GetExceptionCode()));
+        events().write(std::move(e));
         return E_FAIL;
     }
 }
@@ -350,7 +358,9 @@ HRESULT run_resize(const char* name, Call&& call) {
         GameCallScope game;
         return call();
     }
-    dbg("%s", name);
+    auto e = host_event("resize");
+    e.add("call", name);
+    events().write(std::move(e));
     EnterCriticalSection(&g_gpu_cs);
     release_drawn_buffers();
     crash_probe_enter();
@@ -413,7 +423,9 @@ void present_prepare() {
 bool hook_present_dummies() {
     HWND dummy = make_dummy_hwnd();
     if (dummy == nullptr) {
-        dbg("dummy hwnd failed");
+        auto e = host_event("present_hook", false);
+        e.add("why", "dummy window");
+        events().write(std::move(e));
         return false;
     }
     hook_d3d11_dummy(dummy);
@@ -421,7 +433,9 @@ bool hook_present_dummies() {
     DestroyWindow(dummy);
     UnregisterClassW(kDummyClass, GetModuleHandleW(nullptr));
     if (!claimed(reinterpret_cast<void**>(&orig_present[0]))) {
-        dbg("no Present to hook");
+        auto e = host_event("present_hook", false);
+        e.add("why", "no Present");
+        events().write(std::move(e));
         return false;
     }
     return true;

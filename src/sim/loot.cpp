@@ -1,6 +1,5 @@
 #include "sim/loot.hpp"
 
-#include "base/log.hpp"
 #include "sim/beliefs.hpp"
 
 #include <algorithm>
@@ -105,20 +104,28 @@ void Looter::judge(const std::vector<GroundItem>& ground, EntityMemory& memory,
         const float away = dist(p.end, p.item.at);
         if (redropped || (still && away <= kReach && !p.preempted)) {
             ++looting.failures;
-            dbg("loot: %s not picked up (%s), %d in a row", p.item.name.c_str(),
-                redropped ? "dropped again, inventory full?" : "still there", looting.failures);
+            auto e = interact_event("missed", "item", p.item.id, p.item.at);
+            e.add("name", p.item.name).add("why", redropped ? "dropped again" : "still there");
+            e.add("streak", looting.failures);
+            events().write(std::move(e));
             if (looting.failures >= kMaxFailures) {
+                // Until auto-play is started again.
                 looting.gave_up = kGaveUpPickups;
-                dbg("loot: stopped, restart auto-play to loot again");
+                auto g = interact_event("gave_up_kind", "item", p.item.id, p.item.at);
+                g.add("streak", looting.failures);
+                events().write(std::move(g));
             }
         } else if (still) {
             Memo& m = memory[loot_key(p.item)];
             count_try(m, Try::CutShort, kMaxFailures, kMaxCutShort);
-            dbg("loot: %s walk cut short %.0f cells away, try %d", p.item.name.c_str(), away,
-                m.cut_short);
+            auto e = interact_event("cut_short", "item", p.item.id, p.item.at);
+            e.add("name", p.item.name).add("away", away).add("n", m.cut_short);
+            events().write(std::move(e));
         } else {
             looting.failures = 0;
-            dbg("loot: picked up %s", p.item.name.c_str());
+            auto e = interact_event("took", "item", p.item.id, p.item.at);
+            e.add("name", p.item.name);
+            events().write(std::move(e));
         }
         settling_.erase(settling_.begin() + static_cast<std::ptrdiff_t>(i));
     }
@@ -238,8 +245,9 @@ Intent Looter::run(const World& w, const Task& task, EntityMemory& memory) {
     if (m.first == Clock::time_point{}) {
         m.first = w.now;
     }
-    dbg("loot: picking up %s %s at %.0f cells", kRarityNames[it->rarity], it->name.c_str(),
-        dist(w.pos, it->at));
+    auto e = interact_event("try", "item", it->id, it->at);
+    e.add("name", it->name).add("rarity", kRarityNames[it->rarity]).add("d", dist(w.pos, it->at));
+    events().write(std::move(e));
     walking_ = std::move(p);
     in.what = Intent::Do::Interact;
     in.entity = it->id;

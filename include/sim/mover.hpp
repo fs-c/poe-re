@@ -109,6 +109,8 @@ class Mover {
                        MoveOptions opts, const SkillsSnapshot& skills,
                        Controls& ctl,
                        std::chrono::steady_clock::time_point now);
+    // The chain trial is given up, for `why` (a "move" event).
+    void drop_chain(const char* why);
     // A chain trial's second cast, when due.
     void chain_cast(GridPoint pos, GridPoint aim, const MoveSkills& move,
                     const SkillsSnapshot& skills, Controls& ctl,

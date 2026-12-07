@@ -1,5 +1,4 @@
 #include "build_id.hpp"
-#include "base/log.hpp"
 #include "host/crash.hpp"
 #include "host/overlay.hpp"
 
@@ -46,7 +45,6 @@ bool failed_on_fault(int result, DWORD code, const char* step) {
     }
     char note[96];
     std::snprintf(note, sizeof(note), "%s raised 0x%08lX", step, code);
-    poe::dbg("%s", note);
     poe::overlay::report(poe::overlay::Status::Failed, note);
     return true;
 }
@@ -55,7 +53,6 @@ DWORD WINAPI boot(LPVOID) {
     const ULONGLONG until = GetTickCount64() + poe::overlay::kPrepareMs;
     while (GetTickCount64() < until) {
         if (g_boot_stop.load()) {
-            poe::dbg("overlay prepare stopped (unload)");
             return 1;
         }
         DWORD code = 0;
@@ -68,7 +65,6 @@ DWORD WINAPI boot(LPVOID) {
         }
         Sleep(kPrepareRetryMs);
     }
-    poe::dbg("overlay prepare gave up");
     poe::overlay::report(poe::overlay::Status::Failed, "overlay prepare gave up");
     return 1;
 }
@@ -122,7 +118,6 @@ extern "C" __declspec(dllexport) DWORD WINAPI poe_inproc_unload(LPVOID) {
     g_boot_stop.store(true);
     if (g_boot != nullptr) {
         if (WaitForSingleObject(g_boot, kBootWaitMs) != WAIT_OBJECT_0) {
-            poe::dbg("unload: the overlay is still preparing");
             poe::overlay::report(poe::overlay::Status::Failed,
                                  "unload: the overlay is still preparing: the DLL stays loaded");
             return 1;

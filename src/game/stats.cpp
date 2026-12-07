@@ -1,6 +1,6 @@
 #include "game/stats.hpp"
 
-#include "base/log.hpp"
+#include "base/event_log.hpp"
 #include "game/offsets.hpp"
 
 #include <algorithm>
@@ -69,7 +69,10 @@ bool StatIds::resolve(const Game& game) {
                                 : std::nullopt;
     if (!rows || !rows_end || *rows_end <= *rows ||
         (*rows_end - *rows) % off::kStatsDatRowSize != 0) {
-        dbg("stats: Data/Stats.dat not found (file %p)", reinterpret_cast<void*>(file));
+        auto e = events().event("scan");
+        e.add("what", "stats").add("ok", false).add("why", "Data/Stats.dat not found");
+        e.hex("file", file);
+        events().write(std::move(e));
         return false;
     }
     const auto count = (*rows_end - *rows) / off::kStatsDatRowSize;
@@ -90,16 +93,19 @@ bool StatIds::resolve(const Game& game) {
     }
     for (std::size_t i = 0; i < kStatCount; ++i) {
         if (ids[i] == 0) {
-            dbg("stats: %.*s not in Data/Stats.dat (%zu rows)",
-                static_cast<int>(kStatIds[i].size()), kStatIds[i].data(),
-                static_cast<std::size_t>(count));
+            auto e = events().event("scan");
+            e.add("what", "stats").add("ok", false).add("why", "a stat not in Data/Stats.dat");
+            e.add("stat", kStatIds[i]).add("rows", std::uint64_t{count});
+            events().write(std::move(e));
             return false;
         }
     }
     ids_ = ids;
     ready_ = true;
-    dbg("stats: %zu ids from Data/Stats.dat (%zu rows)", kStatCount,
-        static_cast<std::size_t>(count));
+    auto e = events().event("scan");
+    e.add("what", "stats").add("ok", true).add("ids", std::uint64_t{kStatCount});
+    e.add("rows", std::uint64_t{count});
+    events().write(std::move(e));
     return true;
 }
 

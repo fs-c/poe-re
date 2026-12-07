@@ -15,6 +15,10 @@
 #include <utility>
 #include <vector>
 
+namespace poe {
+class Event;
+}
+
 namespace poe::sim {
 
 enum class CoverState : std::uint8_t {
@@ -193,14 +197,16 @@ class Explorer {
                                     std::chrono::steady_clock::time_point now);
     // Leave the current stop for good with `state` and go on to the next.
     void leave_stop(StopState state);
+    // An "explore" event: it ended, for `why`.
+    void end(const char* why);
+    // The current stop's fields: its number (from 1), of how many, where.
+    void add_stop(Event& e) const;
 
     const Planning planning_;
     bool running_ = false;
     bool done_ = false;
     std::optional<GridPoint> destination_;
     std::string note_;
-    // Last note written to the debug log, which gets each change.
-    std::string logged_note_;
     MoveModel model_;
 
     std::shared_ptr<const WalkMap> walk_;

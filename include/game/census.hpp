@@ -32,7 +32,7 @@ class EntityCensus {
     // Area_Tick, after Core::enter (which logs the area). `pos` is the
     // player's cell.
     void tick(const Game& game, std::uintptr_t area, GridPoint pos,
-              std::chrono::steady_clock::time_point now, EventSink& log);
+              std::chrono::steady_clock::time_point now);
 
    private:
     struct Info {
@@ -44,7 +44,7 @@ class EntityCensus {
 
     void apply(const Game& game, const std::vector<CensusBook::Change>& changes,
                const std::unordered_map<std::uint32_t, std::uintptr_t>& address,
-               GridPoint pos, EventSink& log);
+               GridPoint pos);
 
     std::uintptr_t area_ = 0;
     CensusBook book_;

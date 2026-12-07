@@ -80,8 +80,7 @@ struct Resume {
 // Writes a "memo" event for each memo that changed since the last tick.
 class MemoLog {
    public:
-    void tick(const EntityMemory& memory, std::chrono::steady_clock::time_point now,
-              EventSink& log);
+    void tick(const EntityMemory& memory, std::chrono::steady_clock::time_point now);
     // `memory` as it is now counts as logged (put back from the log).
     void adopt(const EntityMemory& memory);
 
@@ -102,6 +101,6 @@ class MemoLog {
 };
 
 // A "skipped" event, for cells the route gave up.
-void log_skipped(EventSink& log, const std::vector<GridPoint>& cells);
+void log_skipped(const std::vector<GridPoint>& cells);
 
 }  // namespace poe::sim

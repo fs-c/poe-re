@@ -227,16 +227,6 @@ void report(EXCEPTION_POINTERS* info) {
             write_dump(dmp_path, info);
         }
     }
-
-    char note[MAX_PATH * 2];
-    if (txt_path[0] != L'\0') {
-        std::snprintf(note, sizeof(note),
-                      "[poe-re] crash 0x%08lX wrote %ls\n", code, txt_path);
-    } else {
-        std::snprintf(note, sizeof(note), "[poe-re] crash 0x%08lX (no file)\n",
-                      code);
-    }
-    OutputDebugStringA(note);
 }
 
 LONG CALLBACK on_vectored(EXCEPTION_POINTERS* info) {
@@ -254,12 +244,6 @@ LONG WINAPI on_unhandled(EXCEPTION_POINTERS* info) {
         return g_prev_uef(info);
     }
     return EXCEPTION_CONTINUE_SEARCH;
-}
-
-void debug_line(const char* text) {
-    char line[256];
-    std::snprintf(line, sizeof(line), "[poe-re] %s\n", text);
-    OutputDebugStringA(line);
 }
 
 }  // namespace
@@ -298,22 +282,20 @@ void crash_filter_install() {
     g_filter_in = true;
 }
 
-bool crash_filter_uninstall() {
+void crash_filter_uninstall() {
     if (!g_filter_in) {
-        return true;
+        return;
     }
     g_filter_in = false;
     const LPTOP_LEVEL_EXCEPTION_FILTER head = SetUnhandledExceptionFilter(g_prev_uef);
     if (head == &on_unhandled) {
         g_prev_uef = nullptr;
-        return true;
+        return;
     }
     // Another filter went in after ours, and passes faults on to it: put it
-    // back. Ours stays in its chain, called once this DLL is gone.
+    // back. Ours stays in its chain, called once this DLL is gone (only as the
+    // game goes down with a fault).
     SetUnhandledExceptionFilter(head);
-    debug_line("another unhandled-exception filter went in after ours: it is left in place, "
-               "and calls into this DLL once it is unloaded");
-    return false;
 }
 
 void crash_uninstall() {

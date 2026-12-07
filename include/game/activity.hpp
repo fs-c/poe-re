@@ -50,7 +50,8 @@ class ActivityTracker {
     // False when the lists cannot be read at all.
     bool scan(const Game& game, const GameObjectHandle& player,
               std::uintptr_t area, bool map_pass);
-    // One scan, and the debug log lines for what it found.
+    // One scan, and a "game" event when the pass is incomplete (or complete
+    // again).
     void scan_and_log(const Game& game, const GameObjectHandle& player,
                       std::uintptr_t area,
                       std::chrono::steady_clock::time_point now);
@@ -81,8 +82,7 @@ class ActivityTracker {
     std::unordered_map<std::int32_t, Door> doors_;
     // A door was found since the walk grid was read.
     bool doors_found_ = false;
-    // Ground item ids already written to the debug log.
-    std::unordered_set<std::int32_t> logged_items_;
+    // The last incomplete pass logged.
     std::string logged_incomplete_;
     std::chrono::steady_clock::time_point next_scan_{};
     std::chrono::steady_clock::time_point next_map_{};

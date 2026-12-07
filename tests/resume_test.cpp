@@ -183,9 +183,10 @@ void test_memo_round_trip() {
     {
         EventLog log;
         log.start(dir, LogProcess{7, 7});
+        const EventScope scope(log);
         MemoLog memos;
-        memos.tick(memory, now, log);
-        memos.tick(memory, now, log);  // unchanged: nothing more
+        memos.tick(memory, now);
+        memos.tick(memory, now);  // unchanged: nothing more
         log.stop();
     }
     auto lines = of_kind(read_lines(dir), "memo");
@@ -213,9 +214,10 @@ void test_memo_round_trip() {
     {
         EventLog log;
         log.start(dir, LogProcess{7, 8});
+        const EventScope scope(log);
         MemoLog memos;
         memos.adopt(back);
-        memos.tick(back, now, log);
+        memos.tick(back, now);
         log.stop();
     }
     check(of_kind(read_lines(dir), "memo").empty(), "memo log: adopted ones are not logged again");
@@ -268,12 +270,13 @@ void test_observer_round_trip() {
     {
         EventLog log;
         log.start(dir, LogProcess{9, 9});
+        const EventScope scope(log);
         log.set_area(4);
         auto a = log.event("area");
         a.add("address", "0x4").add("player", snap.activity.pos);
         log.write(std::move(a));
         Observer first;
-        first.tick(snap, now, log);
+        first.tick(snap, now);
         log.stop();
     }
     auto lines = read_lines(dir);
@@ -288,10 +291,11 @@ void test_observer_round_trip() {
     {
         EventLog log;
         log.start(dir, LogProcess{9, 10});
+        const EventScope scope(log);
         log.set_area(4);
         Observer second;
         second.resume(lines);
-        second.tick(snap, now + std::chrono::seconds(1), log);
+        second.tick(snap, now + std::chrono::seconds(1));
         log.stop();
     }
     const auto again = read_lines(dir);

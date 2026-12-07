@@ -34,7 +34,7 @@ struct InputEvent {
 };
 
 // An "input" event. Window thread.
-void log_input(EventSink& log, const InputEvent& e);
+void log_input(const InputEvent& e);
 
 // What a use of a movement skill did (Mover): a "travel" or "blink" event,
 // "v" kMoveVersion, with every MoveRecord field (positions in location cells,
@@ -43,7 +43,7 @@ void log_input(EventSink& log, const InputEvent& e);
 // only when there is one. Read back (read_move) to seed MoveKnowledge.
 inline constexpr int kMoveVersion = 1;
 inline constexpr std::array<std::string_view, 2> kMoveKinds = {"travel", "blink"};
-void log_move(EventSink& log, const MoveRecord& r);
+void log_move(const MoveRecord& r);
 // A "travel" or "blink" line of kMoveVersion as its record; none for any
 // other line.
 [[nodiscard]] std::optional<MoveRecord> read_move(std::string_view line);
@@ -77,7 +77,7 @@ struct ItemEvent {
 //            why_not})
 inline constexpr int kDecisionVersion = 1;
 inline constexpr std::size_t kDecisionTasks = 8;
-void log_decision(EventSink& log, const PilotSnapshot& pilot);
+void log_decision(const PilotSnapshot& pilot);
 
 // Writes to the event log what each tick's snapshot shows changing:
 //   player    the player's cell, at most every kMoveEvery
@@ -94,7 +94,7 @@ void log_decision(EventSink& log, const PilotSnapshot& pilot);
 //   item      a ground item first read, or gone (as the tracker sees them:
 //             with its name and rarity)
 //   poi       a POI found or its state changed (opened, an encounter, ...)
-//   door      a door found, opened or closed
+//   door      a door found (with the `rect` of cells it blocks), opened or closed
 //   walk      the area's walk grid, once per area, as a side file
 //             walk-<hash>.bin (poe_mem.py export-layout's packing)
 //   autoplay  auto-play started or stopped, its destination (`to`, when going
@@ -115,8 +115,7 @@ class Observer {
     // `lines`: the area's lines (EventLog::take_resume), its "area" line first.
     void resume(const std::vector<std::string>& lines);
 
-    void tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_point now,
-              EventSink& log);
+    void tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_point now);
 
    private:
     void reset(int area);

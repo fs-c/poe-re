@@ -1,6 +1,5 @@
 #include "sim/activate.hpp"
 
-#include "base/log.hpp"
 #include "sim/beliefs.hpp"
 
 #include <algorithm>
@@ -87,22 +86,28 @@ void Activator::judge(const MapPoi& before, const MapPoi* poi, GridPoint pos,
         count_try(m, Try::Took, kMaxFailures, kMaxCutShort);
         m.engaged = !reclick(before.kind);
         kind.failures = 0;
-        dbg("activate: %s #%d took", poi_name(before.kind), before.id);
+        events().write(interact_event("took", poi_name(before.kind), before.id, before.at));
         return;
     }
     if (const float away = dist(pos, before.at); away > kReach) {
         count_try(m, Try::CutShort, kMaxFailures, kMaxCutShort);
-        dbg("activate: %s #%d walk cut short %.0f cells away (%d)", poi_name(before.kind),
-            before.id, away, m.cut_short);
+        auto e = interact_event("cut_short", poi_name(before.kind), before.id, before.at);
+        e.add("away", away).add("n", m.cut_short);
+        events().write(std::move(e));
         return;
     }
     const bool gave_up = count_try(m, Try::Failed, kMaxFailures, kMaxCutShort);
-    dbg("activate: %s #%d did not take (%d in a row)", poi_name(before.kind), before.id,
-        m.failures);
+    auto e = interact_event("missed", poi_name(before.kind), before.id, before.at);
+    e.add("streak", m.failures);
+    events().write(std::move(e));
+    if (gave_up) {
+        events().write(interact_event("gave_up", poi_name(before.kind), before.id, before.at));
+    }
     if (gave_up && ++kind.failures == kMaxGivenUp) {
         kind.gave_up = kGaveUpKind;
-        dbg("activate: %d %s in a row did not open, leaving them alone", kMaxGivenUp,
-            poi_name(before.kind));
+        auto g = interact_event("gave_up_kind", poi_name(before.kind), before.id, before.at);
+        g.add("streak", kind.failures);
+        events().write(std::move(g));
     }
 }
 
@@ -132,7 +137,9 @@ void Activator::keep_stay(const World& w, EntityMemory& memory, std::vector<Task
         end = "stayed as long as it may";
     }
     if (end != nullptr) {
-        dbg("activate: leaving %s #%d, %s", name, stay_->poi.id, end);
+        auto e = interact_event("leave", name, stay_->poi.id, stay_->poi.at);
+        e.add("why", end);
+        events().write(std::move(e));
         if (m.gave_up == nullptr) {
             m.gave_up = kGaveUpStayed;
         }
@@ -278,7 +285,9 @@ Intent Activator::open(const World& w, const MapPoi& poi, EntityMemory& memory) 
     if (!w.can_cast) {
         return in;
     }
-    dbg("activate: clicking %s #%d at %.0f cells", name, poi.id, dist(w.pos, poi.at));
+    auto e = interact_event("try", name, poi.id, poi.at);
+    e.add("d", dist(w.pos, poi.at));
+    events().write(std::move(e));
     pending_ = Pending{poi, w.now};
     stirred_ = w.now;
     Memo& m = memory[poi_key(TaskKind::Activate, poi)];
@@ -287,7 +296,7 @@ Intent Activator::open(const World& w, const MapPoi& poi, EntityMemory& memory) 
     }
     if (!stay_ && stay_max(w.cfg, poi.kind).count() > 0) {
         stay_ = Stay{poi, w.now};
-        dbg("activate: staying by %s #%d at %d,%d", name, poi.id, poi.at.x, poi.at.y);
+        events().write(interact_event("stay", name, poi.id, poi.at));
     }
     in.what = Intent::Do::Interact;
     in.entity = poi.id;

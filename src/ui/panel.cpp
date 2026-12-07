@@ -709,7 +709,7 @@ bool settings_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, View& view) 
     ImGui::TextDisabled("Always written: a reload resumes from it.");
     tooltip("Everything observed (areas, every entity appearing and going, deaths, "
             "the player's position, vitals, actions and buffs, items, chests, doors, "
-            "your keys and clicks, auto-play, the debug log) as JSON lines in "
+            "your keys and clicks, auto-play and what it did, the overlay itself) as JSON lines in "
             "events/ beside the DLL, for tools/events.py.");
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
     changed |= ImGui::SliderInt("Keep at most", &cfg.event_log_cap_mb,

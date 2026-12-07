@@ -31,12 +31,17 @@ class Event {
     Event& add(std::string_view key, std::int64_t v);
     Event& add(std::string_view key, std::int32_t v) { return add(key, std::int64_t{v}); }
     Event& add(std::string_view key, std::uint32_t v) { return add(key, std::int64_t{v}); }
+    Event& add(std::string_view key, std::uint64_t v);
+    // An address would be a bool: hex() it.
+    Event& add(std::string_view key, const void* v) = delete;
     Event& add(std::string_view key, double v);
     Event& add(std::string_view key, float v) { return add(key, static_cast<double>(v)); }
     Event& add(std::string_view key, bool v);
     Event& add(std::string_view key, GridPoint v);
     Event& add(std::string_view key, const std::vector<GridPoint>& v);
     Event& add(std::string_view key, const std::vector<std::string>& v);
+    // `v` as a string, "0x" and hex digits: an address, a status code.
+    Event& hex(std::string_view key, std::uint64_t v);
     // `json` (an object, a list of them) is written as it is.
     Event& raw(std::string_view key, std::string_view json);
     // Fields already written out ("key":value,...), appended as they are.
@@ -68,6 +73,45 @@ class EventSink {
 
    protected:
     ~EventSink() = default;
+};
+
+// Where every event goes: the sink an EventScope set (the overlay's event log
+// while it runs, a test's tape while a run plays), else one that drops them.
+// Any thread.
+[[nodiscard]] EventSink& events();
+
+// Sets the sink events() returns while it lives. One at a time: a second
+// while one is set is a bug, and aborts.
+class EventScope {
+   public:
+    explicit EventScope(EventSink& sink);
+    ~EventScope();
+    EventScope(const EventScope&) = delete;
+    EventScope& operator=(const EventScope&) = delete;
+};
+
+// Events written before the event log runs (the overlay's preparing, while
+// the last overlay still writes the session), kept to be written to it later
+// with the time of then. At most kMax; those beyond are counted (a "dropped"
+// event).
+class HeldEvents final : public EventSink {
+   public:
+    static constexpr std::size_t kMax = 1000;
+
+    [[nodiscard]] Event event(std::string_view ev) const override;
+    void write(Event&& e) override;
+    // Side files are not kept: none is written before the log runs.
+    void write_file(const std::string& name, std::span<const std::uint8_t> bytes) override;
+    void set_area(int) override {}
+    [[nodiscard]] int area() const override { return 0; }
+
+    // Writes them to `to`, in order, and forgets them.
+    void release(EventSink& to);
+
+   private:
+    std::mutex mu_;
+    std::vector<std::string> lines_;
+    std::uint64_t dropped_ = 0;
 };
 
 // A file in the log's directory, for the size cap.
@@ -106,8 +150,8 @@ struct LogProcess {
 // the Sim to resume from (take_resume).
 //
 // Lines are queued from any thread and written by the log's own thread, which
-// flushes about once a second. While it runs every debug log line is an event
-// ("log").
+// flushes about once a second. Events reach it through events() while an
+// EventScope sets it.
 class EventLog final : public EventSink {
    public:
     static constexpr std::uint64_t kSegmentBytes = 64ull << 20;
@@ -167,7 +211,6 @@ class EventLog final : public EventSink {
     void enforce_cap();
     void put(Item&& item);
     void put_line(const std::string& line);
-    static void sink(const char* text);
 
     // Begins the session or continues it; the first line.
     void open_session(const LogProcess& process);

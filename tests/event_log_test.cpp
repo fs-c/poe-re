@@ -27,6 +27,50 @@ void test_event_json() {
     check(std::move(Event{}).finish() == "{}", "event: empty object");
 }
 
+// A sink that keeps the lines, its header with a fixed time.
+struct Tape final : EventSink {
+    std::vector<std::string> lines;
+    [[nodiscard]] Event event(std::string_view ev) const override {
+        std::string head = R"({"t":9,"area":3,"ev":)";
+        json_string(head, ev);
+        return Event(std::move(head));
+    }
+    void write(Event&& e) override { lines.push_back(std::move(e).finish()); }
+    void write_file(const std::string&, std::span<const std::uint8_t>) override {}
+    void set_area(int) override {}
+    [[nodiscard]] int area() const override { return 3; }
+};
+
+void test_held_events() {
+    HeldEvents held;
+    {
+        const EventScope scope(held);
+        auto e = events().event("scan");
+        e.add("what", "aob").add("hits", std::int32_t{2}).add("tag", "a \"quoted\" tag");
+        events().write(std::move(e));
+        events().write(events().event("bare"));
+    }
+    events().write(events().event("nowhere"));  // no sink set: dropped
+    Tape tape;
+    held.release(tape);
+    check(tape.lines == std::vector<std::string>{
+                            R"({"t":9,"area":3,"ev":"scan","what":"aob","hits":2,)"
+                            R"("tag":"a \"quoted\" tag"})",
+                            R"({"t":9,"area":3,"ev":"bare"})"},
+          "held: written later with the sink's header, fields as they were");
+    held.release(tape);
+    check(tape.lines.size() == 2, "held: released once");
+
+    for (std::size_t i = 0; i < HeldEvents::kMax + 5; ++i) {
+        held.write(held.event("x"));
+    }
+    Tape capped;
+    held.release(capped);
+    check(capped.lines.size() == HeldEvents::kMax + 1 &&
+              capped.lines.back() == R"({"t":9,"area":3,"ev":"dropped","held":5})",
+          "held: at most kMax, the rest counted");
+}
+
 void test_files_over_cap() {
     const std::vector<LogFile> files{
         {"b.jsonl", 40, 2}, {"a.jsonl", 40, 1}, {"c.jsonl", 40, 3}, {"walk.bin", 10, 0}};
@@ -244,6 +288,7 @@ void test_recent_events() {
 void test_event_log() {
     test_recent_events();
     test_event_json();
+    test_held_events();
     test_files_over_cap();
     test_event_log_writes();
     test_event_log_reload();

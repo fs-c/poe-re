@@ -1,5 +1,6 @@
 #pragma once
 
+#include "base/event_log.hpp"
 #include "model/activity.hpp"
 #include "model/skills.hpp"
 #include "sim/config.hpp"
@@ -197,6 +198,12 @@ enum class Try : std::uint8_t { Took, Failed, CutShort };
 // given up for good (kGaveUpClicks, kGaveUpCutShort). True when this try gave
 // it up.
 bool count_try(Memo& m, Try t, int max_failures, int max_cut_short);
+
+// An "interact" event, of a click at something and what came of it (Looter,
+// DoorOpener, Activator): `what` (try, took, missed, cut_short, gave_up,
+// gave_up_kind, stay, leave) with `on` ("item", "door" or a POI's poi_name)
+// #`id` at `at`; the caller adds the rest, and writes it.
+[[nodiscard]] Event interact_event(const char* what, const char* on, int id, GridPoint at);
 
 // A part's kind as a whole has a memo too, under id 0 (no entity has it):
 // looting, `kind_key(TaskKind::Loot)`, and each POI kind,

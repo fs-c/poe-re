@@ -43,7 +43,8 @@ int step(const VitalPool& p) {
 
 }  // namespace
 
-void log_move(EventSink& log, const MoveRecord& r) {
+void log_move(const MoveRecord& r) {
+    EventSink& log = events();
     auto e = log.event(r.blink ? "blink" : "travel");
     e.add("v", kMoveVersion);
     e.add("trial", r.trial).add("skill", static_cast<int>(r.skill));
@@ -161,7 +162,8 @@ std::optional<MapPoi> read_poi(const JsonLine& l) {
     return p;
 }
 
-void log_decision(EventSink& log, const PilotSnapshot& pilot) {
+void log_decision(const PilotSnapshot& pilot) {
+    EventSink& log = events();
     const auto& d = pilot.decision;
     const auto object = [](const Task& t) {
         Event o;
@@ -220,7 +222,8 @@ void log_decision(EventSink& log, const PilotSnapshot& pilot) {
     log.write(std::move(e));
 }
 
-void log_input(EventSink& log, const InputEvent& e) {
+void log_input(const InputEvent& e) {
+    EventSink& log = events();
     using Kind = InputEvent::Kind;
     auto ev = log.event("input");
     ev.add("what", input_kind(e.kind));
@@ -306,8 +309,8 @@ void Observer::resume(const std::vector<std::string>& lines) {
     }
 }
 
-void Observer::tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_point now,
-                    EventSink& log) {
+void Observer::tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_point now) {
+    EventSink& log = events();
     if (log.area() != area_) {
         reset(log.area());
     }
@@ -456,6 +459,11 @@ void Observer::tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_p
         auto e = log.event("door");
         e.add("what", fresh ? "appear" : "changed").add("id", door.id);
         e.add("pos", door.at).add("closed", door.closed);
+        if (fresh) {
+            // The cells it blocks: x0,y0 (in) to x1,y1 (out).
+            e.raw("rect", "[" + std::to_string(door.x0) + "," + std::to_string(door.y0) + "," +
+                              std::to_string(door.x1) + "," + std::to_string(door.y1) + "]");
+        }
         log.write(std::move(e));
     }
 
@@ -495,7 +503,7 @@ void Observer::tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_p
     // Decisions are made only while the Pilot acts (a hold leaves none).
     const bool deciding = snap.explore.running && !d.tasks.empty();
     if (deciding && (chosen != chosen_ || snap.pilot.careful != careful_)) {
-        log_decision(log, snap.pilot);
+        log_decision(snap.pilot);
     }
     if (deciding || !snap.explore.running) {
         chosen_ = deciding ? chosen : std::nullopt;

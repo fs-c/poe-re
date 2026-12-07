@@ -73,8 +73,8 @@ class Core {
    public:
     using Clock = std::chrono::steady_clock;
 
-    explicit Core(EventSink& log, Planning planning = Planning::Worker)
-        : auto_play_(planning), log_(log) {}
+    // Its events go to events().
+    explicit Core(Planning planning = Planning::Worker) : auto_play_(planning) {}
 
     // A reload, before the first tick: the event log's lines of the area the
     // last overlay was in (EventLog::take_resume), its "area" line first.
@@ -110,7 +110,6 @@ class Core {
     FrameWriter frames_;
     Observer observer_;
     MemoLog memo_log_;
-    EventSink& log_;
     std::uintptr_t area_ = 0;
     std::optional<Resume> resume_;
     // Dropped when not put back by then; set on the first tick.

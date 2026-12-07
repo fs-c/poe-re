@@ -135,8 +135,6 @@ class Pilot {
     // A move from `here` whose straight line crosses a closed door (the walk
     // grid has them open) opens the door instead, whichever part it is for.
     void open_doors(const World& w, GridPoint here, Intent& in);
-    // Debug log: a change of mode.
-    void log_changes(const PilotSnapshot& s);
 
     Mover mover_;
     Combat combat_;
@@ -152,7 +150,6 @@ class Pilot {
     // The task carried out last tick.
     std::optional<TaskKey> acting_;
     std::chrono::steady_clock::time_point last_tick_{};
-    PilotMode logged_mode_ = PilotMode::Off;
 };
 
 }  // namespace poe::sim

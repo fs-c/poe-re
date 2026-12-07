@@ -1,5 +1,5 @@
 #include "game/game.hpp"
-#include "base/log.hpp"
+#include "base/event_log.hpp"
 #include "game/pattern.hpp"
 #include "host/crash.hpp"
 
@@ -155,9 +155,11 @@ bool Game::init() {
     for (const auto& r : exec_regions_) {
         exec_bytes += r.size;
     }
-    dbg("image base=%p size=%zu exec_regions=%zu exec_bytes=%zu",
-        reinterpret_cast<void*>(image_base_), image_size_, exec_regions_.size(),
-        exec_bytes);
+    auto e = events().event("scan");
+    e.add("what", "image").hex("base", image_base_).add("size", std::uint64_t{image_size_});
+    e.add("exec_regions", std::uint64_t{exec_regions_.size()});
+    e.add("exec_bytes", std::uint64_t{exec_bytes});
+    events().write(std::move(e));
     return image_base_ != 0 && image_size_ != 0;
 }
 
@@ -263,7 +265,9 @@ std::optional<std::uintptr_t> Game::find_unique_code(std::string_view aob,
                                                      const char* tag) const {
     const auto hits = find_code(aob, tag);
     if (hits.size() != 1) {
-        dbg("%s AOB hits=%zu", tag, hits.size());
+        auto e = events().event("scan");
+        e.add("what", "not_unique").add("tag", tag).add("hits", std::uint64_t{hits.size()});
+        events().write(std::move(e));
         return std::nullopt;
     }
     return hits[0];
@@ -275,7 +279,9 @@ std::vector<std::uintptr_t> Game::find_code(std::string_view aob,
     std::vector<std::uintptr_t> hits;
     const auto pattern = BytePattern::parse(aob);
     if (!pattern) {
-        dbg("%s AOB parse failed", tag);
+        auto e = events().event("scan");
+        e.add("what", "bad_aob").add("tag", tag);
+        events().write(std::move(e));
         return hits;
     }
 
@@ -295,8 +301,10 @@ std::vector<std::uintptr_t> Game::find_code(std::string_view aob,
         crash_probe_leave();
         if (scan_ok == 0) {
             ++seh_fail;
-            dbg("find_code seh region=%p size=%zu tag=%s",
-                reinterpret_cast<void*>(region.start), region.size, tag);
+            auto e = events().event("scan");
+            e.add("what", "region_faulted").add("tag", tag).hex("region", region.start);
+            e.add("size", std::uint64_t{region.size});
+            events().write(std::move(e));
             continue;
         }
         hits.reserve(hits.size() + local.size());
@@ -308,10 +316,12 @@ std::vector<std::uintptr_t> Game::find_code(std::string_view aob,
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now() - t0)
                         .count();
-    dbg("find_code %s len=%zu regions=%zu scanned=%zu hits=%zu seh_fail=%zu "
-        "%lldms",
-        tag, pattern->size(), exec_regions_.size(), scanned, hits.size(),
-        seh_fail, static_cast<long long>(ms));
+    auto e = events().event("scan");
+    e.add("what", "aob").add("tag", tag).add("len", std::uint64_t{pattern->size()});
+    e.add("regions", std::uint64_t{exec_regions_.size()}).add("scanned", std::uint64_t{scanned});
+    e.add("hits", std::uint64_t{hits.size()}).add("faulted", std::uint64_t{seh_fail});
+    e.add("ms", static_cast<std::int64_t>(ms));
+    events().write(std::move(e));
     return hits;
 }
 

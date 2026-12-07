@@ -33,8 +33,9 @@ namespace poe::sim {
 // what they knew of the area.
 class Sim {
    public:
-    Sim(const Game& game, EventLog& events)
-        : game_(game), actions_(game), events_(events), core_(events) {}
+    // `events`: the log events() writes to while the Sim runs (its resume
+    // lines, its cap, its path for the panel).
+    Sim(const Game& game, EventLog& events) : game_(game), actions_(game), events_(events) {}
 
     // Scanner thread: AOB scans, until everything is found. The first call
     // also reads what was learned of the movement skills before (the newest

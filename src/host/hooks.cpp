@@ -1,6 +1,6 @@
 #include "parts.hpp"
 
-#include "base/log.hpp"
+#include "base/event_log.hpp"
 
 #include "MinHook.h"
 
@@ -24,10 +24,14 @@ bool g_started = false;
 bool create_hook(const PlannedHook& h) {
     const MH_STATUS st = MH_CreateHook(h.target, h.detour, h.orig);
     if (st == MH_OK) {
-        dbg_mod(h.name.c_str(), h.target);
+        auto e = host_event("hook");
+        e.add("name", h.name).add("target", code_name(h.target));
+        events().write(std::move(e));
         return true;
     }
-    dbg("hook %s failed (%d)", h.name.c_str(), static_cast<int>(st));
+    auto e = host_event("hook", false);
+    e.add("name", h.name).add("status", static_cast<int>(st));
+    events().write(std::move(e));
     return false;
 }
 
@@ -63,7 +67,9 @@ bool hooks_start(const char** why) {
     if (mh != MH_OK) {
         // MH_ERROR_ALREADY_INITIALIZED too: hooks of an earlier start would
         // still be in.
-        dbg("MH_Initialize failed (%d)", static_cast<int>(mh));
+        auto e = host_event("hooks_start", false);
+        e.add("why", "MH_Initialize").add("status", static_cast<int>(mh));
+        events().write(std::move(e));
         *why = "MH_Initialize failed";
         return false;
     }
@@ -76,7 +82,9 @@ bool hooks_start(const char** why) {
     }
     const MH_STATUS en = MH_EnableHook(MH_ALL_HOOKS);
     if (en != MH_OK) {
-        dbg("MH_EnableHook failed (%d)", static_cast<int>(en));
+        auto e = host_event("hooks_start", false);
+        e.add("why", "MH_EnableHook").add("status", static_cast<int>(en));
+        events().write(std::move(e));
         *why = "MH_EnableHook failed";
         return false;
     }
@@ -90,7 +98,9 @@ bool hooks_started() {
 bool hook_enable(void* target, const char* name) {
     const MH_STATUS en = MH_EnableHook(target);
     if (en != MH_OK && en != MH_ERROR_ENABLED) {
-        dbg("%s enable failed (%d)", name, static_cast<int>(en));
+        auto e = host_event("hook_enable", false);
+        e.add("name", name).add("status", static_cast<int>(en));
+        events().write(std::move(e));
         return false;
     }
     return true;
@@ -102,7 +112,9 @@ void hooks_disable() {
     }
     const MH_STATUS st = MH_DisableHook(MH_ALL_HOOKS);
     if (st != MH_OK) {
-        dbg("MH_DisableHook failed (%d)", static_cast<int>(st));
+        auto e = host_event("hooks_disable", false);
+        e.add("status", static_cast<int>(st));
+        events().write(std::move(e));
     }
 }
 
@@ -110,7 +122,9 @@ void hooks_release() {
     if (g_started) {
         const MH_STATUS st = MH_Uninitialize();
         if (st != MH_OK) {
-            dbg("MH_Uninitialize failed (%d)", static_cast<int>(st));
+            auto e = host_event("hooks_release", false);
+            e.add("status", static_cast<int>(st));
+            events().write(std::move(e));
         }
         g_started = false;
     }
