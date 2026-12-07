@@ -67,14 +67,23 @@ add_custom_target(build-id
     BYPRODUCTS "${POE_BUILD_ID}"
 )
 
-# Pure logic, no game reads and nothing of Windows: also built into the test
-# and the planner CLI, natively too.
-set(POE_SIM_PURE_SOURCES
+# "Pure" doesn't depend on Windows or on the game running.
+add_custom_target(check-pure
+    COMMAND "${CMAKE_COMMAND}" "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_pure.cmake"
+    COMMENT "Checking that the pure part includes nothing of the game"
+)
+
+add_library(poe-core STATIC
+    src/base/event_log.cpp
+    src/base/json_line.cpp
+    src/model/skills.cpp
     src/sim/activate.cpp
     src/sim/auto_play.cpp
     src/sim/belief_check.cpp
     src/sim/combat.cpp
     src/sim/config.cpp
+    src/sim/core.cpp
     src/sim/decide.cpp
     src/sim/door.cpp
     src/sim/explore.cpp
@@ -85,21 +94,22 @@ set(POE_SIM_PURE_SOURCES
     src/sim/loot.cpp
     src/sim/move_knowledge.cpp
     src/sim/mover.cpp
+    src/sim/observer.cpp
     src/sim/pilot.cpp
+    src/sim/resume.cpp
     src/sim/skill_auto.cpp
     src/sim/trainer.cpp
-    src/sim/resume.cpp
-    src/sim/observer.cpp
-    src/game/event_log.cpp
-    src/game/json_line.cpp
-    src/game/skills_snapshot.cpp
     ${POE_BUILD_ID}
 )
+poe_target(poe-core)
+target_include_directories(poe-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(poe-core PUBLIC Threads::Threads)
+add_dependencies(poe-core build-id check-pure)
 
 if (POE_OVERLAY)
 set(POE_INPROC_SOURCES
     src/game/game.cpp
-    src/game/event_log_win.cpp
+    src/base/event_log_win.cpp
     src/game/pattern.cpp
     src/game/handle.cpp
     src/game/life.cpp
@@ -113,14 +123,19 @@ set(POE_INPROC_SOURCES
     src/game/stats.cpp
     src/game/actions.cpp
     src/game/game_ui.cpp
-    ${POE_SIM_PURE_SOURCES}
-    src/sim/sim.cpp
+    src/app/sim.cpp
     src/ui/panel.cpp
     src/ui/map.cpp
     src/ui/world.cpp
     src/ui/settings.cpp
     src/host/dllmain.cpp
     src/host/overlay.cpp
+    src/host/hooks.cpp
+    src/host/tick.cpp
+    src/host/present.cpp
+    src/host/dx11.cpp
+    src/host/dx12.cpp
+    src/host/input.cpp
     src/host/crash.cpp
 )
 
@@ -130,7 +145,7 @@ set_target_properties(poe-inproc PROPERTIES
     OUTPUT_NAME "poe-inproc"
 )
 poe_target(poe-inproc)
-target_link_libraries(poe-inproc PRIVATE imgui minhook d3d11 d3d12 dxgi d3dcompiler dwmapi dbghelp)
+target_link_libraries(poe-inproc PRIVATE poe-core imgui minhook d3d11 d3d12 dxgi d3dcompiler dwmapi dbghelp)
 target_include_directories(poe-inproc PRIVATE "${minhook_SOURCE_DIR}/include")
 target_compile_options(poe-inproc PRIVATE /Zi)
 target_link_options(poe-inproc PRIVATE /DEBUG)
@@ -142,7 +157,6 @@ add_dependencies(poe-load build-id)
 endif()
 
 set(POE_TEST_SOURCES
-    ${POE_SIM_PURE_SOURCES}
     tests/main.cpp
     tests/toy_world.cpp
     tests/auto_play_test.cpp
@@ -156,8 +170,8 @@ set(POE_TEST_SOURCES
 )
 add_executable(sim-test ${POE_TEST_SOURCES})
 poe_target(sim-test)
+target_link_libraries(sim-test PRIVATE poe-core)
 target_include_directories(sim-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-add_dependencies(sim-test build-id)
 if (NOT POE_OVERLAY)
     # The exported layouts are here to play on; the guest has only the build.
     target_compile_definitions(sim-test PRIVATE
@@ -168,14 +182,14 @@ add_test(NAME sim COMMAND sim-test)
 
 # Measures the beliefs about the game (sim/beliefs.hpp) from the frames in an
 # event log; see tools/beliefs.sh.
-add_executable(belief-check ${POE_SIM_PURE_SOURCES} src/sim/belief_check_cli.cpp)
+add_executable(belief-check src/sim/belief_check_cli.cpp)
 poe_target(belief-check)
-add_dependencies(belief-check build-id)
+target_link_libraries(belief-check PRIVATE poe-core)
 
 # Plans a layout exported with poe_mem.py export-layout; see tools/render_route.py.
-set(POE_CLI_SOURCES src/sim/explore_plan.cpp src/sim/explore_plan_cli.cpp)
-add_executable(explore-plan-cli ${POE_CLI_SOURCES})
+add_executable(explore-plan-cli src/sim/explore_plan_cli.cpp)
 poe_target(explore-plan-cli)
+target_link_libraries(explore-plan-cli PRIVATE poe-core)
 if (MSVC)
     # std::fopen, as everywhere else it builds.
     target_compile_definitions(explore-plan-cli PRIVATE _CRT_SECURE_NO_WARNINGS)

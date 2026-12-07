@@ -65,37 +65,68 @@ const char* hold_name(PilotHold hold) {
     return "";
 }
 
+// A frame's "cfg": visit_fields by their JSON keys.
+struct ConfigJson {
+    std::string out;
+
+    void key(const char* k) {
+        out += out.empty() ? "{" : ",";
+        out += jstr(k) + ":";
+    }
+    void operator()(const char*, const char* k, float v) {
+        key(k);
+        out += num(v);
+    }
+    void operator()(const char*, const char* k, int v) {
+        key(k);
+        out += std::to_string(v);
+    }
+    void operator()(const char*, const char* k, bool v) {
+        key(k);
+        out += v ? "true" : "false";
+    }
+    void operator()(const char*, const char* k, const std::string& v) {
+        key(k);
+        out += jstr(v);
+    }
+    void targets(const std::array<RarityRule, 4>& rules) {
+        key("targets");
+        out += "[";
+        for (std::size_t i = 0; i < rules.size(); ++i) {
+            out += i > 0 ? "," : "";
+            out += std::to_string(static_cast<int>(rules[i].policy)) + "," + num(rules[i].worth);
+        }
+        out += "]";
+    }
+    void loot_rules(const std::vector<LootRule>& rules) {
+        key("loot_rules");
+        out += "[";
+        for (std::size_t i = 0; i < rules.size(); ++i) {
+            const auto& r = rules[i];
+            out += i > 0 ? "," : "";
+            out += "{\"name\":" + jstr(r.name) + ",\"path\":" + jstr(r.path) +
+                   ",\"min_rarity\":" + std::to_string(r.min_rarity) +
+                   ",\"worth\":" + num(r.worth) + "}";
+        }
+        out += "]";
+    }
+    void activate(const std::array<ActivateRule, kMapPoiKinds>& rules) {
+        key("activate");
+        out += "[";
+        for (std::size_t i = 0; i < rules.size(); ++i) {
+            const auto& r = rules[i];
+            out += i > 0 ? "," : "";
+            out += std::to_string(static_cast<int>(r.policy)) + "," + num(r.worth) + "," +
+                   std::to_string(r.stay_s);
+        }
+        out += "]";
+    }
+};
+
 std::string config_json(const AutoPlayConfig& c) {
-    std::string out = "{\"manual_pause\":" + num(c.manual_pause_s);
-    out += ",\"travel\":" + jstr(c.travel_id) + ",\"blink\":" + jstr(c.blink_id);
-    out += ",\"attack\":" + jstr(c.attack_id) + ",\"range\":" + std::to_string(c.range);
-    out += ",\"glide\":" + num(c.glide_s) + ",\"dps_window\":" + num(c.dps_window_s);
-    out += ",\"targets\":[";
-    for (std::size_t i = 0; i < c.targets.size(); ++i) {
-        out += i > 0 ? "," : "";
-        out += std::to_string(static_cast<int>(c.targets[i].policy)) + "," + num(c.targets[i].worth);
-    }
-    out += "],\"pack_radius\":" + std::to_string(c.pack_radius);
-    out += ",\"flee\":" + num(c.flee_health) + ",\"recover\":" + num(c.recover_health);
-    out += ",\"careful\":" + num(c.careful_health) + ",\"danger_space\":" + num(c.danger_space);
-    out += ",\"loot\":";
-    out += c.loot ? "true" : "false";
-    out += ",\"loot_rules\":[";
-    for (std::size_t i = 0; i < c.loot_rules.size(); ++i) {
-        const auto& r = c.loot_rules[i];
-        out += i > 0 ? "," : "";
-        out += "{\"name\":" + jstr(r.name) + ",\"path\":" + jstr(r.path) +
-               ",\"min_rarity\":" + std::to_string(r.min_rarity) + ",\"worth\":" + num(r.worth) +
-               "}";
-    }
-    out += "],\"activate\":[";
-    for (std::size_t i = 0; i < c.activate.size(); ++i) {
-        const auto& r = c.activate[i];
-        out += i > 0 ? "," : "";
-        out += std::to_string(static_cast<int>(r.policy)) + "," + num(r.worth) + "," +
-               std::to_string(r.stay_s);
-    }
-    return out + "]}";
+    ConfigJson j;
+    visit_fields(c, j);
+    return j.out + "}";
 }
 
 std::string pool(const VitalPool& p) {
@@ -268,22 +299,39 @@ void diff(Fields& f, std::string_view key, std::string_view gone_key, const std:
     }
 }
 
+// visit_fields into a print.
+struct ConfigPrint {
+    Print& p;
+
+    void operator()(const char*, const char*, float v) { p.add(v); }
+    void operator()(const char*, const char*, int v) { p.add(v); }
+    void operator()(const char*, const char*, bool v) { p.add(v); }
+    void operator()(const char*, const char*, const std::string& v) {
+        p.add(std::string_view(v));
+    }
+    void targets(const std::array<RarityRule, 4>& rules) {
+        for (const auto& r : rules) {
+            p.add(static_cast<std::int32_t>(r.policy)).add(r.worth);
+        }
+    }
+    void loot_rules(const std::vector<LootRule>& rules) {
+        p.add(static_cast<std::int32_t>(rules.size()));
+        for (const auto& r : rules) {
+            p.add(std::string_view(r.name)).add(std::string_view(r.path)).add(r.min_rarity);
+            p.add(r.worth);
+        }
+    }
+    void activate(const std::array<ActivateRule, kMapPoiKinds>& rules) {
+        for (const auto& r : rules) {
+            p.add(static_cast<std::int32_t>(r.policy)).add(r.worth).add(r.stay_s);
+        }
+    }
+};
+
 std::uint64_t config_print(const AutoPlayConfig& c) {
     Print p;
-    p.add(c.manual_pause_s).add(std::string_view(c.travel_id)).add(std::string_view(c.blink_id));
-    p.add(std::string_view(c.attack_id)).add(c.range).add(c.glide_s).add(c.dps_window_s);
-    for (const auto& t : c.targets) {
-        p.add(static_cast<std::int32_t>(t.policy)).add(t.worth);
-    }
-    p.add(c.pack_radius).add(c.flee_health).add(c.recover_health).add(c.careful_health);
-    p.add(c.danger_space).add(c.loot);
-    for (const auto& r : c.loot_rules) {
-        p.add(std::string_view(r.name)).add(std::string_view(r.path)).add(r.min_rarity);
-        p.add(r.worth);
-    }
-    for (const auto& r : c.activate) {
-        p.add(static_cast<std::int32_t>(r.policy)).add(r.worth).add(r.stay_s);
-    }
+    ConfigPrint f{p};
+    visit_fields(c, f);
     return p.done();
 }
 
@@ -312,42 +360,78 @@ float f32(double v) {
     return static_cast<float>(v);
 }
 
+// A frame's "cfg" read back by visit_fields: every field there, or none.
+struct ConfigRead {
+    const JsonLine& j;
+    bool ok = true;
+
+    void operator()(const char*, const char* k, float& v) {
+        const auto n = j.num(k);
+        ok = ok && n.has_value();
+        v = f32(n.value_or(0.0));
+    }
+    void operator()(const char*, const char* k, int& v) {
+        const auto n = j.integer(k);
+        ok = ok && n.has_value();
+        v = static_cast<int>(n.value_or(0));
+    }
+    void operator()(const char*, const char* k, bool& v) {
+        const auto b = j.boolean(k);
+        ok = ok && b.has_value();
+        v = b.value_or(false);
+    }
+    void operator()(const char*, const char* k, std::string& v) {
+        const auto s = j.str(k);
+        ok = ok && s.has_value();
+        v = s.value_or("");
+    }
+    void targets(std::array<RarityRule, 4>& rules) {
+        const auto n = j.numbers("targets");
+        if (!n || n->size() != rules.size() * 2) {
+            ok = false;
+            return;
+        }
+        for (std::size_t i = 0; i < rules.size(); ++i) {
+            rules[i] = {static_cast<TargetPolicy>(static_cast<int>((*n)[2 * i])),
+                        f32((*n)[2 * i + 1])};
+        }
+    }
+    void loot_rules(std::vector<LootRule>& rules) {
+        const auto objects = j.objects("loot_rules");
+        if (!objects) {
+            ok = false;
+            return;
+        }
+        rules.clear();
+        for (const auto& r : *objects) {
+            const auto name = r.str("name");
+            const auto path = r.str("path");
+            const auto rarity = r.integer("min_rarity");
+            const auto worth = r.num("worth");
+            if (!name || !path || !rarity || !worth) {
+                ok = false;
+                return;
+            }
+            rules.push_back({*name, *path, static_cast<int>(*rarity), f32(*worth)});
+        }
+    }
+    void activate(std::array<ActivateRule, kMapPoiKinds>& rules) {
+        const auto n = j.numbers("activate");
+        if (!n || n->size() != rules.size() * 3) {
+            ok = false;
+            return;
+        }
+        for (std::size_t i = 0; i < rules.size(); ++i) {
+            rules[i] = {static_cast<ActivatePolicy>(static_cast<int>((*n)[3 * i])),
+                        f32((*n)[3 * i + 1]), static_cast<int>((*n)[3 * i + 2])};
+        }
+    }
+};
+
 bool read_config(const JsonLine& j, AutoPlayConfig& c) {
-    const auto targets = j.numbers("targets");
-    const auto activate = j.numbers("activate");
-    const auto rules = j.objects("loot_rules");
-    if (!targets || targets->size() != c.targets.size() * 2 || !activate ||
-        activate->size() != c.activate.size() * 3 || !rules) {
-        return false;
-    }
-    c.manual_pause_s = f32(j.num("manual_pause").value_or(0.0));
-    c.travel_id = j.str("travel").value_or("");
-    c.blink_id = j.str("blink").value_or("");
-    c.attack_id = j.str("attack").value_or("");
-    c.range = static_cast<int>(j.integer("range").value_or(0));
-    c.glide_s = f32(j.num("glide").value_or(0.0));
-    c.dps_window_s = f32(j.num("dps_window").value_or(0.0));
-    for (std::size_t i = 0; i < c.targets.size(); ++i) {
-        c.targets[i] = {static_cast<TargetPolicy>(static_cast<int>((*targets)[2 * i])),
-                        f32((*targets)[2 * i + 1])};
-    }
-    c.pack_radius = static_cast<int>(j.integer("pack_radius").value_or(0));
-    c.flee_health = f32(j.num("flee").value_or(0.0));
-    c.recover_health = f32(j.num("recover").value_or(0.0));
-    c.careful_health = f32(j.num("careful").value_or(0.0));
-    c.danger_space = f32(j.num("danger_space").value_or(0.0));
-    c.loot = j.boolean("loot").value_or(false);
-    c.loot_rules.clear();
-    for (const auto& r : *rules) {
-        c.loot_rules.push_back({r.str("name").value_or(""), r.str("path").value_or(""),
-                                static_cast<int>(r.integer("min_rarity").value_or(0)),
-                                f32(r.num("worth").value_or(0.0))});
-    }
-    for (std::size_t i = 0; i < c.activate.size(); ++i) {
-        c.activate[i] = {static_cast<ActivatePolicy>(static_cast<int>((*activate)[3 * i])),
-                         f32((*activate)[3 * i + 1]), static_cast<int>((*activate)[3 * i + 2])};
-    }
-    return true;
+    ConfigRead f{j};
+    visit_fields(c, f);
+    return f.ok;
 }
 
 bool read_pool(const JsonLine& j, std::string_view key, VitalPool& p) {
@@ -630,26 +714,6 @@ FrameWriter::Written FrameWriter::write(Event& e, const FrameTick& tick) {
     return out;
 }
 
-RecordedTick record_tick(AutoPlay& auto_play, FrameWriter& writer, Event& e,
-                         const AutoPlayConfig& cfg, const AutoPlayCommands& commands,
-                         const ActivitySnapshot& activity, const SkillsSnapshot* skills,
-                         const LifeSnapshot* life, Controls& ctl, Clock::time_point now,
-                         PilotHold hold) {
-    RecordedTick out;
-    const bool was_on = auto_play.on();
-    RecordingControls recording(&ctl);
-    out.frame = auto_play.tick(cfg, commands, activity, skills, life, recording, now, hold);
-    const bool told = commands.toggle || commands.toggle_learning || commands.go_to.has_value();
-    if (!was_on && !auto_play.on() && !told) {
-        writer.pause();
-        return out;
-    }
-    out.written = writer.write(e, FrameTick{cfg, commands, hold, activity, skills, life, now,
-                                            recording.calls, auto_play.on(),
-                                            out.frame.pilot.mode});
-    return out;
-}
-
 FrameReader::Read FrameReader::bad(std::string why) {
     error_ = std::move(why);
     synced_ = false;
@@ -855,11 +919,7 @@ FrameReader::Read FrameReader::read(const JsonLine& j) {
             p->at = o.point("at").value_or(GridPoint{});
             p->kind = static_cast<MapPoiKind>(o.integer("kind").value_or(0));
             p->icon = o.str("icon").value_or("");
-            p->targetable = (state & 1u) != 0;
-            p->opened = (state & 2u) != 0;
-            p->encounter = (state & 4u) != 0;
-            p->hidden = (state & 8u) != 0;
-            p->progress = static_cast<std::uint8_t>(state >> 4);
+            p->set_state(state);
         }
     } else if (j.has("pois")) {
         return bad("pois");
@@ -930,6 +990,9 @@ FrameReader::Read FrameReader::read(const JsonLine& j) {
             return bad("calls");
         }
         for (std::size_t i = 0; i < calls->size(); i += 4) {
+            if ((*calls)[i] < 0 || (*calls)[i] >= ControlCall::kWhats) {
+                return bad("calls: what " + std::to_string((*calls)[i]));
+            }
             f.calls.push_back({static_cast<ControlCall::What>((*calls)[i]),
                                static_cast<std::int32_t>((*calls)[i + 1]),
                                {static_cast<int>((*calls)[i + 2]),

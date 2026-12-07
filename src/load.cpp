@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -31,6 +32,9 @@ constexpr wchar_t kReleased[] = L"Global\\poe-re-load-released";
 constexpr DWORD kMirrorMs = 100;
 // A loader that failed shows why this long (its console, and --status).
 constexpr DWORD kFailedShowMs = 30000;
+// The overlay's unload: up to 5 s for the threads in its hooks to leave, up
+// to 30 s for a prepare in progress, and the scanner thread's last scan.
+constexpr DWORD kUnloadMs = 45000;
 
 // kStatusName: the newest loader's (`loader`) DLL slot, or its own failure.
 struct Mirror {
@@ -101,7 +105,8 @@ struct Loaded {
     bool other = false;
 };
 
-Loaded overlays_loaded(std::uint32_t pid, const std::wstring& ours) {
+// Empty (said why) when the game's module list cannot be read.
+std::optional<Loaded> overlays_loaded(std::uint32_t pid, const std::wstring& ours) {
     HANDLE snap = INVALID_HANDLE_VALUE;
     for (int i = 0; i < 10 && snap == INVALID_HANDLE_VALUE; ++i) {
         snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
@@ -110,9 +115,8 @@ Loaded overlays_loaded(std::uint32_t pid, const std::wstring& ours) {
         }
     }
     if (snap == INVALID_HANDLE_VALUE) {
-        std::fprintf(stderr, "module list failed (%lu): assuming an overlay runs\n",
-                     GetLastError());
-        return {false, true};
+        std::fprintf(stderr, "the game's module list could not be read (%lu)\n", GetLastError());
+        return std::nullopt;
     }
     MODULEENTRY32W entry{};
     entry.dwSize = sizeof(entry);
@@ -288,12 +292,14 @@ class Loader {
         ResetEvent(released_);
         SetEvent(g_stop);
         HANDLE wait[2] = {running_, released_};
-        const DWORD which = WaitForMultipleObjects(2, wait, FALSE, 30000);
+        const DWORD which = WaitForMultipleObjects(2, wait, FALSE, kUnloadMs + 15000);
         // Seen by the old loader by now (it released, or it is gone).
         ResetEvent(g_stop);
         if (which == WAIT_OBJECT_0 || which == WAIT_ABANDONED_0) {
             owned_ = true;
-        } else if (which != WAIT_OBJECT_0 + 1) {
+        } else if (which == WAIT_OBJECT_0 + 1) {
+            released_ok_ = true;
+        } else {
             std::fprintf(stderr, "the running loader did not stop\n");
             return false;
         }
@@ -315,12 +321,15 @@ class Loader {
     int load(std::uint32_t pid, const std::wstring& path) {
         // A switch only from an overlay that is there: a loader whose game
         // is gone (or that hangs) has nothing to hand over.
-        const Loaded loaded_now = overlays_loaded(pid, file_name(path));
-        if (loaded_now.ours) {
+        const auto loaded_now = overlays_loaded(pid, file_name(path));
+        if (!loaded_now) {
+            return fail("the game's module list could not be read");
+        }
+        if (loaded_now->ours) {
             std::printf("this build already runs in the game\n");
             return 0;
         }
-        const bool handover = loaded_now.other;
+        const bool handover = loaded_now->other;
         claim_mirror(path);
         process_ = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION |
                                    PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ |
@@ -353,20 +362,22 @@ class Loader {
             return fail("the DLL did not load");
         }
         Status s = Status::Installing;
-        for (int i = 0; i < 3000; ++i) {
+        constexpr DWORD kPollMs = 5;
+        for (DWORD i = 0; i < (poe::overlay::kPrepareMs + poe::overlay::kPrepareSlackMs) / kPollMs;
+             ++i) {
             mirror();
             s = static_cast<Status>(view_->status);
             if (s != Status::Installing) {
                 break;
             }
-            Sleep(5);
+            Sleep(kPollMs);
         }
         mirror();
         if (s != Status::Prepared) {
             char why[320];
             std::snprintf(why, sizeof(why), "not prepared (%s): %s", poe::overlay::status_name(s),
                           view_->note);
-            remote_thread(process_, free_library_, view_->module, 10000);
+            unload_dll();
             return fail(why);
         }
         std::printf("loaded and prepared in %.0f ms\n", ms_since(t0));
@@ -374,17 +385,31 @@ class Loader {
         // The switch: the old overlay out, this one in.
         const auto t1 = clock_now();
         if (handover && !take_over()) {
-            remote_thread(process_, free_library_, view_->module, 10000);
+            unload_dll();
             return fail("the running loader did not hand over (the old overlay stays)");
+        }
+        if (handover && !released_ok_) {
+            // Its loader went (the mutex is ours): did it unload its overlay?
+            const auto after = overlays_loaded(pid, file_name(path));
+            if (!after || after->other) {
+                unload_dll();
+                return fail(!after ? "the game's module list could not be read"
+                                   : "the old overlay is still loaded (its loader exited "
+                                     "without unloading it)");
+            }
         }
         const double out_ms = ms_since(t1);
         DWORD started = 1;
-        remote_thread(process_, view_->start, nullptr, 10000, &started);
+        if (!remote_thread(process_, view_->start, nullptr, 10000, &started)) {
+            // Still starting, or hung: its state is not known, so it stays.
+            return fail("start did not finish (the DLL stays loaded)");
+        }
         mirror();
         std::printf("switched in %.0f ms (the old one out in %.0f ms)\n", ms_since(t1), out_ms);
         if (started != 0) {
             char why[320];
             std::snprintf(why, sizeof(why), "start failed: %s", view_->note);
+            unload_dll();
             return fail(why);
         }
         if (handover) {
@@ -413,12 +438,37 @@ class Loader {
             return 0;
         }
         std::printf("unloading...\n");
-        const HMODULE module = view_->module;
-        remote_thread(process_, view_->unload, nullptr, 10000);
-        SetEvent(released_);
-        remote_thread(process_, free_library_, module, 10000);
+        if (!unload_dll()) {
+            // The newer loader (if any) finds the old overlay still loaded
+            // once this one has gone, and does not start its own.
+            mirror();
+            std::printf("FAILED: unload: %s\n", view_->note);
+            return 1;
+        }
         std::printf("unloaded\n");
         return 0;
+    }
+
+    // The overlay unloaded (poe_inproc_unload), kReleased set, and the DLL
+    // freed; only when the unload said it may go. False (said why) when it
+    // stays loaded.
+    bool unload_dll() {
+        const HMODULE module = view_->module;
+        DWORD code = 1;
+        if (!remote_thread(process_, view_->unload, nullptr, kUnloadMs, &code)) {
+            std::printf("unload did not finish: the DLL stays loaded\n");
+            return false;
+        }
+        if (code != 0) {
+            std::printf("unload failed (%s): the DLL stays loaded\n", view_->note);
+            return false;
+        }
+        SetEvent(released_);
+        if (!remote_thread(process_, free_library_, module, 10000)) {
+            std::printf("FreeLibrary did not finish\n");
+            return false;
+        }
+        return true;
     }
 
     HANDLE process_ = nullptr;
@@ -430,6 +480,8 @@ class Loader {
     Mirror* mirror_ = nullptr;
     LPTHREAD_START_ROUTINE free_library_ = nullptr;
     bool owned_ = false;
+    // take_over: the old loader said its overlay is out (kReleased).
+    bool released_ok_ = false;
 };
 
 }  // namespace

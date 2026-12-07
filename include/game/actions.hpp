@@ -1,10 +1,10 @@
 #pragma once
 
-#include "game/controls.hpp"
 #include "game/game.hpp"
-#include "game/grid.hpp"
-#include "game/player.hpp"
-#include "game/skills.hpp"
+#include "model/controls.hpp"
+#include "model/grid.hpp"
+#include "model/player.hpp"
+#include "model/skills.hpp"
 
 #include <cstdint>
 #include <mutex>
@@ -12,20 +12,6 @@
 #include <string>
 
 namespace poe {
-
-// One cast of a bound skill (QueueSkill). With `aim`, the hover is put on
-// that cell first.
-struct SkillUse {
-    std::uintptr_t skill = 0;
-    std::uintptr_t control = 0;
-    std::uint32_t action_index = 0;
-    std::optional<GridPoint> aim;
-};
-
-[[nodiscard]] inline SkillUse skill_use(const SkillSnapshot& skill,
-                                        std::optional<GridPoint> aim = {}) {
-    return {skill.address, skill.control, skill.action_index, aim};
-}
 
 // The game functions the overlay calls. Found once (resolve, scanner thread);
 // every call is guarded against faults, and refuses while the area is not
@@ -96,9 +82,8 @@ class GameControls final : public Controls {
     GameControls(Actions& actions, const PlayerSnapshot& player)
         : actions_(actions), player_(player) {}
 
-    void cast(const SkillSnapshot& skill, GridPoint at) override {
-        actions_.use_skill(player_, skill_use(skill, at));
-    }
+    void use_skill(const SkillUse& use) override { actions_.use_skill(player_, use); }
+    void use_flask(int slot) override { actions_.use_flask(player_, slot); }
     void move(std::uint16_t move_key, GridPoint at) override {
         actions_.move_to(player_, move_key, at);
     }

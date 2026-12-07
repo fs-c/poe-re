@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sim/sim.hpp"
+#include "app/sim.hpp"
 #include "sim/snapshot.hpp"
 
 #include <optional>
@@ -18,6 +18,9 @@ inline constexpr int kMapLayouts = 2;
 // Which way the map is up: the grid's +Y; the game camera's up, turning with
 // it; or as the game draws the ground (the camera's projection, flattened).
 enum class MapTurn : int { North, Camera, Perspective };
+
+// MapLook::zoom: multiples of the zoom that fits the whole area.
+inline constexpr sim::Limits<float> kZoomFit{0.25f, 64.0f};
 
 // How one layout draws the map. Opacities are 0 to 1, 0 leaves the layer out.
 struct MapLook {
@@ -79,9 +82,8 @@ inline constexpr const char* kMapOverlayWindow = "Map overlay";
 void draw_map(const sim::FrameSnapshot& snap, sim::Sim& sim, View& view,
               const std::optional<sim::Sim::LiveView>& live);
 
-// The panel's Map tab: whether and how the map is shown. True when a saved
-// option changed.
-bool map_tab(const sim::FrameSnapshot& snap, View& view);
+// The panel's Map tab: whether and how the map is shown.
+void map_tab(const sim::FrameSnapshot& snap, View& view);
 
 // Auto-play state on the ground of the game scene, behind the other windows.
 void draw_world(const sim::FrameSnapshot& snap, const View& view,
@@ -90,6 +92,10 @@ void draw_world(const sim::FrameSnapshot& snap, const View& view,
 // Loads and saves the Sim's config and the View in the ImGui ini
 // (%APPDATA%\poe-re\imgui.ini). Call once after ImGui::CreateContext.
 void install_settings(sim::Sim& sim, View& view);
-void mark_settings_dirty();
+// Once a frame: the ini is saved (ImGui's own timer) when what it would hold
+// has changed.
+void save_settings_when_changed();
+// Every value of the View into its limits.
+void sanitize(View& view);
 
 }  // namespace poe::ui

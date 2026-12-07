@@ -1,5 +1,6 @@
-#include "game/event_log.hpp"
-#include "game/json_line.hpp"
+#include "base/event_log.hpp"
+#include "base/json_line.hpp"
+#include "sim/auto_play.hpp"
 #include "sim/observer.hpp"
 #include "sim/resume.hpp"
 #include "test.hpp"
@@ -73,23 +74,29 @@ void test_fold_v1() {
     check(r->skipped == std::vector<GridPoint>{{336, 48}, {368, 48}}, "fold: cells given up");
     check(r->memos.size() == 2, "fold: a memo per entity");
     if (r->memos.size() == 2) {
+        // The log ends at t 19: each memo's time counts on from its line.
         const auto& a = r->memos[0];
         check(a.key.kind == TaskKind::Activate && a.key.id == 812 &&
                   a.key.place == GridPoint{200, 130} && a.failures == 3 &&
-                  a.gave_up == "clicks did not take" && a.invested_s == 4.0f,
-              "fold: the last memo line wins");
+                  a.gave_up == "clicks did not take" && a.invested_s == 8.0f,
+              "fold: the last memo line wins, its time invested counted to the log's end");
         const auto& b = r->memos[1];
-        check(b.key.kind == TaskKind::Loot && b.stalls == 1 && b.stalled_s == 3.5f &&
+        check(b.key.kind == TaskKind::Loot && b.stalls == 1 && b.stalled_s == 0.0f &&
                   b.invested_s < 0.0f,
-              "fold: a memo never acted on");
+              "fold: a memo never acted on, its ban run out by the log's end");
         const auto now = Clock::now();
         const Memo m = memo_from(a, now);
         check(m.gave_up == kGaveUpClicks, "fold: the reason is the build's own");
-        check(std::abs(m.invested_s(now) - 4.0f) < 0.01f, "fold: time invested");
+        check(std::abs(m.invested_s(now) - 8.0f) < 0.01f, "fold: time invested");
         check(memo_from(b, now).first == Clock::time_point{} &&
-                  memo_from(b, now).stalled_until > now,
-              "fold: still left alone");
+                  memo_from(b, now).stalled_until == Clock::time_point{},
+              "fold: a ban run out is not put back");
     }
+    // Ending at t 16, the ban logged at 15.5 for 3.5 s has 3 s left.
+    const auto early = fold_resume({kResumeV1.begin(), kResumeV1.begin() + 9});
+    check(early && early->memos.size() == 2 && early->memos[1].stalled_s == 3.0f &&
+              memo_from(early->memos[1], Clock::now()).stalled_until > Clock::now(),
+          "fold: still left alone for what is left of the ban");
     check(r->dropped.empty(), "fold: nothing dropped");
 }
 
@@ -108,6 +115,28 @@ void test_fold_rules() {
     check(r && r->memos.empty() && r->skipped.empty() && r->dropped.size() == 2,
           "fold: a kind of another version is dropped whole");
     check(r && r->running && r->seen.size() == 4, "fold: the rest is folded");
+    lines = kResumeV1;
+    lines.push_back(
+        R"({"t":20,"area":3,"ev":"autoplay","running":true,"to":[160,125],"learning":true,"mode":"learn","note":""})");
+    r = fold_resume(lines);
+    check(r && r->running && r->learning && r->destination == GridPoint{160, 125},
+          "fold: the learning mode");
+    AutoPlay play(Planning::NextTick);
+    play.resume(r->destination, r->learning, {});
+    check(play.on() && play.learning(), "fold: auto-play goes on learning");
+    lines = kResumeV1;
+    lines.push_back(
+        R"({"t":20,"area":3,"ev":"item","what":"appear","id":51,"name":"Chaos Orb","rarity":"Normal","path":"Metadata/Items/Currency/CurrencyRerollRare","pos":[300,200]})");
+    lines.push_back(
+        R"({"t":20,"area":3,"ev":"item","what":"appear","id":52,"name":"Scroll","rarity":"Normal","path":"","pos":[310,200]})");
+    lines.push_back(R"({"t":21,"area":3,"ev":"item","what":"gone","id":52,"name":"Scroll","rarity":"Normal","pos":[310,200]})");
+    lines.push_back(
+        R"({"t":21,"area":3,"ev":"poi","what":"appear","id":60,"kind":"waypoint","icon":"Waypoint","pos":[500,400],"hidden":false,"targetable":true,"opened":false,"encounter":false,"progress":0})");
+    r = fold_resume(lines);
+    check(r && r->items.size() == 1 && r->items[0].id == 51 && r->items[0].name == "Chaos Orb" &&
+              r->pois.size() == 1 && r->pois[0].kind == MapPoiKind::Waypoint &&
+              r->pois[0].at == GridPoint{500, 400},
+          "fold: the ground items still there, the POIs");
 }
 
 std::vector<std::string> read_lines(const std::filesystem::path& dir) {

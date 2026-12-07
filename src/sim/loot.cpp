@@ -1,6 +1,6 @@
 #include "sim/loot.hpp"
 
-#include "game/log.hpp"
+#include "base/log.hpp"
 #include "sim/beliefs.hpp"
 
 #include <algorithm>
@@ -85,7 +85,8 @@ std::optional<float> loot_worth(const AutoPlayConfig& cfg, const GroundItem& ite
 
 void Looter::judge(const std::vector<GroundItem>& ground, EntityMemory& memory,
                    Clock::time_point now) {
-    for (std::size_t i = 0; i < settling_.size() && !stopped_;) {
+    Memo& looting = memory[kind_key(TaskKind::Loot)];
+    for (std::size_t i = 0; i < settling_.size() && looting.gave_up == nullptr;) {
         const Pending& p = settling_[i];
         if (now - p.last < kSettle) {
             ++i;
@@ -103,27 +104,25 @@ void Looter::judge(const std::vector<GroundItem>& ground, EntityMemory& memory,
         }
         const float away = dist(p.end, p.item.at);
         if (redropped || (still && away <= kReach && !p.preempted)) {
-            ++failures_;
+            ++looting.failures;
             dbg("loot: %s not picked up (%s), %d in a row", p.item.name.c_str(),
-                redropped ? "dropped again, inventory full?" : "still there", failures_);
-            if (failures_ >= kMaxFailures) {
-                stopped_ = true;
+                redropped ? "dropped again, inventory full?" : "still there", looting.failures);
+            if (looting.failures >= kMaxFailures) {
+                looting.gave_up = kGaveUpPickups;
                 dbg("loot: stopped, restart auto-play to loot again");
             }
         } else if (still) {
             Memo& m = memory[loot_key(p.item)];
-            dbg("loot: %s walk cut short %.0f cells away, try %d", p.item.name.c_str(),
-                away, ++m.cut_short);
-            if (m.cut_short >= kMaxCutShort) {
-                m.gave_up = kGaveUpCutShort;
-            }
+            count_try(m, Try::CutShort, kMaxFailures, kMaxCutShort);
+            dbg("loot: %s walk cut short %.0f cells away, try %d", p.item.name.c_str(), away,
+                m.cut_short);
         } else {
-            failures_ = 0;
+            looting.failures = 0;
             dbg("loot: picked up %s", p.item.name.c_str());
         }
         settling_.erase(settling_.begin() + static_cast<std::ptrdiff_t>(i));
     }
-    if (stopped_) {
+    if (looting.gave_up != nullptr) {
         walking_.reset();
         settling_.clear();
     }
@@ -142,6 +141,11 @@ void Looter::preempted(GridPoint pos) {
     }
 }
 
+bool Looter::stopped(const EntityMemory& memory) {
+    const Memo* m = memory.find(kind_key(TaskKind::Loot));
+    return m != nullptr && m->gave_up != nullptr;
+}
+
 void Looter::propose(const World& w, EntityMemory& memory, std::vector<Task>& out) {
     if (!w.cfg.loot || w.cfg.loot_rules.empty()) {
         walking_.reset();
@@ -150,7 +154,7 @@ void Looter::propose(const World& w, EntityMemory& memory, std::vector<Task>& ou
     }
     const auto& ground = w.activity.ground_items;
     judge(ground, memory, w.now);
-    if (stopped_) {
+    if (stopped(memory)) {
         Task t;
         t.key = {TaskKind::Loot, 0, {}};
         t.label = "looting";

@@ -1,6 +1,7 @@
 #pragma once
 
-#include "game/event_log.hpp"
+#include "base/event_log.hpp"
+#include "base/json_line.hpp"
 #include "sim/movement.hpp"
 #include "sim/snapshot.hpp"
 
@@ -33,7 +34,7 @@ struct InputEvent {
 };
 
 // An "input" event. Window thread.
-void log_input(EventLog& log, const InputEvent& e);
+void log_input(EventSink& log, const InputEvent& e);
 
 // What a use of a movement skill did (Mover): a "travel" or "blink" event,
 // "v" kMoveVersion, with every MoveRecord field (positions in location cells,
@@ -41,10 +42,20 @@ void log_input(EventLog& log, const InputEvent& e);
 // `since_travel`, `since_blink`, `chain_s` and a travel cast's `after_land`
 // only when there is one. Read back (read_move) to seed MoveKnowledge.
 inline constexpr int kMoveVersion = 1;
-void log_move(EventLog& log, const MoveRecord& r);
+inline constexpr std::array<std::string_view, 2> kMoveKinds = {"travel", "blink"};
+void log_move(EventSink& log, const MoveRecord& r);
 // A "travel" or "blink" line of kMoveVersion as its record; none for any
 // other line.
 [[nodiscard]] std::optional<MoveRecord> read_move(std::string_view line);
+
+// An "item" event (Observer) read back: its id, and the item unless it is
+// gone. A "poi" event: the POI as it was then. None for another line.
+struct ItemEvent {
+    std::int32_t id = 0;
+    std::optional<GroundItem> item;
+};
+[[nodiscard]] std::optional<ItemEvent> read_item(const JsonLine& line);
+[[nodiscard]] std::optional<MapPoi> read_poi(const JsonLine& line);
 
 // What auto-play decided (Pilot): a "decision" event, "v" kDecisionVersion.
 //   chosen   the task it went with ({kind, id, label, worth, cost, risk,
@@ -66,7 +77,7 @@ void log_move(EventLog& log, const MoveRecord& r);
 //            why_not})
 inline constexpr int kDecisionVersion = 1;
 inline constexpr std::size_t kDecisionTasks = 8;
-void log_decision(EventLog& log, const PilotSnapshot& pilot);
+void log_decision(EventSink& log, const PilotSnapshot& pilot);
 
 // Writes to the event log what each tick's snapshot shows changing:
 //   player    the player's cell, at most every kMoveEvery
@@ -87,7 +98,8 @@ void log_decision(EventLog& log, const PilotSnapshot& pilot);
 //   walk      the area's walk grid, once per area, as a side file
 //             walk-<hash>.bin (poe_mem.py export-layout's packing)
 //   autoplay  auto-play started or stopped, its destination (`to`, when going
-//             somewhere instead of exploring), and the Pilot's mode changing
+//             somewhere instead of exploring; `learning` in the learning
+//             mode), and the Pilot's mode changing
 //   decision  the task auto-play chose changing, or Combat's careful stance
 //             (log_decision)
 //   ui        the game's menus: a game state above the in-game one (the Esc
@@ -104,7 +116,7 @@ class Observer {
     void resume(const std::vector<std::string>& lines);
 
     void tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_point now,
-              EventLog& log);
+              EventSink& log);
 
    private:
     void reset(int area);
@@ -120,17 +132,11 @@ class Observer {
     std::array<std::string, kFlaskSlots> flasks_{};  // key
     std::unordered_map<std::int32_t, GroundItem> items_;
 
-   public:
-    // The ground items it knows of (after resume, those of the log).
-    [[nodiscard]] const std::unordered_map<std::int32_t, GroundItem>& items() const {
-        return items_;
-    }
-
-   private:
     std::unordered_map<std::int32_t, unsigned> pois_;
     std::unordered_map<std::int32_t, bool> doors_;
     bool walk_written_ = false;
     bool running_ = false;
+    bool learning_ = false;
     std::optional<GridPoint> to_;
     PilotMode mode_ = PilotMode::Off;
     // The task last logged as chosen, and the stance with it.

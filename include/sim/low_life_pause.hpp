@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/life.hpp"
+#include "model/life.hpp"
 
 namespace poe::sim {
 

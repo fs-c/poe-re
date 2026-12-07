@@ -1,5 +1,5 @@
-#include "game/census.hpp"
-#include "game/event_log.hpp"
+#include "model/census.hpp"
+#include "base/event_log.hpp"
 #include "test.hpp"
 
 #include <algorithm>
@@ -59,7 +59,8 @@ void test_event_log_writes() {
     auto e = log.event("probe");
     e.add("n", std::int32_t{1});
     log.write(std::move(e));
-    log.write_file("side.bin", {1, 2, 3});
+    const std::vector<std::uint8_t> side{1, 2, 3};
+    log.write_file("side.bin", side);
     log.stop();
     std::vector<std::filesystem::path> logs;
     for (const auto& entry : std::filesystem::directory_iterator(dir)) {

@@ -1,6 +1,8 @@
 #include "sim/observer.hpp"
 
-#include "game/json_line.hpp"
+#include "sim/frame_log.hpp"
+
+#include "base/json_line.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -29,14 +31,6 @@ const char* input_kind(InputEvent::Kind k) {
     return "?";
 }
 
-// FNV-1a: names a walk grid's side file by its content.
-std::uint64_t fnv1a(const std::vector<std::uint8_t>& bytes) {
-    std::uint64_t h = 0xcbf29ce484222325ull;
-    for (const auto b : bytes) {
-        h = (h ^ b) * 0x100000001b3ull;
-    }
-    return h;
-}
 
 int step(std::int64_t current, std::int64_t max) {
     return max > 0 ? static_cast<int>(current * 20 / max) : 0;
@@ -46,19 +40,10 @@ int step(const VitalPool& p) {
     return step(p.current, p.max);
 }
 
-unsigned poi_state(bool targetable, bool opened, bool encounter, bool hidden, int progress) {
-    MapPoi p;
-    p.targetable = targetable;
-    p.opened = opened;
-    p.encounter = encounter;
-    p.hidden = hidden;
-    p.progress = static_cast<decltype(p.progress)>(progress);
-    return p.state();
-}
 
 }  // namespace
 
-void log_move(EventLog& log, const MoveRecord& r) {
+void log_move(EventSink& log, const MoveRecord& r) {
     auto e = log.event(r.blink ? "blink" : "travel");
     e.add("v", kMoveVersion);
     e.add("trial", r.trial).add("skill", static_cast<int>(r.skill));
@@ -131,7 +116,52 @@ std::optional<MoveRecord> read_move(std::string_view line) {
     return r;
 }
 
-void log_decision(EventLog& log, const PilotSnapshot& pilot) {
+std::optional<ItemEvent> read_item(const JsonLine& l) {
+    if (l.ev() != "item") {
+        return std::nullopt;
+    }
+    ItemEvent out;
+    out.id = static_cast<std::int32_t>(l.integer("id").value_or(0));
+    if (l.str("what").value_or("") == "gone") {
+        return out;
+    }
+    GroundItem it;
+    it.id = out.id;
+    it.name = l.str("name").value_or("");
+    it.path = l.str("path").value_or("");
+    it.at = l.point("pos").value_or(GridPoint{});
+    const auto rarity = l.str("rarity").value_or("");
+    for (std::uint8_t r = 0; r < std::size(kRarityNames); ++r) {
+        if (rarity == kRarityNames[r]) {
+            it.rarity = r;
+        }
+    }
+    out.item = std::move(it);
+    return out;
+}
+
+std::optional<MapPoi> read_poi(const JsonLine& l) {
+    if (l.ev() != "poi") {
+        return std::nullopt;
+    }
+    const auto kind = poi_kind_named(l.str("kind").value_or(""));
+    if (!kind) {
+        return std::nullopt;
+    }
+    MapPoi p;
+    p.id = static_cast<std::int32_t>(l.integer("id").value_or(0));
+    p.kind = *kind;
+    p.icon = l.str("icon").value_or("");
+    p.at = l.point("pos").value_or(GridPoint{});
+    p.hidden = l.boolean("hidden").value_or(false);
+    p.targetable = l.boolean("targetable").value_or(false);
+    p.opened = l.boolean("opened").value_or(false);
+    p.encounter = l.boolean("encounter").value_or(false);
+    p.progress = static_cast<std::uint8_t>(l.integer("progress").value_or(0));
+    return p;
+}
+
+void log_decision(EventSink& log, const PilotSnapshot& pilot) {
     const auto& d = pilot.decision;
     const auto object = [](const Task& t) {
         Event o;
@@ -190,7 +220,7 @@ void log_decision(EventLog& log, const PilotSnapshot& pilot) {
     log.write(std::move(e));
 }
 
-void log_input(EventLog& log, const InputEvent& e) {
+void log_input(EventSink& log, const InputEvent& e) {
     using Kind = InputEvent::Kind;
     auto ev = log.event("input");
     ev.add("what", input_kind(e.kind));
@@ -251,28 +281,17 @@ void Observer::resume(const std::vector<std::string>& lines) {
                 flasks_[static_cast<std::size_t>(slot)] = l->str("key").value_or("");
             }
         } else if (ev == "item") {
-            const auto id = static_cast<std::int32_t>(l->integer("id").value_or(0));
-            if (what == "gone") {
-                items_.erase(id);
-                continue;
-            }
-            GroundItem it;
-            it.id = id;
-            it.name = l->str("name").value_or("");
-            it.path = l->str("path").value_or("");
-            it.at = l->point("pos").value_or(GridPoint{});
-            const auto rarity = l->str("rarity").value_or("");
-            for (std::uint8_t r = 0; r < std::size(kRarityNames); ++r) {
-                if (rarity == kRarityNames[r]) {
-                    it.rarity = r;
+            if (const auto i = read_item(*l)) {
+                if (i->item) {
+                    items_[i->id] = *i->item;
+                } else {
+                    items_.erase(i->id);
                 }
             }
-            items_[id] = std::move(it);
         } else if (ev == "poi") {
-            pois_[static_cast<std::int32_t>(l->integer("id").value_or(0))] = poi_state(
-                l->boolean("targetable").value_or(false), l->boolean("opened").value_or(false),
-                l->boolean("encounter").value_or(false), l->boolean("hidden").value_or(false),
-                static_cast<int>(l->integer("progress").value_or(0)));
+            if (const auto p = read_poi(*l)) {
+                pois_[p->id] = p->state();
+            }
         } else if (ev == "door") {
             doors_[static_cast<std::int32_t>(l->integer("id").value_or(0))] =
                 l->boolean("closed").value_or(false);
@@ -280,6 +299,7 @@ void Observer::resume(const std::vector<std::string>& lines) {
             walk_written_ = true;
         } else if (ev == "autoplay") {
             running_ = l->boolean("running").value_or(false);
+            learning_ = l->boolean("learning").value_or(false);
             to_ = l->point("to");
             mode_ = pilot_mode_named(l->str("mode").value_or(""));
         }
@@ -287,7 +307,7 @@ void Observer::resume(const std::vector<std::string>& lines) {
 }
 
 void Observer::tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_point now,
-                    EventLog& log) {
+                    EventSink& log) {
     if (log.area() != area_) {
         reset(log.area());
     }
@@ -321,8 +341,8 @@ void Observer::tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_p
         log.write(std::move(e));
     }
 
-    if (snap.player && snap.player->life) {
-        const auto& l = *snap.player->life;
+    if (snap.life) {
+        const auto& l = *snap.life;
         const std::array<int, 6> v{step(l.life), l.life.max, step(l.mana),
                                    l.mana.max,   step(l.es),  l.es.max};
         if (v != vitals_) {
@@ -442,9 +462,7 @@ void Observer::tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_p
     if (!walk_written_ && activity.walk) {
         walk_written_ = true;
         const auto& w = *activity.walk;
-        char name[40];
-        std::snprintf(name, sizeof(name), "walk-%016llx.bin",
-                      static_cast<unsigned long long>(fnv1a(w.packed)));
+        const auto name = walk_file_name(w);
         auto e = log.event("walk");
         e.add("file", name).add("width", w.width).add("height", w.height);
         e.add("bytes_per_row", w.bytes_per_row).add("min_walk", static_cast<std::int32_t>(w.min_walk));
@@ -452,15 +470,19 @@ void Observer::tick(const FrameSnapshot& snap, std::chrono::steady_clock::time_p
         log.write_file(name, w.packed);
     }
 
-    if (snap.explore.running != running_ || snap.explore.destination != to_ ||
-        snap.pilot.mode != mode_) {
+    if (snap.explore.running != running_ || snap.explore.learning != learning_ ||
+        snap.explore.destination != to_ || snap.pilot.mode != mode_) {
         running_ = snap.explore.running;
+        learning_ = snap.explore.learning;
         to_ = snap.explore.destination;
         mode_ = snap.pilot.mode;
         auto e = log.event("autoplay");
         e.add("running", running_);
         if (to_) {
             e.add("to", *to_);
+        }
+        if (learning_) {
+            e.add("learning", true);
         }
         e.add("mode", pilot_mode_name(mode_)).add("note", snap.pilot.note);
         log.write(std::move(e));

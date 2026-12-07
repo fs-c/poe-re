@@ -1,11 +1,12 @@
 #include "build_id.hpp"
-#include "game/log.hpp"
+#include "base/log.hpp"
 #include "host/crash.hpp"
 #include "host/overlay.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <atomic>
 #include <cstdio>
 #include <string>
 
@@ -14,14 +15,29 @@ namespace {
 HANDLE g_ipc = nullptr;
 poe::overlay::IpcSlot* g_slot = nullptr;
 
-// A fault in preparing or starting fails the overlay rather than the game:
-// 0 for false, 1 for true, -1 for a fault (its code in `code`).
-int guarded(bool (*step)(), DWORD* code) {
+// The thread that prepares the overlay, and the unload asking it to stop.
+HANDLE g_boot = nullptr;
+std::atomic<bool> g_boot_stop{false};
+constexpr DWORD kPrepareRetryMs = 200;
+// How long unload waits for a prepare in progress to end.
+constexpr DWORD kBootWaitMs = poe::overlay::kPrepareMs + poe::overlay::kPrepareSlackMs;
+
+int guarded_seh(bool (*step)(), DWORD* code) {
     __try {
         return step() ? 1 : 0;
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
         return -1;
     }
+}
+
+// A fault in preparing or starting fails the overlay rather than the game:
+// 0 for false, 1 for true, -1 for a fault (its code in `code`). A probe
+// (host/crash.hpp): the fault is reported here, not recorded as a crash.
+int guarded(bool (*step)(), DWORD* code) {
+    poe::crash_probe_enter();
+    const int r = guarded_seh(step, code);
+    poe::crash_probe_leave();
+    return r;
 }
 
 bool failed_on_fault(int result, DWORD code, const char* step) {
@@ -36,7 +52,12 @@ bool failed_on_fault(int result, DWORD code, const char* step) {
 }
 
 DWORD WINAPI boot(LPVOID) {
-    for (int i = 0; i < 50; ++i) {
+    const ULONGLONG until = GetTickCount64() + poe::overlay::kPrepareMs;
+    while (GetTickCount64() < until) {
+        if (g_boot_stop.load()) {
+            poe::dbg("overlay prepare stopped (unload)");
+            return 1;
+        }
         DWORD code = 0;
         const int r = guarded(&poe::overlay::prepare_overlay, &code);
         if (failed_on_fault(r, code, "prepare")) {
@@ -45,7 +66,7 @@ DWORD WINAPI boot(LPVOID) {
         if (r == 1) {
             return 0;
         }
-        Sleep(200);
+        Sleep(kPrepareRetryMs);
     }
     poe::dbg("overlay prepare gave up");
     poe::overlay::report(poe::overlay::Status::Failed, "overlay prepare gave up");
@@ -62,6 +83,10 @@ namespace poe::overlay {
 
 void report(Status status, const char* note) {
     if (g_slot == nullptr) {
+        return;
+    }
+    if (status != Status::Failed &&
+        InterlockedCompareExchange(&g_slot->status, 0, 0) == static_cast<LONG>(Status::Failed)) {
         return;
     }
     if (note != nullptr) {
@@ -85,16 +110,30 @@ void report_fault(const char* note) {
 extern "C" __declspec(dllexport) DWORD WINAPI poe_inproc_start(LPVOID) {
     DWORD code = 0;
     const int r = guarded(&poe::overlay::start_overlay, &code);
-    failed_on_fault(r, code, "start");
+    if (failed_on_fault(r, code, "start")) {
+        // Whatever it had set up comes out with the unload.
+        return 1;
+    }
     return r == 1 ? 0 : 1;
 }
 
+// 0 once the DLL may be freed; 1 (reported Failed) when it must stay.
 extern "C" __declspec(dllexport) DWORD WINAPI poe_inproc_unload(LPVOID) {
-    poe::overlay::uninstall_overlay();
-    return 0;
+    g_boot_stop.store(true);
+    if (g_boot != nullptr) {
+        if (WaitForSingleObject(g_boot, kBootWaitMs) != WAIT_OBJECT_0) {
+            poe::dbg("unload: the overlay is still preparing");
+            poe::overlay::report(poe::overlay::Status::Failed,
+                                 "unload: the overlay is still preparing: the DLL stays loaded");
+            return 1;
+        }
+        CloseHandle(g_boot);
+        g_boot = nullptr;
+    }
+    return poe::overlay::uninstall_overlay() ? 0 : 1;
 }
 
-BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(instance);
         poe::crash_install(instance);
@@ -110,8 +149,8 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
         g_ipc = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
                                    sizeof(poe::overlay::IpcSlot), name.c_str());
         if (g_ipc != nullptr) {
-            g_slot = static_cast<poe::overlay::IpcSlot*>(MapViewOfFile(
-                g_ipc, FILE_MAP_WRITE, 0, 0, sizeof(poe::overlay::IpcSlot)));
+            g_slot = static_cast<poe::overlay::IpcSlot*>(
+                MapViewOfFile(g_ipc, FILE_MAP_WRITE, 0, 0, sizeof(poe::overlay::IpcSlot)));
             if (g_slot != nullptr) {
                 g_slot->module = instance;
                 g_slot->unload = &poe_inproc_unload;
@@ -122,12 +161,24 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
                 g_slot->status = static_cast<LONG>(poe::overlay::Status::Installing);
             }
         }
-        HANDLE thread = CreateThread(nullptr, 0, &boot, nullptr, 0, nullptr);
-        if (thread != nullptr) {
-            CloseHandle(thread);
+        g_boot = CreateThread(nullptr, 0, &boot, nullptr, 0, nullptr);
+        if (g_boot == nullptr) {
+            poe::overlay::report(poe::overlay::Status::Failed, "the prepare thread did not start");
         }
     } else if (reason == DLL_PROCESS_DETACH) {
+        if (reserved != nullptr) {
+            // The process is going down, its other threads gone: nothing is
+            // waited for, and nothing needs taking out.
+            poe::overlay::process_exiting();
+            return TRUE;
+        }
+        // FreeLibrary: the loader has unloaded the overlay already
+        // (poe_inproc_unload returned 0), so this finds nothing to do.
         poe::overlay::uninstall_overlay();
+        if (g_boot != nullptr) {
+            CloseHandle(g_boot);
+            g_boot = nullptr;
+        }
         if (g_slot != nullptr) {
             UnmapViewOfFile(g_slot);
             g_slot = nullptr;

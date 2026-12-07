@@ -5,8 +5,13 @@ flask and skill automation, an area map, and auto-play (explores an area,
 fighting and looting on the way).
 
 - `src/host` — DLL lifetime, DXGI/MinHook, scanner, Present / Area_Tick trampolines
+- `src/app` — the `Sim`: reads the game into a tick's input, runs the `Core`,
+  publishes the snapshot (threads meet here)
 - `src/game` — in-process reads, AOBs, offsets, game function calls
-- `src/sim` — the tick: snapshot, automators, auto-play (`AutoPlay`: no game in it)
+- `src/sim` — the `Core` (the tick: automators, auto-play, resume, what goes to
+  the event log) and everything under it; no game in it
+- `src/model`, `src/base` — what the game is read into (snapshots, `Controls`),
+  and the event log and its JSON lines; no game in them either
 - `src/ui` — ImGui panel, map, world overlay, settings
 - `tests` — `sim-test`: the planner, the automators, and auto-play whole,
   playing in a world of its own (`tests/toy_world.hpp`), without the game
@@ -32,8 +37,10 @@ tools/deploy.sh pull           # the event log and layouts back into the repo
 tools/beliefs.sh               # the same measuring here, over the log pulled back
 ```
 
-Everything in `sim-test` (and `explore-plan-cli`) has nothing of Windows in it
-and also builds with any C++20 compiler: the `native` CMake preset
+Everything in `sim-test` (and `explore-plan-cli`, `belief-check`) is the
+`poe-core` library (`src/{model,base,sim}`), which has nothing of Windows in it
+(the build fails when it includes `game/`, `host/`, `ui/` or `app/`) and also
+builds with any C++20 compiler: the `native` CMake preset
 (`build-native/`), which `tools/test.sh` uses. There the auto-play suite also
 explores every layout in `layouts/`.
 
@@ -47,8 +54,8 @@ the game does. Three pieces keep it honest:
   and what relies on it. The Sim and the toy world take their numbers from
   there; the toy world models nothing else.
 - **Frames** (`include/sim/frame_log.hpp`): while auto-play is on, every tick
-  goes to the event log as it was: what auto-play was given and what it handed
-  the game. (Enough to play the tick again: `tests/frame_log_test.cpp`.)
+  goes to the event log as it was: what auto-play was given and every call the
+  tick handed the game (auto-play's, the flasks' and skills', the UI's). (Enough to play the tick again: `tests/frame_log_test.cpp`.)
 - **`belief-check`** (`include/sim/belief_check.hpp`) measures each belief from
   frames: how long until a cast showed, how far from an item the player was
   when it went, whether a swing with a move handed over still landed. In

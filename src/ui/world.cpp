@@ -1,4 +1,5 @@
 #include "ui/ui.hpp"
+#include "sim/beliefs.hpp"
 #include "ui/widgets.hpp"
 
 #include "imgui.h"
@@ -86,7 +87,7 @@ void draw_world(const sim::FrameSnapshot& snap, const View& view,
     // Where the client keeps entities awake: a square about the player.
     {
         constexpr int kSegments = 24;  // a side, so the edge stays on the ground
-        const float h = static_cast<float>(kAwakeRange) * kCellWorld;
+        const float h = static_cast<float>(sim::belief::kAwakeRange) * kCellWorld;
         const float corners[5][2] = {{-h, -h}, {h, -h}, {h, h}, {-h, h}, {-h, -h}};
         ImVec2 prev{};
         bool have_prev = false;

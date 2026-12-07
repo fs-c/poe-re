@@ -1,6 +1,6 @@
 #include "game/handle.hpp"
 
-#include "game/log.hpp"
+#include "base/log.hpp"
 #include "game/offsets.hpp"
 #include "game/pattern.hpp"
 
@@ -188,6 +188,7 @@ ComponentSet read_components(const Game& game, const GameObjectHandle& handle) {
     ComponentSet out{};
     ComponentMapEntry entries[kMaxComponentMapEntries];
     const std::size_t n = read_component_entries(game, handle, entries);
+    out.read = n > 0;
     const auto& keys = g_learned.keys;
     for (std::size_t t = 0; t < keys.size(); ++t) {
         for (std::size_t i = 0; i < n; ++i) {

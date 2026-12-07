@@ -1,7 +1,7 @@
 #pragma once
 
-#include "game/activity.hpp"
-#include "game/skills.hpp"
+#include "model/activity.hpp"
+#include "model/skills.hpp"
 #include "sim/config.hpp"
 #include "sim/explore_plan.hpp"
 #include "sim/movement.hpp"
@@ -32,6 +32,9 @@ enum class TaskKind : std::uint8_t {
     Guard,     // stay by a clicked POI while its monsters come
     Explore,   // on along the route
     Learn,     // a trial of the learning mode (Trainer)
+    // Not a task: a closed door opened on the way (DoorOpener), keyed for
+    // its memo only.
+    Door,
 };
 [[nodiscard]] const char* task_kind_name(TaskKind kind);
 // By its name; empty for none.
@@ -160,7 +163,11 @@ inline constexpr char kGaveUpClicks[] = "clicks did not take";
 inline constexpr char kGaveUpStayed[] = "stayed by";
 inline constexpr char kGaveUpBudget[] = "taking longer than it is worth";
 inline constexpr char kGaveUpStalled[] = "moving there got nowhere";
-// The reason of that text; one of another build is kept as it is.
+// Kinds as a whole: pickups that did not take in a row (a full inventory
+// drops what it picks up again), POIs of one kind given up in a row.
+inline constexpr char kGaveUpPickups[] = "pickups did not take";
+inline constexpr char kGaveUpKind[] = "clicks on its kind do not take";
+// The reason of that text; null for a text of no reason this build knows.
 [[nodiscard]] const char* gave_up_named(std::string_view text);
 
 // What has happened with an entity, for every part alike: how many times
@@ -180,6 +187,23 @@ struct Memo {
     // Seconds since it was first acted on, 0 when never.
     [[nodiscard]] float invested_s(std::chrono::steady_clock::time_point now) const;
 };
+
+// What came of one try at an entity, a click and the game's walk to it: it
+// took, it did not (with the player there), or the walk was cut short (which
+// says nothing of the click).
+enum class Try : std::uint8_t { Took, Failed, CutShort };
+// Counts a try on its memo: one that took clears the counts; failures and
+// walks cut short count up, and at `max_failures` or `max_cut_short` it is
+// given up for good (kGaveUpClicks, kGaveUpCutShort). True when this try gave
+// it up.
+bool count_try(Memo& m, Try t, int max_failures, int max_cut_short);
+
+// A part's kind as a whole has a memo too, under id 0 (no entity has it):
+// looting, `kind_key(TaskKind::Loot)`, and each POI kind,
+// `kind_key(TaskKind::Activate, kind)`.
+[[nodiscard]] inline TaskKey kind_key(TaskKind kind, int sub = 0) {
+    return {kind, 0, {sub, 0}};
+}
 
 class EntityMemory {
    public:

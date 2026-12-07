@@ -1,13 +1,14 @@
 #pragma once
 
-#include "game/activity.hpp"
+#include "model/activity.hpp"
 #include "sim/explore_plan.hpp"
 #include "sim/movement.hpp"
 
 #include <atomic>
 #include <chrono>
 #include <cstdint>
-#include <future>
+#include <functional>
+#include <thread>
 #include <memory>
 #include <optional>
 #include <string>
@@ -19,7 +20,7 @@ namespace poe::sim {
 enum class CoverState : std::uint8_t {
     None = 0,     // no reachable floor, or no plan yet and not covered
     Open = 1,     // reachable, not seen yet
-    Covered = 2,  // within kKnownRange of where the player has been
+    Covered = 2,  // within belief::kKnownRange of where the player has been
     Skipped = 3,  // a stop for it was stuck or unreachable
 };
 
@@ -35,12 +36,12 @@ struct ExploreStop {
     GridPoint at{};
     int number = 0;  // position in the tour, from 1
     StopState state = StopState::Pending;
-    // The planned walk from the previous stop (empty for the first).
-    std::vector<GridPoint> link;
 };
 
 struct ExploreSnapshot {
     bool running = false;
+    // Running in the learning mode (AutoPlay).
+    bool learning = false;
     bool done = false;
     std::string note;
     int stops_left = 0;
@@ -54,6 +55,9 @@ struct ExploreSnapshot {
     // in its fixed walking order.
     std::vector<GridPoint> path;
     std::vector<ExploreStop> stops;
+    // The tour still ahead from the end of the leg: the pending stops in
+    // order, each joined to the one before by its planned walk.
+    std::vector<GridPoint> tour_ahead;
     // `tour` counts the plans of the tour; `tour_reason` says why the last one
     // happened.
     int tour = 0;
@@ -62,7 +66,8 @@ struct ExploreSnapshot {
     int stop_current = 0;  // number of the stop being walked to, 0 when none
     int stuck = 0;         // stucks on the current stop
     float leg_left = 0.0f;  // location cells to go on the current leg
-    // CoverState per cover cell (kCoverBlock location cells), row-major.
+    // CoverState per cover cell (cover_block location cells), row-major.
+    int cover_block = kCoverBlock;
     int cover_w = 0;
     int cover_h = 0;
     std::vector<std::uint8_t> cover;
@@ -121,7 +126,7 @@ class Explorer {
     void go_to(GridPoint at);
     void stop();
     [[nodiscard]] bool running() const { return running_; }
-    // Every tick: coverage within kKnownRange of the player (the client knows
+    // Every tick: coverage within belief::kKnownRange of the player (the client knows
     // every entity there), and planning while running. `model` prices the
     // next leg planned.
     void update(const ActivitySnapshot& activity, const MoveModel& model,
@@ -228,7 +233,20 @@ class Explorer {
     std::chrono::steady_clock::time_point wiggle_until_{};
     float wiggle_base_ = 0.0f;
 
-    std::future<JobResult> job_;
+    // A plan being made: on its own thread (Planning::Worker), joined when
+    // taken or cancelled (a thread the process has ended already joins at
+    // once, so a static Explorer going at process exit does not hang); or
+    // made when taken (Planning::NextTick).
+    struct Job {
+        std::function<JobResult()> make;
+        std::thread thread;
+        struct Out {
+            std::atomic<bool> done{false};
+            JobResult result;
+        };
+        std::shared_ptr<Out> out;
+    };
+    std::optional<Job> job_;
     std::shared_ptr<Cancel> job_cancel_;
     bool job_tour_ = false;
 };

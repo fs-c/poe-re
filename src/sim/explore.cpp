@@ -1,6 +1,7 @@
 #include "sim/explore.hpp"
+#include "sim/beliefs.hpp"
 
-#include "game/log.hpp"
+#include "base/log.hpp"
 
 #include <algorithm>
 #include <climits>
@@ -55,15 +56,15 @@ Explorer::~Explorer() {
 }
 
 void Explorer::cancel_job() {
-    if (!job_.valid()) {
+    if (!job_) {
         return;
     }
     job_cancel_->store(true);
-    if (planning_ == Planning::Worker) {
-        job_.wait();
+    if (job_->thread.joinable()) {
+        job_->thread.join();
     }
     // One not made yet (Planning::NextTick) never is.
-    job_ = {};
+    job_.reset();
 }
 
 void Explorer::reset() {
@@ -177,7 +178,7 @@ void Explorer::restore(const std::shared_ptr<const WalkMap>& walk,
                        const std::vector<GridPoint>& skipped) {
     track_walk(walk);
     for (const auto& p : seen) {
-        coverage_.stamp(p, kKnownRange);
+        coverage_.stamp(p, belief::kKnownRange);
     }
     for (const auto& p : skipped) {
         if (p.x >= 0 && p.y >= 0 && p.x < walk->width && p.y < walk->height) {
@@ -196,11 +197,8 @@ void Explorer::launch(GridPoint from, std::optional<GridPoint> goal) {
             coverage.mark(static_cast<int>(c));
         }
     }
-    job_ = std::async(
-        planning_ == Planning::Worker ? std::launch::async : std::launch::deferred,
-        [walk = walk_, nav = nav_, coverage = std::move(coverage), from, goal,
-         model = model_, destination = destination_,
-         cancel = job_cancel_]() {
+    auto make = [walk = walk_, nav = nav_, coverage = std::move(coverage), from, goal,
+                 model = model_, destination = destination_, cancel = job_cancel_]() {
             JobResult r;
             r.nav = nav;
             if (!r.nav) {
@@ -218,25 +216,41 @@ void Explorer::launch(GridPoint from, std::optional<GridPoint> goal) {
                                     model, cancel.get());
                 return r;
             }
-            r.tour = plan_tour(*r.nav, coverage, from, kKnownRange, model, destination,
+            r.tour = plan_tour(*r.nav, coverage, from, belief::kKnownRange, model, destination,
                                cancel.get());
             if (r.tour && !r.tour->stops.empty()) {
                 r.path = r.tour->legs.front();
             }
             return r;
+        };
+    job_.emplace();
+    if (planning_ == Planning::Worker) {
+        job_->out = std::make_shared<Job::Out>();
+        job_->thread = std::thread([make = std::move(make), out = job_->out] {
+            out->result = make();
+            out->done.store(true, std::memory_order_release);
         });
+    } else {
+        job_->make = std::move(make);
+    }
 }
 
 void Explorer::take_job() {
-    if (!job_.valid()) {
+    if (!job_) {
         return;
     }
-    // A deferred plan is made here, on the tick after it was asked for.
-    if (planning_ == Planning::Worker &&
-        job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
-        return;
+    JobResult r;
+    if (job_->thread.joinable()) {
+        if (!job_->out->done.load(std::memory_order_acquire)) {
+            return;
+        }
+        job_->thread.join();
+        r = std::move(job_->out->result);
+    } else {
+        // A deferred plan is made here, on the tick after it was asked for.
+        r = job_->make();
     }
-    JobResult r = job_.get();
+    job_.reset();
     if (!r.nav) {
         running_ = false;
         note_ = "walk grid has no floor";
@@ -366,7 +380,7 @@ void Explorer::update(const ActivitySnapshot& activity, const MoveModel& model,
     }
     track_walk(activity.walk);
     const GridPoint pos = activity.pos;
-    coverage_.stamp(pos, kKnownRange);
+    coverage_.stamp(pos, belief::kKnownRange);
     take_job();
     if (running_) {
         plan(pos, now);
@@ -378,7 +392,7 @@ void Explorer::update(const ActivitySnapshot& activity, const MoveModel& model,
 }
 
 void Explorer::plan(GridPoint pos, Clock::time_point now) {
-    if (job_.valid()) {
+    if (job_) {
         if (path_.empty()) {
             note_ = job_tour_ ? "planning route" : "planning leg";
         }
@@ -606,19 +620,7 @@ ExploreSnapshot Explorer::snapshot() const {
                 }
                 ++s.stops_left;
             }
-            ExploreStop stop{tour_->stops[i].at, static_cast<int>(i) + 1, state, {}};
-            if (state == StopState::Pending) {
-                const auto& link = tour_->legs[i];
-                const std::size_t stride = (std::max<std::size_t>)(
-                    1, (link.size() + kMaxDrawnPath - 1) / kMaxDrawnPath);
-                for (std::size_t k = 0; k < link.size(); k += stride) {
-                    stop.link.push_back(link[k]);
-                }
-                if (!link.empty()) {
-                    stop.link.push_back(link.back());
-                }
-            }
-            s.stops.push_back(std::move(stop));
+            s.stops.push_back({tour_->stops[i].at, static_cast<int>(i) + 1, state});
         }
     }
     if (path_i_ < path_.size()) {
@@ -632,6 +634,33 @@ ExploreSnapshot Explorer::snapshot() const {
             s.path.push_back(path_[i]);
         }
         s.path.push_back(path_.back());
+    }
+    if (!s.path.empty()) {
+        s.tour_ahead.push_back(s.path.back());
+    }
+    // The current stop is where the leg ends; a stop after a pending one is
+    // walked to by its planned walk, after any other straight from there.
+    int last = -1;
+    for (std::size_t i = 0; i < s.stops.size(); ++i) {
+        const auto& stop = s.stops[i];
+        if (stop.state != StopState::Pending) {
+            continue;
+        }
+        if (stop.number != s.stop_current || s.tour_ahead.empty()) {
+            if (!s.tour_ahead.empty() && stop.number == last + 1) {
+                const auto& link = tour_->legs[i];
+                const std::size_t stride = (std::max<std::size_t>)(
+                    1, (link.size() + kMaxDrawnPath - 1) / kMaxDrawnPath);
+                for (std::size_t k = 0; k < link.size(); k += stride) {
+                    s.tour_ahead.push_back(link[k]);
+                }
+                if (!link.empty()) {
+                    s.tour_ahead.push_back(link.back());
+                }
+            }
+            s.tour_ahead.push_back(stop.at);
+        }
+        last = stop.number;
     }
     s.cover_w = coverage_.width();
     s.cover_h = coverage_.height();

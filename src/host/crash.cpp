@@ -13,6 +13,7 @@ namespace {
 HMODULE g_module = nullptr;
 PVOID g_veh = nullptr;
 LPTOP_LEVEL_EXCEPTION_FILTER g_prev_uef = nullptr;
+bool g_filter_in = false;
 DWORD g_tls = TLS_OUT_OF_INDEXES;
 volatile LONG g_reported = 0;
 
@@ -255,6 +256,12 @@ LONG WINAPI on_unhandled(EXCEPTION_POINTERS* info) {
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
+void debug_line(const char* text) {
+    char line[256];
+    std::snprintf(line, sizeof(line), "[poe-re] %s\n", text);
+    OutputDebugStringA(line);
+}
+
 }  // namespace
 
 void crash_probe_enter() noexcept {
@@ -281,7 +288,32 @@ void crash_install(HMODULE module) {
     if (g_veh == nullptr) {
         g_veh = AddVectoredExceptionHandler(1, &on_vectored);
     }
+}
+
+void crash_filter_install() {
+    if (g_filter_in) {
+        return;
+    }
     g_prev_uef = SetUnhandledExceptionFilter(&on_unhandled);
+    g_filter_in = true;
+}
+
+bool crash_filter_uninstall() {
+    if (!g_filter_in) {
+        return true;
+    }
+    g_filter_in = false;
+    const LPTOP_LEVEL_EXCEPTION_FILTER head = SetUnhandledExceptionFilter(g_prev_uef);
+    if (head == &on_unhandled) {
+        g_prev_uef = nullptr;
+        return true;
+    }
+    // Another filter went in after ours, and passes faults on to it: put it
+    // back. Ours stays in its chain, called once this DLL is gone.
+    SetUnhandledExceptionFilter(head);
+    debug_line("another unhandled-exception filter went in after ours: it is left in place, "
+               "and calls into this DLL once it is unloaded");
+    return false;
 }
 
 void crash_uninstall() {
@@ -289,10 +321,7 @@ void crash_uninstall() {
         RemoveVectoredExceptionHandler(g_veh);
         g_veh = nullptr;
     }
-    if (g_prev_uef != nullptr || g_module != nullptr) {
-        SetUnhandledExceptionFilter(g_prev_uef);
-        g_prev_uef = nullptr;
-    }
+    crash_filter_uninstall();
     if (g_tls != TLS_OUT_OF_INDEXES) {
         TlsFree(g_tls);
         g_tls = TLS_OUT_OF_INDEXES;

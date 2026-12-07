@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/grid.hpp"
+#include "model/grid.hpp"
 #include "sim/learned.hpp"
 
 #include <algorithm>
@@ -71,6 +71,12 @@ inline constexpr float kBlinkCast = 0.05f;
 // the game (casts aimed ~130 out were): aims go out to MoveModel::aim_cap,
 // which the Mover learns, from this far, known to go out.
 inline constexpr int kAimCap = 80;
+// A cast aimed this much further than the furthest one that went out finds
+// out whether the game takes it (MoveKnowledge::aim_cap): the furthest aim
+// auto-play makes is the aim cap and this, and a cell's rounding.
+inline constexpr float kAimProbe = 10.0f;
+inline constexpr float kAimFurthest = static_cast<float>(kAimCap) + kAimProbe + 2.0f;
+
 // A move toward a point closer than this does not move the player (the click
 // lands where it stands).
 inline constexpr float kMinStep = 8.0f;

@@ -1,9 +1,9 @@
 #pragma once
 
-#include "game/activity.hpp"
-#include "game/controls.hpp"
-#include "game/life.hpp"
-#include "game/skills.hpp"
+#include "model/activity.hpp"
+#include "model/controls.hpp"
+#include "model/life.hpp"
+#include "model/skills.hpp"
 #include "sim/config.hpp"
 #include "sim/decide.hpp"
 #include "sim/explore.hpp"
@@ -62,8 +62,9 @@ class AutoPlay {
     void restore(const std::shared_ptr<const WalkMap>& walk, const std::vector<GridPoint>& seen,
                  const std::vector<GridPoint>& skipped);
     // ... and auto-play running again as it did: exploring, or to
-    // `destination`, with what it remembered of each entity.
-    void resume(std::optional<GridPoint> destination,
+    // `destination` (in the learning mode when `learning`: its trials begin
+    // again), with what it remembered of each entity.
+    void resume(std::optional<GridPoint> destination, bool learning,
                 const std::vector<std::pair<TaskKey, Memo>>& memos);
     // Records of movement skill uses from before (the event log), learned from.
     void seed_moves(const std::vector<MoveRecord>& records) { pilot_.seed_moves(records); }

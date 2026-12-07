@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace poe;
@@ -448,6 +449,39 @@ void test_explorer_trip() {
     check(back && back->x > 300, "explorer trip: walks back after being moved off");
 }
 
+// Planning on a worker thread, as the overlay does: the plan is taken once it
+// is done, and an Explorer that goes while one is being made joins it.
+void test_explorer_worker() {
+    auto walk = std::make_shared<WalkMap>();
+    walk->width = 600;
+    walk->height = 300;
+    walk->bytes_per_row = 300;
+    walk->packed.assign(300 * 300, 0x11);
+    ActivitySnapshot act;
+    act.valid = true;
+    act.walk = walk;
+    act.pos = {100, 150};
+    {
+        Explorer e(Planning::Worker);
+        e.go_to({400, 150});
+        bool planned = false;
+        for (int i = 0; i < 2000 && !planned; ++i) {
+            e.update(act, MoveModel{}, std::chrono::steady_clock::now());
+            planned = e.snapshot().stop_total == 1;
+            if (!planned) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        check(planned, "explorer worker: the plan is taken once made");
+    }
+    {
+        Explorer e(Planning::Worker);
+        e.start();
+        e.update(act, MoveModel{}, std::chrono::steady_clock::now());
+    }
+    check(true, "explorer worker: one going while it plans joins it");
+}
+
 // On noise, nodes are connected exactly when their floor is by location-cell
 // steps (a diagonal needing both side cells open).
 void test_exact(int percent_open) {
@@ -618,6 +652,7 @@ void test_explore_plan() {
     test_thin_wall();
     test_trip();
     test_explorer_trip();
+    test_explorer_worker();
     for (const int percent : {40, 55, 60, 70, 85}) {
         test_exact(percent);
     }

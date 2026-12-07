@@ -1,9 +1,9 @@
 #pragma once
 
-#include "game/actions.hpp"
-#include "game/activity.hpp"
-#include "game/life.hpp"
-#include "game/skills.hpp"
+#include "model/controls.hpp"
+#include "model/activity.hpp"
+#include "model/life.hpp"
+#include "model/skills.hpp"
 #include "sim/config.hpp"
 #include "sim/keep_up.hpp"
 

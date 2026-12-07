@@ -1,7 +1,6 @@
 #include "sim/pilot.hpp"
 
-#include "game/log.hpp"
-#include "game/offsets.hpp"
+#include "base/log.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -13,8 +12,6 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-// Ticks further apart than this mean the game was not running (paused).
-constexpr auto kTickGap = std::chrono::milliseconds(250);
 // Walking distances: how far out (location cells), from how far along the
 // route, and how far their origin moves before they are built again.
 constexpr float kAroundField = 300.0f;
@@ -187,7 +184,7 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
     // move waits for its hit); nor (until we know which can be) is a travel
     // skill: decisions are made from where it lands.
     const bool interacting = skills->current_action != 0 &&
-                             skills->current_skill_id == off::kSkillIdInteract;
+                             skills->current_skill_id == kSkillIdInteract;
     const bool travelling = mover_.travelling();
     const bool swinging = combat_.swinging(*skills, now) && !travelling && !interacting;
     const Lock lock = travelling || swinging              ? Lock::Atomic
@@ -314,7 +311,7 @@ PilotSnapshot Pilot::decide(const AutoPlayConfig& cfg, const ActivitySnapshot& a
             }
             break;
         case Intent::Do::Cast:
-            ctl.cast(*in.skill, in.at);
+            ctl.use_skill(skill_use(*in.skill, in.at));
             mover_.interrupted(now);
             break;
         case Intent::Do::Interact:
@@ -367,7 +364,8 @@ void Pilot::open_doors(const World& w, GridPoint here, Intent& in) {
     if (in.what != Intent::Do::Move || !w.can_cast) {
         return;
     }
-    const auto door = doors_.tick(w.activity, {here, in.at}, here, w.interacting, w.now);
+    const auto door =
+        doors_.tick(w.activity, {here, in.at}, here, w.interacting, w.now, memory_);
     if (!door && doors_.note().empty()) {
         return;
     }

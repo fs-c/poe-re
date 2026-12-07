@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/grid.hpp"
+#include "model/grid.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -9,9 +9,11 @@
 #include <cstdio>
 #include <filesystem>
 #include <mutex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 namespace poe {
@@ -51,6 +53,23 @@ class Event {
 // A JSON string literal of `s`, quotes included.
 void json_string(std::string& out, std::string_view s);
 
+// Where events go: the event log (EventLog), or a test's tape.
+class EventSink {
+   public:
+    // Any thread. An event of kind `ev` with the header filled in.
+    [[nodiscard]] virtual Event event(std::string_view ev) const = 0;
+    virtual void write(Event&& e) = 0;
+    // Any thread. A side file <name>, written unless one of that name exists.
+    // The bytes are copied only when it is new.
+    virtual void write_file(const std::string& name, std::span<const std::uint8_t> bytes) = 0;
+    // The area number in every event from now on.
+    virtual void set_area(int n) = 0;
+    [[nodiscard]] virtual int area() const = 0;
+
+   protected:
+    ~EventSink() = default;
+};
+
 // A file in the log's directory, for the size cap.
 struct LogFile {
     std::string name;
@@ -89,7 +108,7 @@ struct LogProcess {
 // Lines are queued from any thread and written by the log's own thread, which
 // flushes about once a second. While it runs every debug log line is an event
 // ("log").
-class EventLog {
+class EventLog final : public EventSink {
    public:
     static constexpr std::uint64_t kSegmentBytes = 64ull << 20;
     // Lines queued before the writer drops them (counted in a "dropped" event).
@@ -121,15 +140,15 @@ class EventLog {
     [[nodiscard]] std::vector<std::string> take_resume();
 
     // The area number in every line from now on.
-    void set_area(int n) { area_.store(n, std::memory_order_relaxed); }
-    [[nodiscard]] int area() const { return area_.load(std::memory_order_relaxed); }
+    void set_area(int n) override { area_.store(n, std::memory_order_relaxed); }
+    [[nodiscard]] int area() const override { return area_.load(std::memory_order_relaxed); }
 
     // Any thread. An event of kind `ev` with the header filled in.
-    [[nodiscard]] Event event(std::string_view ev) const;
-    void write(Event&& e);
+    [[nodiscard]] Event event(std::string_view ev) const override;
+    void write(Event&& e) override;
     // Any thread. <dir>/<name>, written unless a file of that name exists
     // (then only its write time is renewed, so the cap keeps it).
-    void write_file(std::string name, std::vector<std::uint8_t> bytes);
+    void write_file(const std::string& name, std::span<const std::uint8_t> bytes) override;
 
     // The file being written, empty when none.
     [[nodiscard]] std::string path() const;
@@ -164,6 +183,8 @@ class EventLog {
     std::timed_mutex mu_;
     std::condition_variable_any cv_;
     std::vector<Item> queue_;
+    // Side files queued since start: one of them again only renews its time.
+    std::unordered_set<std::string> side_files_;
     std::uint64_t dropped_ = 0;
     std::atomic<bool> stopping_{false};
     std::thread thread_;

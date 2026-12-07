@@ -1,6 +1,7 @@
 #include "sim/move_knowledge.hpp"
+#include "sim/beliefs.hpp"
 
-#include "game/log.hpp"
+#include "base/log.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -14,14 +15,10 @@ constexpr float kReachMargin = 5.0f;
 // A travel cast is held (by the last use's recovery) when its action shows
 // up later than this after it.
 constexpr float kHeld = 0.09f;
-// A travel use whose action ends at the chained use time: cast within this
-// long of the last use ending, or of a blink (the longest seen; beyond them
-// it is not yet known which, so neither is a sample).
-constexpr float kChainedAfterTravel = 0.42f;
-constexpr float kChainedAfterBlink = 0.9f;
-// A cast aimed this much further than the furthest one that went out finds
-// out whether the game takes it.
-constexpr float kAimProbe = 10.0f;
+// A travel use whose action ends at the chained use time (travel.chained;
+// beyond those it is not yet known which, so neither is a sample).
+constexpr float kChainedAfterTravel = belief::kChainedAfterTravel;
+constexpr float kChainedAfterBlink = belief::kChainedAfterBlink;
 
 // Adds a sample to an estimate; one beyond its cap is logged.
 void sample(Estimate& e, float v, const char* what, bool quiet) {

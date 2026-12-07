@@ -478,19 +478,6 @@ inline constexpr std::uint32_t kSkillGranted = 0xD8;
 // uint8: non-zero means suppressed (weapon/stat), not "animating".
 // Usable for input if +0xD8 != 0 && +0xD9 == 0 (Actor_RefreshSkillUsable).
 inline constexpr std::uint32_t kSkillSuppressed = 0xD9;
-inline constexpr std::int16_t kSkillIdMove = 0x2909;
-// Interact: the action a left click on a ground item (or a door, chest) runs.
-// Observed live (poe_mem actions): SkillId 0xC266, Skill+0x40 key 0x0266, no
-// entry in the skill list. Action+0x128 is the target entity handle, +0x130
-// its grid. Session_UseSkillAtTarget takes the key and the entity id.
-inline constexpr std::int16_t kSkillIdInteract = static_cast<std::int16_t>(0xC266);
-inline constexpr std::uint16_t kSkillKeyInteract = 0x0266;
-// Granted skill that appears above the skill bar once mines are placed.
-// DetonateMinesButton_OnAction (0x1401e1030) matches this id, then
-// QueueSkill action kDetonateMinesAction.
-inline constexpr std::int16_t kSkillIdDetonateMines =
-    static_cast<std::int16_t>(0xC429);
-inline constexpr std::uint32_t kDetonateMinesAction = 0x16;
 // Player Actor vfunc +0x148. Confirmed bytes: lea rax,[rcx+disp]; ret.
 inline constexpr std::uint32_t kActorGetSkillManager = 0x148;
 inline constexpr std::uint32_t kActorSkillManager = 0x598;
@@ -610,7 +597,5 @@ inline constexpr std::string_view kPopGameStateAob =
     "8B "
     "41 18 48 39 41 10";
 inline constexpr std::uint32_t kPopGameStateAobToEntry = 0x24;
-
-inline constexpr wchar_t kPoeWindowClass[] = L"POEWindowClass";
 
 }  // namespace poe::off

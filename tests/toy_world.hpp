@@ -1,10 +1,11 @@
 #pragma once
 
-#include "game/activity.hpp"
-#include "game/controls.hpp"
-#include "game/life.hpp"
-#include "game/skills.hpp"
+#include "model/activity.hpp"
+#include "model/controls.hpp"
+#include "model/life.hpp"
+#include "model/skills.hpp"
 #include "sim/auto_play.hpp"
+#include "sim/core.hpp"
 #include "sim/beliefs.hpp"
 #include "sim/frame_log.hpp"
 
@@ -44,12 +45,13 @@
 //               and hit it for `hit` life a second within kMelee; take a
 //               hit less their `resist`; dead at 0 life, gone from the list,
 //               dropping `drop`
-//   knowledge   monsters, items and chests are listed within kKnownRange of
+//   knowledge   monsters, items and chests are listed within belief::kKnownRange of
 //               the player; items and chests seen stay listed
 //
 // Not modelled: movement skills, doors, anything that takes a click to take
-// (a click here always takes), monsters that cannot be attacked, the server
-// (everything happens on the tick).
+// (a click here always takes), monsters that cannot be attacked, flasks and
+// skills other than the attack (their uses are recorded, nothing comes of
+// them), the server (everything happens on the tick).
 //
 // Everything is on a fixed tick (kTick) from a fixed start, so a scenario
 // plays the same every time.
@@ -148,7 +150,7 @@ class ToyWorld final : public Controls {
         // A monster hit below half its life burrows: gone, back a second on.
         bool burrows = false;
         // Monsters are listed from this far.
-        int known_range = kKnownRange;
+        int known_range = belief::kKnownRange;
         // The nearest click that moves a standing player, and the nearest
         // aim that is dropped.
         float min_step = kMinStep;
@@ -174,7 +176,8 @@ class ToyWorld final : public Controls {
     void hurt(int life);
 
     // ---- Controls ---------------------------------------------------------
-    void cast(const SkillSnapshot& skill, GridPoint at) override;
+    void use_skill(const SkillUse& use) override;
+    void use_flask(int slot) override;
     void move(std::uint16_t move_key, GridPoint at) override;
     void interact(std::int32_t entity_id, GridPoint at) override;
 
@@ -182,7 +185,7 @@ class ToyWorld final : public Controls {
     // Every call auto-play made, in order.
     struct Call {
         int tick = 0;
-        char what = ' ';  // 'c' cast, 'm' move, 'i' interact
+        char what = ' ';  // 'c' cast, 'm' move, 'i' interact, 'f' flask
         GridPoint at{};
         std::int32_t entity = 0;
         friend bool operator==(const Call&, const Call&) = default;
@@ -271,31 +274,50 @@ class ToyWorld final : public Controls {
     LifeSnapshot life_;
 };
 
-// A run's frames, as the overlay writes them to the event log
-// (sim/frame_log.hpp): the "frame" lines and the walk grids' side files.
-struct ToyTape {
+// What a run writes to the event log, kept: every line, the "frame" lines
+// (sim/frame_log.hpp) on their own, and the walk grids' side files.
+struct ToyTape final : EventSink {
+    std::vector<std::string> events;
     std::vector<std::string> lines;
     std::unordered_map<std::string, std::vector<std::uint8_t>> walks;
+    // The header's `t`: the world's time, once a run plays in one.
+    const ToyWorld* world = nullptr;
+    int area_n = 0;
 
-    // A reader of it.
+    [[nodiscard]] Event event(std::string_view ev) const override;
+    void write(Event&& e) override;
+    void write_file(const std::string& name, std::span<const std::uint8_t> bytes) override;
+    void set_area(int n) override { area_n = n; }
+    [[nodiscard]] int area() const override { return area_n; }
+
+    // A reader of its frames.
     [[nodiscard]] FrameReader reader() const;
 };
 
-// Auto-play playing in a ToyWorld: one AutoPlay tick, then one step of the
-// world, as the Sim's tick does against the game.
+// The overlay's tick (Core) playing in a ToyWorld: one tick of it on what the
+// world shows, then one step of the world.
 struct ToyRun {
+    // The area the world stands for (its Area*, as the Sim reads it).
+    static constexpr std::uintptr_t kArea = 0x1000;
+
     ToyWorld& world;
-    AutoPlayConfig cfg;
-    AutoPlay auto_play{Planning::NextTick};
-    AutoPlayFrame frame;
-    // Where the run's frames go, when set: a tape, or an event log as the
-    // overlay's.
-    ToyTape* tape = nullptr;
-    EventLog* log = nullptr;
-    FrameWriter frames;
+    // Where the run's events go: `log` when given, else `tape`.
+    ToyTape tape;
+    EventSink& log;
+    Config config;
+    AutoPlayConfig& cfg = config.auto_play;
+    Core core;
+    // What the last tick came to.
+    FrameSnapshot frame;
 
-    explicit ToyRun(ToyWorld& w, ToyTape* record = nullptr);
+    explicit ToyRun(ToyWorld& w, EventSink* to = nullptr);
+    ToyRun(const ToyRun&) = delete;
+    ToyRun& operator=(const ToyRun&) = delete;
 
+    [[nodiscard]] const AutoPlay& auto_play() const { return core.auto_play(); }
+
+    // `hold`: the escape menu open (Paused), or human input this tick
+    // (Manual).
     void tick(const AutoPlayCommands& commands = {}, PilotHold hold = PilotHold::None);
     // Ticks until `done()` says so or `max_s` seconds have gone by; whether
     // it did.

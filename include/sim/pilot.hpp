@@ -1,9 +1,9 @@
 #pragma once
 
-#include "game/activity.hpp"
-#include "game/controls.hpp"
-#include "game/life.hpp"
-#include "game/skills.hpp"
+#include "model/activity.hpp"
+#include "model/controls.hpp"
+#include "model/life.hpp"
+#include "model/skills.hpp"
 #include "sim/activate.hpp"
 #include "sim/combat.hpp"
 #include "sim/config.hpp"
@@ -20,6 +20,9 @@
 #include <vector>
 
 namespace poe::sim {
+
+// Ticks further apart than this mean the game was not running (paused).
+inline constexpr auto kTickGap = std::chrono::milliseconds(250);
 
 // Why the Pilot is not acting this tick.
 enum class PilotHold {

@@ -1,6 +1,6 @@
 #include "sim/trainer.hpp"
 
-#include "game/log.hpp"
+#include "base/log.hpp"
 
 #include <algorithm>
 #include <cmath>

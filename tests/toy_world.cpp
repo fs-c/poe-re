@@ -1,7 +1,7 @@
 #include "toy_world.hpp"
+#include "sim/beliefs.hpp"
 
-#include "game/json_line.hpp"
-#include "game/offsets.hpp"
+#include "base/json_line.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -93,7 +93,7 @@ ToyWorld::ToyWorld(std::shared_ptr<const WalkMap> walk, GridPoint start)
     SkillSnapshot move;
     move.address = kSome;
     move.control = kSome;
-    move.id = off::kSkillIdMove;
+    move.id = kSkillIdMove;
     move.key = kMoveKey;
     move.id_name = "Move";
     move.name = "Move";
@@ -180,12 +180,17 @@ void ToyWorld::hurt(int life) {
     snapshot();
 }
 
-void ToyWorld::cast(const SkillSnapshot& skill, GridPoint at) {
+void ToyWorld::use_skill(const SkillUse& use) {
+    const GridPoint at = use.aim.value_or(pos());
     calls.push_back({tick_, 'c', at, 0});
     furthest_aim = (std::max)(furthest_aim, dist(pos(), at));
-    if (skill.id == kAttackSkill) {
+    if (use.id == kAttackSkill) {
         pending_.push_back({'c', at, 0, tick_ + quirks.late_ticks});
     }
+}
+
+void ToyWorld::use_flask(int slot) {
+    calls.push_back({tick_, 'f', pos(), slot});
 }
 
 void ToyWorld::move(std::uint16_t move_key, GridPoint at) {
@@ -514,29 +519,29 @@ void ToyWorld::snapshot() {
         out.rarity = m.rarity;
         out.life = m.life;
         out.life_max = m.life_max;
-        out.asleep = d > kAwakeRange;
+        out.asleep = d > belief::kAwakeRange;
         activity_.awake += out.asleep ? 0 : 1;
         activity_.monsters.push_back(std::move(out));
     }
     activity_.ground_items.clear();
     for (auto& it : items_) {
-        it.seen = it.seen || square_dist(it.item.at, at) <= kKnownRange;
+        it.seen = it.seen || square_dist(it.item.at, at) <= belief::kKnownRange;
         if (it.seen) {
             activity_.ground_items.push_back(it.item);
         }
     }
     activity_.pois.clear();
     for (auto& c : chests_) {
-        c.seen = c.seen || square_dist(c.poi.at, at) <= kKnownRange;
+        c.seen = c.seen || square_dist(c.poi.at, at) <= belief::kKnownRange;
         if (c.seen) {
             activity_.pois.push_back(c.poi);
         }
     }
 
     skills_.current_action = act_ == Act::Idle ? 0 : kSome;
-    skills_.current_skill_id = act_ == Act::Walk       ? off::kSkillIdMove
+    skills_.current_skill_id = act_ == Act::Walk       ? kSkillIdMove
                                : act_ == Act::Swing    ? kAttackSkill
-                               : act_ == Act::Interact ? off::kSkillIdInteract
+                               : act_ == Act::Interact ? kSkillIdInteract
                                                        : std::int16_t{0};
     skills_.using_skill = act_ == Act::Swing;
     skills_.anim_elapsed = act_ == Act::Swing ? swing_s_ : 0.0f;
@@ -552,6 +557,29 @@ void ToyWorld::snapshot() {
     life_.life.current = static_cast<std::int32_t>(life_now_);
 }
 
+Event ToyTape::event(std::string_view ev) const {
+    // The header, as EventLog::event writes it.
+    Event e;
+    e.add("t", world != nullptr ? static_cast<double>(world->seconds()) : 0.0)
+        .add("area", area_n)
+        .add("ev", ev);
+    return e;
+}
+
+void ToyTape::write(Event&& e) {
+    auto line = std::move(e).finish();
+    if (line.find(R"("ev":"frame")") != std::string::npos) {
+        lines.push_back(line);
+    }
+    events.push_back(std::move(line));
+}
+
+void ToyTape::write_file(const std::string& name, std::span<const std::uint8_t> bytes) {
+    if (!walks.contains(name)) {
+        walks.emplace(name, std::vector<std::uint8_t>(bytes.begin(), bytes.end()));
+    }
+}
+
 FrameReader ToyTape::reader() const {
     return FrameReader([this](const std::string& file) {
         const auto it = walks.find(file);
@@ -559,33 +587,31 @@ FrameReader ToyTape::reader() const {
     });
 }
 
-ToyRun::ToyRun(ToyWorld& w, ToyTape* record) : world(w), tape(record) {
+ToyRun::ToyRun(ToyWorld& w, EventSink* to)
+    : world(w), log(to != nullptr ? *to : tape), core(log, Planning::NextTick) {
+    tape.world = &w;
+    if (auto* given = dynamic_cast<ToyTape*>(to)) {
+        given->world = &w;
+    }
     cfg.attack_id = ToyWorld::kAttackId;
 }
 
 void ToyRun::tick(const AutoPlayCommands& commands, PilotHold hold) {
-    // The event's header, as EventLog::event writes it.
-    Event e;
-    if (log != nullptr) {
-        e = log->event("frame");
-    } else {
-        e.add("t", static_cast<double>(world.seconds())).add("area", 1).add("ev", "frame");
+    TickInput in;
+    in.now = world.now();
+    in.area = kArea;
+    in.paused = hold == PilotHold::Paused;
+    if (hold == PilotHold::Manual) {
+        in.manual_at = in.now;
     }
-    auto rec = record_tick(auto_play, frames, e, cfg, commands, world.activity(),
-                           &world.skills(), &world.life(), world, world.now(), hold);
-    frame = std::move(rec.frame);
-    if (log != nullptr && rec.written.frame) {
-        // As the Sim does it.
-        if (!rec.written.walk_file.empty()) {
-            log->write_file(rec.written.walk_file, world.activity().walk->packed);
-        }
-        log->write(std::move(e));
-    } else if (tape != nullptr && rec.written.frame) {
-        if (!rec.written.walk_file.empty()) {
-            tape->walks.try_emplace(rec.written.walk_file, world.activity().walk->packed);
-        }
-        tape->lines.push_back(std::move(e).finish());
-    }
+    in.life = world.life();
+    in.skills = world.skills();
+    in.activity = world.activity();
+    // As the Sim does it: the area first.
+    core.enter(in.area, in.activity.pos);
+    Commands told;
+    told.auto_play = commands;
+    frame = core.tick(config, std::move(told), std::move(in), world).snap;
     world.step();
 }
 
@@ -593,7 +619,7 @@ bool ToyRun::explore(float max_s) {
     AutoPlayCommands on;
     on.toggle = true;
     tick(on);
-    return until([&] { return !auto_play.on(); }, max_s);
+    return until([&] { return !auto_play().on(); }, max_s);
 }
 
 }  // namespace poe::sim

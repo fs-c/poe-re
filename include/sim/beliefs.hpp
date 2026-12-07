@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/activity.hpp"
+#include "model/activity.hpp"
 #include "sim/movement.hpp"
 
 #include <chrono>
@@ -90,10 +90,30 @@ inline constexpr float kPoiClickRange = 24.0f;
 inline constexpr float kDoorClickRange = 24.0f;
 
 // ---- Monsters ------------------------------------------------------------
+// What the client knows, as squares about the player (square_dist, location
+// cells): the server's entities arrive in the EntityManager's sleep list
+// within kKnownRange, move to the awake list within kAwakeRange (and back to
+// sleep beyond it), and are dropped some way beyond kKnownRange. Nothing
+// further out is known. Sleeping monsters stay where they were (9 in 10 had
+// not moved when they woke).
+inline constexpr int kKnownRange = 250;
+inline constexpr int kAwakeRange = 175;
 // A monster not listed for this long is gone; dead when it was hit and was
 // this close (well inside kAwakeRange: it did not just fall asleep).
 inline constexpr Ms kMonsterGone{500};
 inline constexpr float kKillNear = 120.0f;
+
+// ---- Movement skills -----------------------------------------------------
+// A travel skill's cast shows as the player's action within this, or it did
+// not go out.
+inline constexpr Ms kTravelShows{600};
+// A cast issued within this of a blink is dropped (it is landing).
+inline constexpr Ms kBlinkSettle{250};
+// A travel use is chained (its action ends at the chained use time, see
+// movement.hpp) when cast within this many seconds of the last travel use
+// ending, or of a blink: the longest seen.
+inline constexpr float kChainedAfterTravel = 0.42f;
+inline constexpr float kChainedAfterBlink = 0.9f;
 
 // ---- The tick ------------------------------------------------------------
 // The player's position is another about this often while it moves.
@@ -173,6 +193,11 @@ inline constexpr Belief kBeliefs[] = {
      "assumed",
      "the Pilot's Lock::Atomic, SkillRule::wait_for_animation; the toy world",
      false},
+    {"flask.free",
+     "Using a flask cuts nothing: a held Move, a swing or a walk to an Interact click go on.",
+     "assumed",
+     "the BeliefChecker (flask calls in frames are not taken to replace a move)",
+     false},
     // ---- Interact ----
     {"interact.shows",
      "An Interact click shows as the Interact action within kInteractShows.",
@@ -216,6 +241,24 @@ inline constexpr Belief kBeliefs[] = {
      "30 cells.",
      "assumed",
      "Looter::judge",
+     false},
+    // ---- Movement skills ----
+    {"travel.shows",
+     "A cast of the travel skill shows as the player's action within kTravelShows, or it did "
+     "not go out.",
+     "assumed",
+     "Mover (a travel cast not shown by then is taken as not gone out)",
+     false},
+    {"blink.settle",
+     "A cast issued within kBlinkSettle of a blink is dropped.",
+     "assumed",
+     "Mover (no cast while a blink lands)",
+     false},
+    {"travel.chained",
+     "A travel cast within kChainedAfterTravel of the last travel use ending, or "
+     "kChainedAfterBlink of a blink, is chained: its action ends at the chained use time.",
+     "measured (learning mode, sessions 20261203-231851: the longest seen)",
+     "MoveKnowledge (which use time a record is a sample of)",
      false},
     // ---- Monsters ----
     {"monster.known_range",

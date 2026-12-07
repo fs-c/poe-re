@@ -1,4 +1,6 @@
 #include "ui/ui.hpp"
+#include "sim/combat.hpp"
+#include "sim/beliefs.hpp"
 #include "ui/widgets.hpp"
 
 #include "game/offsets.hpp"
@@ -86,9 +88,9 @@ bool flasks_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& sim)
         ImGui::SetNextItemWidth(-1.0f);
         changed |= percent_slider("##pause_threshold", &cfg.pause_threshold,
                                   sim::kPauseThreshold, "at %.0f%% of unreserved");
-        if (snap.player && snap.player->life) {
+        if (snap.life) {
             ImGui::TextDisabled("now %.0f%%",
-                                snap.player->life->ehp_unreserved_ratio() * 100.0f);
+                                snap.life->ehp_unreserved_ratio() * 100.0f);
         }
     }
 
@@ -212,7 +214,7 @@ bool skills_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& sim)
         return changed;
     }
     for (const auto& s : snap.skills->skills) {
-        if (s.id_name.empty() || s.id == off::kSkillIdMove) {
+        if (s.id_name.empty() || s.id == kSkillIdMove) {
             continue;
         }
         ImGui::PushID(s.bound_slot);
@@ -545,10 +547,11 @@ bool auto_play_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& s
     if (ImGui::Button(explore.running ? "Stop (F9)" : "Explore (F9)")) {
         sim.toggle_auto_play();
     }
-    tooltip("Walks until the game has shown every reachable part of the area: it "
-            "tells the client about everything within a square of 250 cells "
-            "either way of the player. Fights on the way. Starting again resumes; "
-            "ground walked by hand counts.");
+    tooltipf("Walks until the game has shown every reachable part of the area: it "
+             "tells the client about everything within a square of %d cells "
+             "either way of the player. Fights on the way. Starting again resumes; "
+             "ground walked by hand counts.",
+             sim::belief::kKnownRange);
     ImGui::SameLine();
     const bool learning = !snap.pilot.learn.empty();
     if (ImGui::Button(learning ? "Stop learning" : "Learn movement")) {
@@ -653,12 +656,14 @@ bool auto_play_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, sim::Sim& s
 
     ImGui::SeparatorText("Danger");
     changed |= percent_slider("Flee below", &a.flee_health, sim::kHealth, "%.0f%% health");
-    tooltip("Stops attacking and gets away from the monsters, back the way it came, "
-            "also when the damage coming in would empty health within 2s.");
+    tooltipf("Stops attacking and gets away from the monsters, back the way it came, "
+             "also when the damage coming in would empty health within %.0fs.",
+             static_cast<double>(sim::kFleeTte));
     changed |= percent_slider("Until back at", &a.recover_health, sim::kHealth,
                               "%.0f%% health");
-    tooltip("Fleeing ends here once nothing is hitting, or after 4s without a hit "
-            "above the flee mark.");
+    tooltipf("Fleeing ends here once nothing is hitting, or after %llds without a hit "
+             "above the flee mark.",
+             static_cast<long long>(sim::kFleeQuiet.count()));
     changed |= percent_slider("Careful below", &a.careful_health, sim::kHealth,
                               "%.0f%% health");
     tooltip("Fights hit and run: steps back from anything close before attacking "
@@ -716,17 +721,14 @@ bool settings_tab(const sim::FrameSnapshot& snap, sim::Config& cfg, View& view) 
     }
 
     ImGui::SeparatorText("Overlay");
-    bool view_changed = ImGui::Checkbox("Draw auto-play in the game world", &view.world);
+    ImGui::Checkbox("Draw auto-play in the game world", &view.world);
     tooltip("Rings on the ground (attack range, how far monsters are seen), marks "
             "on tracked monsters (red kill, orange on the way, grey given up) and "
             "the route ahead.");
-    view_changed |= ImGui::Checkbox("Show cell grid", &view.cell_grid);
+    ImGui::Checkbox("Show cell grid", &view.cell_grid);
     tooltip("Outlines the location cells around the player (the unit all distances "
             "here are in; 23 to a terrain tile), in the game world and, when zoomed "
             "in far enough, on the map. The player's own cell is filled.");
-    if (view_changed) {
-        mark_settings_dirty();
-    }
     ImGui::TextDisabled("F9 auto-play · F10 this window · F11 map · Shift+F11 map layout");
     return changed;
 }
@@ -746,8 +748,8 @@ void debug_tab(const sim::FrameSnapshot& snap, sim::Sim& sim) {
                         t.publish);
 
     if (ImGui::CollapsingHeader("Player", ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (snap.player && snap.player->life) {
-            const auto& life = *snap.player->life;
+        if (snap.life) {
+            const auto& life = *snap.life;
             vital_bar("Life", life.life, ImVec4(0.78f, 0.18f, 0.16f, 1.0f));
             vital_bar("Mana", life.mana, ImVec4(0.22f, 0.42f, 0.88f, 1.0f));
             vital_bar("ES", life.es, ImVec4(0.35f, 0.72f, 0.86f, 1.0f));
@@ -853,14 +855,14 @@ void status_bar(const sim::FrameSnapshot& snap) {
         ImGui::SameLine(0.0f, 10.0f);
         ImGui::Text("%d, %d", snap.activity.pos.x, snap.activity.pos.y);
     }
-    if (snap.player && snap.player->life) {
+    if (snap.life) {
         const auto pool = [](const VitalPool& p, const ImVec4& color) {
             ImGui::SameLine(0.0f, 8.0f);
             ImGui::TextColored(color, "%d/%d", p.current, p.max);
         };
-        pool(snap.player->life->life, ImVec4(0.90f, 0.42f, 0.38f, 1.0f));
-        pool(snap.player->life->mana, ImVec4(0.45f, 0.62f, 0.95f, 1.0f));
-        pool(snap.player->life->es, ImVec4(0.50f, 0.82f, 0.92f, 1.0f));
+        pool(snap.life->life, ImVec4(0.90f, 0.42f, 0.38f, 1.0f));
+        pool(snap.life->mana, ImVec4(0.45f, 0.62f, 0.95f, 1.0f));
+        pool(snap.life->es, ImVec4(0.50f, 0.82f, 0.92f, 1.0f));
     }
 }
 
@@ -870,9 +872,6 @@ void draw_panel(const sim::FrameSnapshot& snap, sim::Sim& sim, View& view) {
     ImGui::SetNextWindowSize(ImVec2(420.0f, 720.0f), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_FirstUseEver);
     const bool open = ImGui::Begin("poe-re", &view.panel, ImGuiWindowFlags_NoScrollbar);
-    if (!view.panel) {
-        mark_settings_dirty();  // closed with its button
-    }
     if (!open) {
         ImGui::End();
         return;
@@ -895,9 +894,7 @@ void draw_panel(const sim::FrameSnapshot& snap, sim::Sim& sim, View& view) {
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Map")) {
-            if (map_tab(snap, view)) {
-                mark_settings_dirty();
-            }
+            map_tab(snap, view);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Settings")) {
@@ -915,7 +912,6 @@ void draw_panel(const sim::FrameSnapshot& snap, sim::Sim& sim, View& view) {
     ImGui::End();
     if (changed) {
         sim.set_config(std::move(cfg));
-        mark_settings_dirty();
     }
 }
 

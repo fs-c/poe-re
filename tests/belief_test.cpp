@@ -1,10 +1,10 @@
-#include "game/json_line.hpp"
+#include "base/json_line.hpp"
 #include "sim/belief_check.hpp"
 #include "sim/beliefs.hpp"
 #include "test.hpp"
 #include "toy_world.hpp"
 
-#include "game/event_log.hpp"
+#include "base/event_log.hpp"
 
 #include <filesystem>
 #include <functional>
@@ -240,8 +240,7 @@ void test_measures_an_event_log() {
         const auto rare = world.add_monster({300, 110}, kRarityRare, 600);
         EventLog log;
         log.start(dir, LogProcess{12, 12});
-        ToyRun run(world);
-        run.log = &log;
+        ToyRun run(world, &log);
         run.cfg.loot = true;
         run.cfg.loot_rules.push_back({"*Orb*", "", kRarityNormal, 10.0f});
         run.explore(120.0f);

@@ -1,4 +1,4 @@
-#include "game/json_line.hpp"
+#include "base/json_line.hpp"
 #include "sim/frame_log.hpp"
 #include "test.hpp"
 #include "toy_world.hpp"
@@ -121,7 +121,7 @@ void test_reads_back() {
     ToyWorld::Clock::time_point first_now{};
     AutoPlayCommands on;
     on.toggle = true;
-    for (bool first = true; first || (run.auto_play.on() && world.seconds() < 120.0f);
+    for (bool first = true; first || (run.auto_play().on() && world.seconds() < 120.0f);
          first = false) {
         // The tick as auto-play is about to be given it.
         const ActivitySnapshot activity = world.activity();
@@ -166,7 +166,7 @@ void test_reads_back() {
         }
         calls_same = calls_same && made == f.calls;
     }
-    check(!run.auto_play.on() && world.was_killed(scene.rare) && world.picked_up.size() == 3 &&
+    check(!run.auto_play().on() && world.was_killed(scene.rare) && world.picked_up.size() == 3 &&
               world.opened.size() == 1,
           "frames: the run fights, loots and opens");
     check(read > 100 && all_same, "frames: each reads back as the tick was");
@@ -264,6 +264,17 @@ void test_refuses_what_it_cannot_read() {
               "frames: one of another version is refused");
         check(late.read(*JsonLine::parse(tape.lines[2])) == FrameReader::Read::Skipped,
               "frames: and those after it, until a key frame");
+    }
+    // A config without one of its fields is not filled in with nothing.
+    std::string partial = tape.lines[0];
+    const auto careful = partial.find("\"careful\":");
+    check(careful != std::string::npos, "frames: the key frame has the config");
+    if (careful != std::string::npos) {
+        const auto comma = partial.find(',', careful);
+        partial.erase(careful, comma - careful + 1);
+        FrameReader fresh = tape.reader();
+        check(fresh.read(*JsonLine::parse(partial)) == FrameReader::Read::Bad,
+              "frames: a config short of a field is refused");
     }
 }
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/activity.hpp"
+#include "model/activity.hpp"
 #include "sim/config.hpp"
 #include "sim/decide.hpp"
 
@@ -48,7 +48,9 @@ class Looter {
     // An item was clicked and the walk there is not over.
     [[nodiscard]] bool walking() const { return walking_.has_value(); }
 
-    [[nodiscard]] bool stopped() const { return stopped_; }
+    // Pickups failed kMaxFailures times in a row: looting is given up
+    // (kind_key(TaskKind::Loot)).
+    [[nodiscard]] static bool stopped(const EntityMemory& memory);
 
    private:
     struct Pending {
@@ -72,8 +74,6 @@ class Looter {
 
     std::optional<Pending> walking_;
     std::vector<Pending> settling_;
-    int failures_ = 0;
-    bool stopped_ = false;
 };
 
 }  // namespace poe::sim

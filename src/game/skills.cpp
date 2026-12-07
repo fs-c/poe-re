@@ -141,7 +141,7 @@ const BuffSnapshot* match_exert_buff(const BuffsSnapshot& buffs,
 // more charges.
 const BuffSnapshot* match_skill_buff(const BuffsSnapshot& buffs,
                                      std::int16_t skill_id) {
-    if (skill_id == 0 || skill_id == off::kSkillIdMove) {
+    if (skill_id == 0 || skill_id == kSkillIdMove) {
         return nullptr;
     }
     const BuffSnapshot* best = nullptr;
@@ -255,19 +255,26 @@ SkillRowInfo read_row_info(const Game& game, std::uintptr_t row) {
     return info;
 }
 
-// ActiveSkills rows are stable for the process, so each is read once. The
-// Sim's tick is the only caller.
-const SkillRowInfo& row_info(const Game& game, std::uintptr_t skill) {
+// ActiveSkills rows are stable for the process, so each is read once: once
+// it has read (every row has an Id), a row that did not is read again next
+// time. The Sim's tick is the only caller.
+SkillRowInfo row_info(const Game& game, std::uintptr_t skill) {
     static std::unordered_map<std::uintptr_t, SkillRowInfo> cache;
     const auto handle = game.read<std::uintptr_t>(skill + off::kSkillActiveRow);
     const auto row = handle && *handle != 0 ? game.read<std::uintptr_t>(*handle)
                                             : std::nullopt;
     const auto key = row.value_or(0);
+    if (key == 0) {
+        return {};
+    }
     if (const auto it = cache.find(key); it != cache.end()) {
         return it->second;
     }
-    return cache.emplace(key, key != 0 ? read_row_info(game, key) : SkillRowInfo{})
-        .first->second;
+    SkillRowInfo info = read_row_info(game, key);
+    if (!info.id_name.empty()) {
+        cache.emplace(key, info);
+    }
+    return info;
 }
 
 std::optional<SkillSnapshot> read_skill(const Game& game, std::uintptr_t addr,
@@ -293,7 +300,7 @@ std::optional<SkillSnapshot> read_skill(const Game& game, std::uintptr_t addr,
     snap.id_name = info.id_name;
     snap.name = !info.name.empty()       ? info.name
                 : !info.id_name.empty()  ? info.id_name
-                : *id == off::kSkillIdMove ? "Move"
+                : *id == kSkillIdMove ? "Move"
                                            : "";
     snap.aura = info.aura;
     snap.warcry = info.warcry;
@@ -313,7 +320,7 @@ void read_actor_action(const Game& game, std::uintptr_t actor,
     snap.current_skill_id =
         game.read<std::int16_t>(*action + off::kActionSkillId).value_or(0);
     snap.using_skill = (*flags & off::kActorActionFlagUsingAbility) != 0 &&
-                       snap.current_skill_id != off::kSkillIdMove;
+                       snap.current_skill_id != kSkillIdMove;
     if (!snap.using_skill) {
         return;
     }
@@ -366,7 +373,7 @@ void read_detonate_mines(const Game& game, std::uintptr_t actor,
         const auto id = plausible_ptr(skill)
                             ? game.read<std::int16_t>(skill + off::kSkillId)
                             : std::nullopt;
-        if (!id || *id != off::kSkillIdDetonateMines) {
+        if (!id || *id != kSkillIdDetonateMines) {
             continue;
         }
         const auto read = read_skill(

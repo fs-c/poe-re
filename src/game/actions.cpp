@@ -1,7 +1,10 @@
 #include "game/actions.hpp"
+#include "game/player.hpp"
+#include "game/handle.hpp"
 
-#include "game/log.hpp"
+#include "base/log.hpp"
 #include "game/offsets.hpp"
+#include "host/crash.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -35,10 +38,15 @@ bool seh_call(Fn& fn, DWORD* code) {
     }
 }
 
+// A probe (host/crash.hpp): a fault caught here is logged here, not recorded
+// as a crash.
 template <typename Fn>
 bool guarded(const char* what, Fn&& fn) {
     DWORD code = 0;
-    if (seh_call(fn, &code)) {
+    crash_probe_enter();
+    const bool ok = seh_call(fn, &code);
+    crash_probe_leave();
+    if (ok) {
         return true;
     }
     dbg("%s raised %08lX", what, code);
@@ -265,7 +273,7 @@ void Actions::move_to(const PlayerSnapshot& player, std::uint16_t move_key,
 
 void Actions::interact(const PlayerSnapshot& player, std::int32_t entity_id,
                        GridPoint at) {
-    use_at_target(player, off::kSkillKeyInteract, entity_id, at, "interact");
+    use_at_target(player, kSkillKeyInteract, entity_id, at, "interact");
 }
 
 void Actions::use_at_target(const PlayerSnapshot& player, std::uint16_t skill_key,

@@ -1,8 +1,8 @@
 #pragma once
 
-#include "game/item.hpp"
+#include "model/item.hpp"
 #include "game/offsets.hpp"
-#include "game/skills.hpp"
+#include "model/skills.hpp"
 #include "sim/config.hpp"
 #include "sim/pilot.hpp"
 
@@ -18,6 +18,14 @@ namespace poe::ui {
 inline void tooltip(const char* text) {
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("%s", text);
+    }
+}
+
+// A tooltip with numbers in it (printf).
+template <typename... Args>
+void tooltipf(const char* fmt, Args... args) {
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(fmt, args...);
     }
 }
 
@@ -75,7 +83,7 @@ bool pick_skill(const char* label, const SkillsSnapshot* skills,
     int current = 0;
     if (skills != nullptr) {
         for (const auto& s : skills->skills) {
-            if (s.id_name.empty() || s.id == off::kSkillIdMove || !accept(s)) {
+            if (s.id_name.empty() || s.id == kSkillIdMove || !accept(s)) {
                 continue;
             }
             if (s.id_name == selected) {

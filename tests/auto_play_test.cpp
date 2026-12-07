@@ -1,5 +1,5 @@
-#include "game/event_log.hpp"
-#include "game/json_line.hpp"
+#include "base/event_log.hpp"
+#include "base/json_line.hpp"
 #include "sim/observer.hpp"
 #include "test.hpp"
 #include "toy_world.hpp"
@@ -28,7 +28,7 @@ struct Seen {
     int stuck = 0;                 // the most stucks on one stop
     bool unsticking = false;
 
-    void note(const AutoPlayFrame& f) {
+    void note(const FrameSnapshot& f) {
         if (std::find(modes.begin(), modes.end(), f.pilot.mode) == modes.end()) {
             modes.push_back(f.pilot.mode);
         }
@@ -53,7 +53,7 @@ bool explore(ToyRun& run, Seen& seen, float max_s) {
     return run.until(
         [&] {
             seen.note(run.frame);
-            return !run.auto_play.on();
+            return !run.auto_play().on();
         },
         max_s);
 }
@@ -65,7 +65,7 @@ void check_explored(const std::string& name, bool done, const ToyRun& run, const
     check(e.open_left == 0 && skipped_cells(e) == 0, name + ": every reachable cell seen");
     check(seen.stuck == 0 && !seen.unsticking, name + ": never stuck");
     // The Mover probes a little beyond the aim cap it knows to go out.
-    check(run.world.furthest_aim <= static_cast<float>(kAimCap) + 12.0f,
+    check(run.world.furthest_aim <= kAimFurthest,
           name + ": no click further out than the game takes");
     check(run.world.dropped_casts == 0, name + ": no cast during a swing");
 }
@@ -195,7 +195,7 @@ void test_careful_does_not_give_up_early() {
                 hurt = true;
                 world.hurt(8);
             }
-            return !run.auto_play.on();
+            return !run.auto_play().on();
         },
         120.0f);
     check(done && hurt && careful, "careful: hurt in the middle of the fight");
@@ -284,15 +284,15 @@ void test_goes_to_and_stays() {
     const bool there = run.until(
         [&] { return run.frame.explore.note == "at the destination"; }, 60.0f);
     check(there && dist(world.pos(), {700, 200}) <= 10.0f, "go to: gets there");
-    check(run.auto_play.on(), "go to: stays on there");
+    check(run.auto_play().on(), "go to: stays on there");
     run.until([] { return false; }, 2.0f);
-    check(run.auto_play.on() && dist(world.pos(), {700, 200}) <= 10.0f, "go to: stays there");
+    check(run.auto_play().on() && dist(world.pos(), {700, 200}) <= 10.0f, "go to: stays there");
     AutoPlayCommands off;
     off.toggle = true;
     run.tick(off);
     const auto after = world.calls.size();
     run.until([] { return false; }, 1.0f);
-    check(!run.auto_play.on() && world.calls.size() == after, "go to: toggled off, nothing more");
+    check(!run.auto_play().on() && world.calls.size() == after, "go to: toggled off, nothing more");
 }
 
 // While the player is in control, or the game paused, nothing is handed over.
@@ -309,10 +309,80 @@ void test_holds() {
         run.tick({}, i < 30 ? PilotHold::Manual : PilotHold::Paused);
     }
     check(world.calls.size() == calls, "hold: no calls while held");
-    check(run.frame.pilot.mode == PilotMode::Paused && run.auto_play.on(),
+    check(run.frame.pilot.mode == PilotMode::Paused && run.auto_play().on(),
           "hold: on, and says why it waits");
     const bool again = run.until([&] { return world.calls.size() > calls; }, 2.0f);
     check(again, "hold: plays on after it");
+}
+
+// The lines a reload takes from the event log (EventLog::take_resume): the
+// area's, from its "area" line on.
+std::vector<std::string> area_lines(const ToyTape& tape) {
+    std::size_t from = tape.events.size();
+    for (std::size_t i = 0; i < tape.events.size(); ++i) {
+        if (tape.events[i].find(R"("ev":"area")") != std::string::npos) {
+            from = i;
+        }
+    }
+    return {tape.events.begin() + static_cast<std::ptrdiff_t>(from), tape.events.end()};
+}
+
+// A reload goes on where the last overlay left off: a new Core, from the
+// event log, in the same world.
+void test_goes_on_after_a_reload() {
+    {
+        ToyWorld world(two_halls(), {60, 60});
+        ToyTape tape;
+        int covered = 0;
+        {
+            ToyRun run(world, &tape);
+            AutoPlayCommands on;
+            on.toggle = true;
+            run.tick(on);
+            run.until([] { return false; }, 5.0f);
+            covered = run.frame.explore.covered;
+            check(run.auto_play().on() && covered > 0, "reload: explored some first");
+        }
+        ToyRun again(world, &tape);
+        again.core.resume_from(area_lines(tape));
+        again.until([] { return false; }, 0.5f);
+        check(again.auto_play().on() && again.frame.explore.covered >= covered,
+              "reload: exploring again, with what was seen");
+        Seen seen;
+        const bool done = again.until(
+            [&] {
+                seen.note(again.frame);
+                return !again.auto_play().on();
+            },
+            120.0f);
+        check_explored("reload", done, again, seen);
+    }
+    {
+        // A monster given up stays given up.
+        ToyWorld world(hall(), {60, 150});
+        const auto tough = world.add_monster({300, 150}, kRarityRare, 500);
+        world.monster(tough)->resist = 0.9f;
+        ToyTape tape;
+        {
+            ToyRun run(world, &tape);
+            run.explore(0.0f);
+            run.until(
+                [&] {
+                    const auto* m = run.core.auto_play().memory().find(
+                        TaskKey{TaskKind::Kill, tough, {}});
+                    return m != nullptr && m->gave_up != nullptr;
+                },
+                120.0f);
+        }
+        const auto casts = world.count('c');
+        ToyRun again(world, &tape);
+        again.core.resume_from(area_lines(tape));
+        again.tick();
+        const auto* m = again.core.auto_play().memory().find(TaskKey{TaskKind::Kill, tough, {}});
+        check(m != nullptr && m->gave_up != nullptr, "reload: what was given up is remembered");
+        again.until([&] { return !again.auto_play().on(); }, 60.0f);
+        check(world.count('c') - casts <= 2, "reload: and not fought again");
+    }
 }
 
 // Every change of what auto-play goes with is in the event log, whole: the
@@ -325,24 +395,11 @@ void test_logs_its_decisions() {
     const auto rare = world.add_monster({300, 100}, kRarityRare, 600);
     const auto tough = world.add_monster({500, 150}, kRarityRare, 500);
     world.monster(tough)->resist = 0.9f;
-    ToyRun run(world);
     {
         EventLog log;
         log.start(dir, LogProcess{11, 11});
-        Observer observer;
-        AutoPlayCommands on;
-        on.toggle = true;
-        run.tick(on);
-        run.until(
-            [&] {
-                FrameSnapshot snap;
-                snap.activity = world.activity();
-                snap.pilot = run.frame.pilot;
-                snap.explore = run.frame.explore;
-                observer.tick(snap, world.now(), log);
-                return !run.auto_play.on();
-            },
-            120.0f);
+        ToyRun run(world, &log);
+        run.explore(120.0f);
         log.stop();
     }
     std::vector<JsonLine> decisions;
@@ -421,6 +478,7 @@ void test_auto_play() {
     test_flees_and_lives();
     test_goes_to_and_stays();
     test_holds();
+    test_goes_on_after_a_reload();
     test_logs_its_decisions();
 #ifdef POE_LAYOUTS_DIR
     test_explores_layouts();

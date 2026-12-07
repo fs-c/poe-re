@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/activity.hpp"
+#include "model/activity.hpp"
 #include "sim/config.hpp"
 #include "sim/decide.hpp"
 #include "sim/explore_plan.hpp"
@@ -78,7 +78,6 @@ class Activator {
     std::optional<Pending> pending_;
     std::optional<Stay> stay_;
     // POIs given up after clicks that did not take, in a row, by kind.
-    std::array<int, kMapPoiKinds> given_up_{};
     // The last time a monster was fought or a click went out.
     std::chrono::steady_clock::time_point stirred_{};
 };

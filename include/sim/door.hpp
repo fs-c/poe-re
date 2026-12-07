@@ -1,6 +1,7 @@
 #pragma once
 
-#include "game/activity.hpp"
+#include "model/activity.hpp"
+#include "sim/decide.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -20,10 +21,10 @@ namespace poe::sim {
 // near it (Interact: the character walks the rest and opens it). Nothing else
 // is done while that walk is on or the door has just been clicked. A door
 // still closed kRetry after a click is clicked again; it is left alone for
-// good after kMaxFailures clicks that did not take with the player at it, or
-// kMaxCutShort walks there cut short: moves through it then stall (the route
-// gives up its stop, other tasks are left alone). A click left because
-// another task took the player away counts as neither.
+// good (its memo, TaskKind::Door) after kMaxFailures clicks that did not take
+// with the player at it, or kMaxCutShort walks there cut short: moves through
+// it then stall (the route gives up its stop, other tasks are left alone). A
+// click left because another task took the player away counts as neither.
 class DoorOpener {
    public:
     void reset() { *this = DoorOpener{}; }
@@ -33,20 +34,18 @@ class DoorOpener {
     // (walking to the door).
     std::optional<Door> tick(const ActivitySnapshot& activity,
                              const std::vector<GridPoint>& ahead, GridPoint pos, bool busy,
-                             std::chrono::steady_clock::time_point now);
+                             std::chrono::steady_clock::time_point now, EntityMemory& memory);
 
     // Not empty while a door is being opened: the move waits.
     [[nodiscard]] const std::string& note() const { return note_; }
 
    private:
-    struct Tries {
-        bool clicked = false;  // a click waits for its outcome
-        int failures = 0;
-        int cut_short = 0;
+    // A click waiting for its outcome.
+    struct Click {
         std::chrono::steady_clock::time_point last{};
     };
 
-    std::unordered_map<std::int32_t, Tries> tries_;
+    std::unordered_map<std::int32_t, Click> clicks_;
     std::string note_;
 };
 

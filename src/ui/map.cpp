@@ -1,7 +1,8 @@
 #include "ui/ui.hpp"
+#include "sim/beliefs.hpp"
 #include "ui/widgets.hpp"
 
-#include "game/grid.hpp"
+#include "model/grid.hpp"
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -22,7 +23,6 @@ namespace {
 
 // Zoom as a multiple of the zoom that fits the area, and the most pixels a
 // cell may take.
-constexpr sim::Limits<float> kZoomFit{0.25f, 64.0f};
 constexpr float kMaxCellPx = 24.0f;
 
 ImU32 poi_color(MapPoiKind kind) {
@@ -888,7 +888,7 @@ void draw_body(ImDrawList* dl, const sim::FrameSnapshot& snap, const MapOptions&
         // Tints the walkable ground only: each terrain rectangle split at the
         // cover cells it spans, coloured by their state (and owner while
         // showing areas).
-        constexpr int kCell = sim::kCoverBlock;
+        const int block = explore.cover_block;
         const auto key_of = [&](int cx, int cy) -> std::uint32_t {
             const auto i = static_cast<std::size_t>(cy * explore.cover_w + cx);
             return (opts.areas ? std::uint32_t{explore.owner[i]} : 0u) << 8 |
@@ -925,17 +925,17 @@ void draw_body(ImDrawList* dl, const sim::FrameSnapshot& snap, const MapOptions&
             if (r.x + r.w < x_first || r.x > x_last || r.y + r.h < y_first || r.y > y_last) {
                 continue;
             }
-            const int cx0 = (std::max)(0, r.x / kCell);
-            const int cx1 = (std::min)(explore.cover_w - 1, (r.x + r.w - 1) / kCell);
-            const int cy0 = (std::max)(0, r.y / kCell);
-            const int cy1 = (std::min)(explore.cover_h - 1, (r.y + r.h - 1) / kCell);
+            const int cx0 = (std::max)(0, r.x / block);
+            const int cx1 = (std::min)(explore.cover_w - 1, (r.x + r.w - 1) / block);
+            const int cy0 = (std::max)(0, r.y / block);
+            const int cy1 = (std::min)(explore.cover_h - 1, (r.y + r.h - 1) / block);
             for (int cy = cy0; cy <= cy1; ++cy) {
                 for (int cx = cx0; cx <= cx1; ++cx) {
                     if (const ImU32 color = color_of(key_of(cx, cy)); color != 0) {
-                        quad(static_cast<float>((std::max)(r.x, cx * kCell)),
-                             static_cast<float>((std::max)(r.y, cy * kCell)),
-                             static_cast<float>((std::min)(r.x + r.w, (cx + 1) * kCell)),
-                             static_cast<float>((std::min)(r.y + r.h, (cy + 1) * kCell)),
+                        quad(static_cast<float>((std::max)(r.x, cx * block)),
+                             static_cast<float>((std::max)(r.y, cy * block)),
+                             static_cast<float>((std::min)(r.x + r.w, (cx + 1) * block)),
+                             static_cast<float>((std::min)(r.y + r.h, (cy + 1) * block)),
                              color);
                     }
                 }
@@ -969,26 +969,14 @@ void draw_body(ImDrawList* dl, const sim::FrameSnapshot& snap, const MapOptions&
         // seen on the way grey, given up red).
         const float r = (std::max)(zoom * 3.0f, 3.0f) * s;
         std::vector<ImVec2> order;
-        int last_number = -1;
-        if (!explore.path.empty()) {
-            order.push_back(x.centre(explore.path.back()));
+        for (const auto& p : explore.tour_ahead) {
+            order.push_back(x.centre(p));
         }
         for (const auto& stop : explore.stops) {
             const ImVec2 at = x.centre(stop.at);
             switch (stop.state) {
                 case sim::StopState::Pending: {
                     const bool current = stop.number == explore.stop_current;
-                    if (!current || order.empty()) {
-                        // The planned walk from the stop before, when that is
-                        // still ahead; straight from wherever else.
-                        if (!order.empty() && stop.number == last_number + 1) {
-                            for (const auto& p : stop.link) {
-                                order.push_back(x.centre(p));
-                            }
-                        }
-                        order.push_back(at);
-                    }
-                    last_number = stop.number;
                     const ImU32 col = current ? IM_COL32(255, 235, 120, 255)
                                               : IM_COL32(255, 210, 70, 170);
                     dl->AddCircle(at, r, col, 12, current ? 2.0f : 1.0f);
@@ -1060,8 +1048,8 @@ void draw_body(ImDrawList* dl, const sim::FrameSnapshot& snap, const MapOptions&
                         x.to_screen(player.x + h, player.y + h),
                         x.to_screen(player.x - h, player.y + h), color, 1.0f);
         };
-        square(kKnownRange, IM_COL32(70, 130, 210, 110));
-        square(kAwakeRange, IM_COL32(110, 150, 240, 60));
+        square(sim::belief::kKnownRange, IM_COL32(70, 130, 210, 110));
+        square(sim::belief::kAwakeRange, IM_COL32(110, 150, 240, 60));
     }
     if (opts.autoplay) {
         if (activity.valid && pilot.has_aim) {
@@ -1141,9 +1129,9 @@ void draw_body(ImDrawList* dl, const sim::FrameSnapshot& snap, const MapOptions&
         for (const auto& poi : activity.pois) {
             const float r = (std::max)(mark, 2.5f);
             const ImVec2 p = x.centre(poi.at);
-            // An opened chest or finished essence is spent; a hidden one is
+            // A spent chest or essence (as auto-play sees it); a hidden one is
             // known but not there yet: a faint ring.
-            const bool spent = activatable(poi.kind) && (poi.opened || !poi.targetable);
+            const bool spent = activatable(poi.kind) && poi_spent(poi);
             const ImU32 full = poi_color(poi.kind, poi.icon);
             const ImU32 color = poi.hidden ? (full & 0x00FFFFFF) | 0x80000000 : full;
             if (const Symbol symbol = poi_symbol(poi.kind, poi.icon); symbol != Symbol::Dot) {
@@ -1291,7 +1279,6 @@ void draw_map_window(const sim::FrameSnapshot& snap, sim::Sim& sim, MapOptions& 
             look.zoom *= ImGui::GetIO().MouseWheel < 0.0f ? 1.0f / 1.25f : 1.25f;
             view.zoom_at = ImVec2(ImGui::GetIO().MousePos.x - anchor.x,
                                   ImGui::GetIO().MousePos.y - anchor.y);
-            mark_settings_dirty();
         }
         if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
             view.follow = true;
@@ -1352,16 +1339,16 @@ void draw_map_window(const sim::FrameSnapshot& snap, sim::Sim& sim, MapOptions& 
 
 }  // namespace
 
-bool map_tab(const sim::FrameSnapshot& snap, View& view) {
+void map_tab(const sim::FrameSnapshot& snap, View& view) {
     MapOptions& o = view.map_opts;
-    bool changed = ImGui::Checkbox("show (F11)", &view.map);
+    ImGui::Checkbox("show (F11)", &view.map);
     ImGui::SameLine();
     int layout = static_cast<int>(o.layout);
-    changed |= ImGui::RadioButton("window", &layout, static_cast<int>(MapLayout::Window));
+    ImGui::RadioButton("window", &layout, static_cast<int>(MapLayout::Window));
     tooltip("A window to place: hold Ctrl to pan, zoom, move it, and Ctrl+Shift+click "
             "to send auto-play there.");
     ImGui::SameLine();
-    changed |= ImGui::RadioButton("overlay", &layout, static_cast<int>(MapLayout::Overlay));
+    ImGui::RadioButton("overlay", &layout, static_cast<int>(MapLayout::Overlay));
     tooltip("The whole screen about the player, under the other windows and "
             "click-through unless Ctrl is held, like the game's own map. Shift+F11 "
             "switches.");
@@ -1375,7 +1362,6 @@ bool map_tab(const sim::FrameSnapshot& snap, View& view) {
         o.look().zoom = 1.0f;
         nav.cx = static_cast<float>(walk->width) * 0.5f;
         nav.cy = static_cast<float>(walk->height) * 0.5f;
-        changed = true;
     }
     ImGui::SameLine();
     ImGui::Checkbox("follow the player", &nav.follow);
@@ -1387,18 +1373,17 @@ bool map_tab(const sim::FrameSnapshot& snap, View& view) {
     int turn = static_cast<int>(look.turn);
     if (ImGui::Combo("up", &turn, "north\0turns with the camera\0as the game draws it\0")) {
         look.turn = static_cast<MapTurn>(turn);
-        changed = true;
     }
     tooltip("north: the grid fixed. turns with the camera: rotated so up is the "
             "camera's up. as the game draws it: the camera's perspective of the "
             "ground, so the overlay lines up with the game.");
-    changed |= ImGui::SliderFloat("zoom", &look.zoom, kZoomFit.min, kZoomFit.max,
+    ImGui::SliderFloat("zoom", &look.zoom, kZoomFit.min, kZoomFit.max,
                                   "%.2f× the whole area", ImGuiSliderFlags_Logarithmic);
-    changed |= percent_slider("backdrop", &look.backdrop, {0.0f, 1.0f}, "%.0f%%");
+    percent_slider("backdrop", &look.backdrop, {0.0f, 1.0f}, "%.0f%%");
     tooltip("The dark ground behind the map. 0 leaves it out.");
-    changed |= percent_slider("terrain fill", &look.fill, {0.0f, 1.0f}, "%.0f%%");
+    percent_slider("terrain fill", &look.fill, {0.0f, 1.0f}, "%.0f%%");
     tooltip("Walkable ground, brighter further from walls. 0 leaves it out.");
-    changed |= percent_slider("walls", &look.outline, {0.0f, 1.0f}, "%.0f%%");
+    percent_slider("walls", &look.outline, {0.0f, 1.0f}, "%.0f%%");
     tooltip("The outline of walkable ground. 0 leaves it out.");
 
     ImGui::SeparatorText("Both layouts");
@@ -1409,17 +1394,16 @@ bool map_tab(const sim::FrameSnapshot& snap, View& view) {
         o.outline_rgb = static_cast<int>(rgb[0] * 255.0f + 0.5f) << 16 |
                         static_cast<int>(rgb[1] * 255.0f + 0.5f) << 8 |
                         static_cast<int>(rgb[2] * 255.0f + 0.5f);
-        changed = true;
     }
-    changed |= ImGui::SliderFloat("wall width", &o.outline_width, 1.0f, 4.0f, "%.1f px");
-    changed |= ImGui::SliderFloat("mark size", &o.marks, 0.5f, 3.0f, "%.1f×");
+    ImGui::SliderFloat("wall width", &o.outline_width, 1.0f, 4.0f, "%.1f px");
+    ImGui::SliderFloat("mark size", &o.marks, 0.5f, 3.0f, "%.1f×");
     ImGui::PopItemWidth();
 
     const auto box = [&](const char* label, bool* v, const char* tip, bool same_line) {
         if (same_line) {
             ImGui::SameLine(ImGui::GetFontSize() * 9.0f);
         }
-        changed |= ImGui::Checkbox(label, v);
+        ImGui::Checkbox(label, v);
         if (*tip != '\0') {
             tooltip(tip);
         }
@@ -1479,7 +1463,6 @@ bool map_tab(const sim::FrameSnapshot& snap, View& view) {
     legend(kMapPoiKinds + 2, MapPoiKind::League, "BlightCore", "blight pump");
     legend(kMapPoiKinds + 3, MapPoiKind::League, "AbyssPit", "abyss");
     ImGui::TextDisabled("F11 map · Shift+F11 layout · Ctrl on the map to pan and zoom");
-    return changed;
 }
 
 void draw_map(const sim::FrameSnapshot& snap, sim::Sim& sim, View& view,

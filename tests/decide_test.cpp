@@ -637,16 +637,16 @@ void test_looter() {
         LootRun run;
         check(run.round({0, 0}) && run.round({0, 0}) && run.round({0, 0}),
               "looter: a cut short walk is tried again");
-        check(!run.round({0, 0}) && !run.looter.stopped(),
+        check(!run.round({0, 0}) && !Looter::stopped(run.p.memory),
               "looter: left alone after three, looting goes on");
     }
     {
         // A walk that ended by the item, which is still there, did fail.
         LootRun run;
-        check(run.round({58, 0}) && run.round({58, 0}) && !run.looter.stopped(),
+        check(run.round({58, 0}) && run.round({58, 0}) && !Looter::stopped(run.p.memory),
               "looter: one failure goes on");
         run.round({58, 0});
-        check(run.looter.stopped(), "looter: two failures stop it");
+        check(Looter::stopped(run.p.memory), "looter: two failures stop it");
     }
     {
         // Something else winning by the item is no failed pickup.
@@ -660,7 +660,7 @@ void test_looter() {
             run.p.t += 700ms;
         }
         run.p.step(run.looter);
-        check(!run.looter.stopped(), "looter: preempted by the item is no failure");
+        check(!Looter::stopped(run.p.memory), "looter: preempted by the item is no failure");
     }
     {
         // A walk that does not show as Interact is still on while the player

@@ -1,6 +1,5 @@
 #include "sim/skill_auto.hpp"
 
-#include "game/offsets.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -143,7 +142,7 @@ std::vector<SkillUse> SkillAutomator::tick(const Config& cfg,
     std::unordered_map<std::string, Watch> kept;
 
     for (const auto& s : skills.skills) {
-        if (s.id_name.empty() || s.id == off::kSkillIdMove) {
+        if (s.id_name.empty() || s.id == kSkillIdMove) {
             continue;
         }
         const auto rule = skill_rule(cfg, s.id_name);
@@ -288,11 +287,12 @@ std::vector<SkillUse> SkillAutomator::tick(const Config& cfg,
 
     const auto& mines = skills.detonate;
     const bool detonating = skills.using_skill &&
-                            skills.current_skill_id == off::kSkillIdDetonateMines;
+                            skills.current_skill_id == kSkillIdDetonateMines;
     if (cfg.detonate_mines && mines.button && !detonating &&
         now - last_detonate_ >= kDetonateRepeat) {
         last_detonate_ = now;
-        use.push_back({mines.skill, mines.control, off::kDetonateMinesAction});
+        use.push_back({mines.skill, mines.control, kDetonateMinesAction, std::nullopt,
+                       kSkillIdDetonateMines});
     }
     return use;
 }

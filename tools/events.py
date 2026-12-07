@@ -3,7 +3,7 @@
 # dependencies = ["duckdb>=1.1"]
 # ///
 """Queries the overlay's event log (build/events/*.jsonl beside the DLL, see
-include/game/event_log.hpp and AGENTS.md) with DuckDB.
+include/base/event_log.hpp and AGENTS.md) with DuckDB.
 
     uv run tools/events.py sessions                 every session: when, how long, lines
     uv run tools/events.py areas                    each area entered: entities, server's, walk grid

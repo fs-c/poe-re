@@ -1,11 +1,11 @@
 #pragma once
 
-#include "game/activity.hpp"
-#include "game/buffs.hpp"
-#include "game/flask.hpp"
-#include "game/game_ui.hpp"
-#include "game/player.hpp"
-#include "game/skills.hpp"
+#include "model/activity.hpp"
+#include "model/buffs.hpp"
+#include "model/flask.hpp"
+#include "model/game_ui.hpp"
+#include "model/player.hpp"
+#include "model/skills.hpp"
 #include "sim/explore.hpp"
 #include "sim/pilot.hpp"
 #include "sim/skill_auto.hpp"
@@ -33,7 +33,10 @@ struct TickTimes {
 // What one tick read and decided, for the HUD.
 struct FrameSnapshot {
     std::string status = "waiting for the game";
+    // The player as read (its `life` is moved to `life`).
     std::optional<PlayerSnapshot> player;
+    // Life, mana and ES, with the setting es_counts_against_mana applied.
+    std::optional<LifeSnapshot> life;
     std::optional<CameraSnapshot> camera;
     // The game's own menus; unknown when unreadable.
     std::optional<GameUiSnapshot> game_ui;

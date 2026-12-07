@@ -1,6 +1,6 @@
 #include "sim/activate.hpp"
 
-#include "game/log.hpp"
+#include "base/log.hpp"
 #include "sim/beliefs.hpp"
 
 #include <algorithm>
@@ -48,15 +48,15 @@ std::chrono::seconds stay_max(const AutoPlayConfig& cfg, MapPoiKind kind) {
     return std::chrono::seconds(cfg.activate[static_cast<std::size_t>(kind)].stay_s);
 }
 
-// Run its course: opened, or, for the kinds without a chest (essence, shrine),
-// no longer targetable.
-bool spent(const MapPoi& poi) {
-    const bool chest = poi.kind != MapPoiKind::Essence && poi.kind != MapPoiKind::Shrine;
-    return poi.opened || (!chest && !poi.targetable);
-}
 
 TaskKey poi_key(TaskKind kind, const MapPoi& poi) {
     return {kind, poi.id, poi.at};
+}
+
+// Several of its kind given up in a row: its clicks do not work.
+bool kind_given_up(const EntityMemory& memory, MapPoiKind kind) {
+    const Memo* m = memory.find(kind_key(TaskKind::Activate, static_cast<int>(kind)));
+    return m != nullptr && m->gave_up != nullptr;
 }
 
 }  // namespace
@@ -64,7 +64,7 @@ TaskKey poi_key(TaskKind kind, const MapPoi& poi) {
 bool Activator::wanted(const AutoPlayConfig& cfg, const MapPoi& poi,
                        const EntityMemory& memory) const {
     if (policy(cfg, poi.kind) == ActivatePolicy::Off ||
-        given_up_[static_cast<std::size_t>(poi.kind)] >= kMaxGivenUp || !poi.targetable ||
+        kind_given_up(memory, poi.kind) || !poi.targetable ||
         poi.opened) {
         return false;
     }
@@ -82,33 +82,27 @@ std::optional<GridPoint> Activator::guarding() const {
 void Activator::judge(const MapPoi& before, const MapPoi* poi, GridPoint pos,
                       EntityMemory& memory) {
     Memo& m = memory[poi_key(TaskKind::Activate, before)];
-    const auto kind = static_cast<std::size_t>(before.kind);
+    Memo& kind = memory[kind_key(TaskKind::Activate, static_cast<int>(before.kind))];
     if (poi == nullptr || poi->state() != before.state()) {
-        m.failures = 0;
-        m.cut_short = 0;
+        count_try(m, Try::Took, kMaxFailures, kMaxCutShort);
         m.engaged = !reclick(before.kind);
-        given_up_[kind] = 0;
+        kind.failures = 0;
         dbg("activate: %s #%d took", poi_name(before.kind), before.id);
         return;
     }
     if (const float away = dist(pos, before.at); away > kReach) {
-        ++m.cut_short;
+        count_try(m, Try::CutShort, kMaxFailures, kMaxCutShort);
         dbg("activate: %s #%d walk cut short %.0f cells away (%d)", poi_name(before.kind),
             before.id, away, m.cut_short);
-        if (m.cut_short >= kMaxCutShort) {
-            m.gave_up = kGaveUpCutShort;
-        }
         return;
     }
-    ++m.failures;
+    const bool gave_up = count_try(m, Try::Failed, kMaxFailures, kMaxCutShort);
     dbg("activate: %s #%d did not take (%d in a row)", poi_name(before.kind), before.id,
         m.failures);
-    if (m.failures >= kMaxFailures) {
-        m.gave_up = kGaveUpClicks;
-        if (++given_up_[kind] == kMaxGivenUp) {
-            dbg("activate: %d %s in a row did not open, leaving them alone", kMaxGivenUp,
-                poi_name(before.kind));
-        }
+    if (gave_up && ++kind.failures == kMaxGivenUp) {
+        kind.gave_up = kGaveUpKind;
+        dbg("activate: %d %s in a row did not open, leaving them alone", kMaxGivenUp,
+            poi_name(before.kind));
     }
 }
 
@@ -122,7 +116,7 @@ void Activator::keep_stay(const World& w, EntityMemory& memory, std::vector<Task
     }
     Memo& m = memory[poi_key(TaskKind::Activate, stay_->poi)];
     const char* name = poi_name(stay_->poi.kind);
-    const bool over = poi == nullptr || spent(*poi);
+    const bool over = poi == nullptr || poi_spent(*poi);
     const char* end = nullptr;
     if (policy(cfg, stay_->poi.kind) == ActivatePolicy::Off ||
         stay_max(cfg, stay_->poi.kind).count() == 0) {

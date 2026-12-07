@@ -1,11 +1,11 @@
 #pragma once
 
-#include "game/activity.hpp"
-#include "game/controls.hpp"
-#include "game/event_log.hpp"
-#include "game/json_line.hpp"
-#include "game/life.hpp"
-#include "game/skills.hpp"
+#include "model/activity.hpp"
+#include "model/controls.hpp"
+#include "base/event_log.hpp"
+#include "base/json_line.hpp"
+#include "model/life.hpp"
+#include "model/skills.hpp"
 #include "sim/auto_play.hpp"
 #include "sim/config.hpp"
 #include "sim/pilot.hpp"
@@ -21,10 +21,17 @@
 
 // Frames: auto-play's ticks as they were, in the event log. A frame is what
 // AutoPlay::tick was given (the config, the commands, the area as read, the
-// skills, life, the time) and what it handed the game (the Controls calls):
-// everything that goes in and out of it, so that what the game did about a
-// call can be measured afterwards (sim/belief_check.hpp), on the game's
-// frames and on the toy world's alike.
+// skills, life, the time) and every call the tick handed the game (Controls:
+// auto-play's, the flask and skill automation's, the UI's), so that what the
+// game did about a call can be measured afterwards (sim/belief_check.hpp),
+// on the game's frames and on the toy world's alike.
+//
+// What a stream of frames does not hold, so that it plays again the same only
+// from a fresh start (n 0 after an area change, Planning::NextTick): what
+// auto-play brought into it (movement records seeded from the log, state put
+// back on a reload: the "travel", "blink" and "resume" events), what it saw
+// while it was off (coverage, Combat's observations), and when a tour planned
+// on the worker thread was taken.
 //
 // A "frame" event, "v" kFrameVersion. Only what changed since the frame
 // before is written; a key frame ("key": true) has everything. A tick on
@@ -64,9 +71,10 @@
 //            new)}; `doors_gone`
 //   walk     the walk grid, when it is another: {file, w, h, row, min}; its
 //            packed nibbles are the side file (as the Observer's "walk")
-//   calls    what was handed to the game, 4 numbers each: what (0 cast, 1
-//            move, 2 interact), its argument (the SkillId, the Move key, the
-//            entity id), x, y
+//   calls    what was handed to the game, auto-play's and the automation's
+//            alike, 4 numbers each: what (0 cast, 1 move, 2 interact, 3
+//            flask), its argument (the SkillId, the Move key, the entity id,
+//            the slot), x, y (-1, -1: a cast without an aim, a flask)
 // Not in a frame, because auto-play does not read it: a skill's buff and
 // cooldown times, monsters' debuffs, ActivitySnapshot::awake. Monsters, items
 // and POIs read back are in the order they were first written. An item's
@@ -77,16 +85,20 @@ namespace poe::sim {
 
 inline constexpr int kFrameVersion = 1;
 
-// One call auto-play made on Controls.
+// One call made on Controls.
 struct ControlCall {
-    enum class What : std::uint8_t { Cast = 0, Move = 1, Interact = 2 };
+    enum class What : std::uint8_t { Cast = 0, Move = 1, Interact = 2, Flask = 3 };
+    static constexpr std::uint8_t kWhats = 4;
     What what = What::Move;
     // Cast: the skill's SkillId. Move: the Move key. Interact: the entity id.
+    // Flask: the slot.
     std::int32_t arg = 0;
+    // Where it was aimed: kNoAim for a cast without an aim, and a flask.
     GridPoint at{};
 
     friend bool operator==(const ControlCall&, const ControlCall&) = default;
 };
+inline constexpr GridPoint kNoAim{-1, -1};
 
 // Controls that keep every call, and pass it on (when there is something to
 // pass it on to).
@@ -94,10 +106,16 @@ class RecordingControls final : public Controls {
    public:
     explicit RecordingControls(Controls* to = nullptr) : to_(to) {}
 
-    void cast(const SkillSnapshot& skill, GridPoint at) override {
-        calls.push_back({ControlCall::What::Cast, skill.id, at});
+    void use_skill(const SkillUse& use) override {
+        calls.push_back({ControlCall::What::Cast, use.id, use.aim.value_or(kNoAim)});
         if (to_ != nullptr) {
-            to_->cast(skill, at);
+            to_->use_skill(use);
+        }
+    }
+    void use_flask(int slot) override {
+        calls.push_back({ControlCall::What::Flask, slot, kNoAim});
+        if (to_ != nullptr) {
+            to_->use_flask(slot);
         }
     }
     void move(std::uint16_t move_key, GridPoint at) override {
@@ -208,20 +226,6 @@ class FrameWriter {
     std::shared_ptr<const WalkMap> walk_;
     std::string walk_file_;
 };
-
-// One tick of auto-play with its frame: AutoPlay::tick with Controls that
-// keep the calls (passed on to `ctl`), then the frame's fields added to `e`
-// (an event of kind "frame") when the tick is one to write: auto-play was on
-// before or after it, or was told something.
-struct RecordedTick {
-    AutoPlayFrame frame;
-    FrameWriter::Written written;
-};
-RecordedTick record_tick(AutoPlay& auto_play, FrameWriter& writer, Event& e,
-                         const AutoPlayConfig& cfg, const AutoPlayCommands& commands,
-                         const ActivitySnapshot& activity, const SkillsSnapshot* skills,
-                         const LifeSnapshot* life, Controls& ctl,
-                         std::chrono::steady_clock::time_point now, PilotHold hold);
 
 // A frame read back: the tick as AutoPlay::tick was given it.
 struct Frame {

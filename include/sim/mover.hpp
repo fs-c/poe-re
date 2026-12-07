@@ -1,7 +1,7 @@
 #pragma once
 
-#include "game/controls.hpp"
-#include "game/skills.hpp"
+#include "model/controls.hpp"
+#include "model/skills.hpp"
 #include "sim/move_knowledge.hpp"
 #include "sim/movement.hpp"
 
@@ -17,6 +17,9 @@ namespace poe::sim {
 // The bound movement skills by their ids (AutoPlayConfig).
 MoveSkills movement_skills(const SkillsSnapshot& skills, std::string_view travel_id,
                            std::string_view blink_id);
+
+// Measuring: walking is sampled over this long (MoveKnowledge::walked).
+inline constexpr auto kWalkSample = std::chrono::milliseconds(300);
 
 // Gets the character to a point: clicks Move, or casts a movement skill
 // along the way when it is allowed, ready, and the MoveModel says the stretch

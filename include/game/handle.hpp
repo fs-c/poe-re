@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game/game.hpp"
+#include "model/handle.hpp"
 
 #include <array>
 #include <cstdint>
@@ -10,13 +11,6 @@
 #include <vector>
 
 namespace poe {
-
-struct GameObjectHandle {
-    std::uintptr_t address = 0;
-    std::uintptr_t object_ref = 0;
-    std::uintptr_t game_object = 0;
-    std::uintptr_t slots = 0;
-};
 
 enum class Component : std::uint8_t {
     Actor = 0,
@@ -75,6 +69,8 @@ bool learn_components(const Game& game);
 // One read of the component map, then every learned type on this object.
 struct ComponentSet {
     std::array<std::uintptr_t, static_cast<std::size_t>(Component::Count)> ptr{};
+    // The component map was read (every entity has some components).
+    bool read = false;
 
     [[nodiscard]] std::uintptr_t get(Component type) const {
         return ptr[static_cast<std::size_t>(type)];

@@ -1,4 +1,5 @@
 #include "game/game_ui.hpp"
+#include "game/offsets.hpp"
 
 #include <array>
 
@@ -64,11 +65,11 @@ std::optional<GameUiSnapshot> read_game_ui(const Game& game, std::uintptr_t the_
     bool above_world = false;
     for (std::size_t i = 0; i < children.size(); ++i) {
         const auto element = read_ui_element(game, children[i]);
-        if (!element || !element->visible()) {
+        if (!element || (element->flags & off::kUiFlagVisible) == 0) {
             continue;
         }
-        const bool input = element->takes_input() && element->has_area();
-        if (element->panel() || (input && above_world)) {
+        const bool input = (element->flags & off::kUiFlagInput) != 0 && element->has_area();
+        if ((element->flags & off::kUiFlagPanel) != 0 || (input && above_world)) {
             snap.panels.push_back({static_cast<int>(i), *element});
         }
         above_world |= input;

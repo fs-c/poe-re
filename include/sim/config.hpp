@@ -1,10 +1,11 @@
 #pragma once
 
-#include "game/activity.hpp"
-#include "game/flask.hpp"
-#include "game/item.hpp"
+#include "model/activity.hpp"
+#include "model/flask.hpp"
+#include "model/item.hpp"
 
 #include <array>
+#include <type_traits>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -171,6 +172,32 @@ struct AutoPlayConfig {
     // By MapPoiKind; only the activatable kinds are used.
     std::array<ActivateRule, kMapPoiKinds> activate = default_activate_rules();
 };
+
+// Every field of an AutoPlayConfig, said once, for each place that goes
+// through all of them: the settings ini (ui/settings.cpp) by the first key,
+// a frame's "cfg" (sim/frame_log.cpp) by the second, the frame's change
+// print. `f(ini_key, json_key, field)` for each plain field (bool, int,
+// float, std::string); then the rules: f.targets, f.loot_rules, f.activate.
+template <typename C, typename F>
+    requires std::is_same_v<std::remove_const_t<C>, AutoPlayConfig>
+void visit_fields(C& c, F& f) {
+    f("ManualPause", "manual_pause", c.manual_pause_s);
+    f("TravelSkill", "travel", c.travel_id);
+    f("BlinkSkill", "blink", c.blink_id);
+    f("AttackSkill", "attack", c.attack_id);
+    f("KeepRange", "range", c.range);
+    f("Glide", "glide", c.glide_s);
+    f("DpsWindow", "dps_window", c.dps_window_s);
+    f("DangerSpace", "danger_space", c.danger_space);
+    f("FleeHealth", "flee", c.flee_health);
+    f("RecoverHealth", "recover", c.recover_health);
+    f("CarefulHealth", "careful", c.careful_health);
+    f("PackRadius", "pack_radius", c.pack_radius);
+    f("LootEnabled", "loot", c.loot);
+    f.targets(c.targets);
+    f.loot_rules(c.loot_rules);
+    f.activate(c.activate);
+}
 
 // ---- All ---------------------------------------------------------------
 

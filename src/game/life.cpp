@@ -1,4 +1,5 @@
 #include "game/life.hpp"
+#include "game/offsets.hpp"
 
 namespace poe {
 namespace {

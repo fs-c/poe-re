@@ -1,8 +1,8 @@
-#include "game/event_log.hpp"
+#include "base/event_log.hpp"
 
 #include "build_id.hpp"
-#include "game/json_line.hpp"
-#include "game/log.hpp"
+#include "base/json_line.hpp"
+#include "base/log.hpp"
 
 #ifdef _WIN32
 #include <share.h>
@@ -395,11 +395,20 @@ void EventLog::write(Event&& e) {
     put({std::move(e).finish(), {}, false});
 }
 
-void EventLog::write_file(std::string name, std::vector<std::uint8_t> bytes) {
+void EventLog::write_file(const std::string& name, std::span<const std::uint8_t> bytes) {
     if (!on()) {
         return;
     }
-    put({std::move(name), std::move(bytes), true});
+    bool fresh = false;
+    {
+        std::lock_guard<std::timed_mutex> lock(mu_);
+        fresh = side_files_.insert(name).second;
+    }
+    // Written already: the writer renews its time (an empty item, as it finds
+    // the file there).
+    put({name, fresh ? std::vector<std::uint8_t>(bytes.begin(), bytes.end())
+                     : std::vector<std::uint8_t>{},
+         true});
 }
 
 void EventLog::put(Item&& item) {
@@ -508,6 +517,8 @@ void EventLog::run() {
             if (std::filesystem::exists(path, ec)) {
                 std::filesystem::last_write_time(
                     path, std::filesystem::file_time_type::clock::now(), ec);
+            } else if (item.bytes.empty()) {
+                // A renewal of one the cap has deleted since: gone.
             } else if (std::FILE* f = open_for_write(path)) {
                 std::fwrite(item.bytes.data(), 1, item.bytes.size(), f);
                 std::fclose(f);

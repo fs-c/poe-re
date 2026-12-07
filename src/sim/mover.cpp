@@ -1,7 +1,7 @@
 #include "sim/mover.hpp"
+#include "sim/beliefs.hpp"
 
-#include "game/log.hpp"
-#include "game/offsets.hpp"
+#include "base/log.hpp"
 
 #include <cmath>
 
@@ -11,17 +11,15 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 constexpr auto kClickInterval = std::chrono::milliseconds(200);
-// A cast issued while a blink lands is dropped.
-constexpr auto kBlinkSettle = std::chrono::milliseconds(250);
+constexpr auto kBlinkSettle = belief::kBlinkSettle;
 // A travel skill this close to where it lands, or stopped this long once it
 // has gone kFlying (before that, standing is its wind-up), is about to end.
 // The blink goes out then: once it has stopped, its recovery ignores casts.
-// Position updates about every 33ms.
+// Stopped: no new position for two updates and a little (tick.position).
 constexpr float kTravelEndLead = 10.0f;
-constexpr auto kTravelStall = std::chrono::milliseconds(70);
+constexpr auto kTravelStall = 2 * belief::kPositionEvery + std::chrono::milliseconds(4);
 constexpr float kFlying = 5.0f;
-// A travel cast whose action has not shown up by then did not go out.
-constexpr auto kCastGrace = std::chrono::milliseconds(600);
+constexpr auto kCastGrace = belief::kTravelShows;
 // A blink's jump: the player moving this far from one tick to the next.
 constexpr float kBlinkJump = 8.0f;
 // A chain trial's second cast not out this long after it was due is dropped.
@@ -35,8 +33,7 @@ constexpr float kRecoverLead = 0.05f;
 // A travel cast's record runs this long after it ended (walking on), unless
 // another goes out first.
 constexpr auto kAfterLand = std::chrono::milliseconds(500);
-// Measuring: walking is sampled over this long; a blink has landed by then.
-constexpr auto kWalkSample = std::chrono::milliseconds(300);
+// Measuring: a blink has landed by then.
 constexpr auto kBlinkLand = std::chrono::milliseconds(150);
 
 float seconds(Clock::duration d) {
@@ -175,7 +172,7 @@ void Mover::observe(GridPoint pos, const SkillsSnapshot& skills,
     // Walking: only between clicks, with no skill out.
     const bool walking =
         clicked_ && !travel_ &&
-        (skills.current_action == 0 || skills.current_skill_id == off::kSkillIdMove);
+        (skills.current_action == 0 || skills.current_skill_id == kSkillIdMove);
     if (!walking) {
         walk_at_ = {};
     } else if (walk_at_ == Clock::time_point{}) {
@@ -256,7 +253,7 @@ void Mover::cast_travel(GridPoint pos, GridPoint aim, const MoveSkills& move,
     }
     const float after_land = since(landed_at_, now);
     landed_at_ = {};
-    ctl.cast(*move.travel, aim);
+    ctl.use_skill(skill_use(*move.travel, aim));
     clicked_ = false;
     travel_ = true;
     travel_live_ = false;
@@ -292,7 +289,7 @@ void Mover::cast_travel(GridPoint pos, GridPoint aim, const MoveSkills& move,
 
 void Mover::blink(GridPoint pos, GridPoint aim, const MoveSkills& move,
                   Controls& ctl, Clock::time_point now, bool trial) {
-    ctl.cast(*move.blink, aim);
+    ctl.use_skill(skill_use(*move.blink, aim));
     blink_rec_ = MoveRecord{};
     blink_rec_.blink = true;
     blink_rec_.trial = trial;

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "game/flask.hpp"
-#include "game/life.hpp"
+#include "model/flask.hpp"
+#include "model/life.hpp"
 #include "sim/config.hpp"
 #include "sim/keep_up.hpp"
 

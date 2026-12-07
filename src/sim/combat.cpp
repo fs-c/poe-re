@@ -1,6 +1,6 @@
 #include "sim/combat.hpp"
 
-#include "game/log.hpp"
+#include "base/log.hpp"
 #include "sim/beliefs.hpp"
 
 #include <algorithm>
@@ -50,8 +50,6 @@ constexpr auto kDangerWindow = std::chrono::milliseconds(1000);
 // Fleeing: when the damage coming in would empty health within kFleeTte
 // seconds; over once nothing has hit for kFleeQuiet (and health is above the
 // flee mark), or health is back with less than kCalm coming in.
-constexpr float kFleeTte = 2.0f;
-constexpr auto kFleeQuiet = std::chrono::seconds(4);
 constexpr float kCalm = 0.01f;
 // Where to flee to: trail points within this walk, spots this far out in so
 // many directions. Going back along the trail is worth up to kTrailBonus
@@ -66,7 +64,7 @@ constexpr float kTrailStep = 8.0f;
 constexpr std::size_t kTrailLen = 80;
 constexpr float kTrailJump = 100.0f;
 // A track not seen for this long is gone; killed when it was hit and was
-// this close (location cells): well inside kAwakeRange, so it did not just
+// this close (location cells): well inside belief::kAwakeRange, so it did not just
 // fall asleep.
 constexpr auto kTrackForget = belief::kMonsterGone;
 constexpr float kKillNear = belief::kKillNear;

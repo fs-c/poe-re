@@ -1,6 +1,7 @@
 #include "game/player.hpp"
+#include "game/life.hpp"
 
-#include "game/log.hpp"
+#include "base/log.hpp"
 #include "game/offsets.hpp"
 
 #include <chrono>

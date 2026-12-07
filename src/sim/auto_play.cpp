@@ -26,9 +26,10 @@ void AutoPlay::restore(const std::shared_ptr<const WalkMap>& walk,
     explorer_.restore(walk, seen, skipped);
 }
 
-void AutoPlay::resume(std::optional<GridPoint> destination,
+void AutoPlay::resume(std::optional<GridPoint> destination, bool learning,
                       const std::vector<std::pair<TaskKey, Memo>>& memos) {
     on_ = true;
+    learning_ = learning && destination.has_value();
     if (destination) {
         explorer_.go_to(*destination);
     } else {
@@ -82,6 +83,7 @@ AutoPlayFrame AutoPlay::tick(const AutoPlayConfig& cfg, const AutoPlayCommands& 
     const auto snapshot_from = Clock::now();
     frame.explore = explorer_.snapshot();
     frame.explore.running = on_;
+    frame.explore.learning = learning_;
     frame.explore_ms = ms(explore_from, pilot_from);
     frame.pilot_ms = ms(pilot_from, snapshot_from);
     frame.snapshot_ms = ms(snapshot_from, Clock::now());

@@ -4,8 +4,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <mutex>
-#include <set>
 
 namespace poe::sim {
 namespace {
@@ -42,13 +40,16 @@ const char* task_kind_name(TaskKind kind) {
             return "explore";
         case TaskKind::Learn:
             return "learn";
+        case TaskKind::Door:
+            return "door";
     }
     return "?";
 }
 
 std::optional<TaskKind> task_kind_named(std::string_view name) {
     for (const auto k : {TaskKind::Leave, TaskKind::Kill, TaskKind::Loot, TaskKind::Activate,
-                         TaskKind::Guard, TaskKind::Explore, TaskKind::Learn}) {
+                         TaskKind::Guard, TaskKind::Explore, TaskKind::Learn,
+                          TaskKind::Door}) {
         if (name == task_kind_name(k)) {
             return k;
         }
@@ -57,17 +58,35 @@ std::optional<TaskKind> task_kind_named(std::string_view name) {
 }
 
 const char* gave_up_named(std::string_view text) {
-    for (const char* known :
-         {kGaveUpCutShort, kGaveUpClicks, kGaveUpStayed, kGaveUpBudget, kGaveUpStalled}) {
+    for (const char* known : {kGaveUpCutShort, kGaveUpClicks, kGaveUpStayed, kGaveUpBudget,
+                              kGaveUpStalled, kGaveUpPickups, kGaveUpKind}) {
         if (text == known) {
             return known;
         }
     }
-    // Kept for good: a set's strings do not move.
-    static std::mutex mu;
-    static std::set<std::string, std::less<>> others;
-    std::lock_guard<std::mutex> lock(mu);
-    return others.emplace(text).first->c_str();
+    return nullptr;
+}
+
+bool count_try(Memo& m, Try t, int max_failures, int max_cut_short) {
+    switch (t) {
+        case Try::Took:
+            m.failures = 0;
+            m.cut_short = 0;
+            return false;
+        case Try::Failed:
+            if (++m.failures >= max_failures && m.gave_up == nullptr) {
+                m.gave_up = kGaveUpClicks;
+                return true;
+            }
+            return false;
+        case Try::CutShort:
+            if (++m.cut_short >= max_cut_short && m.gave_up == nullptr) {
+                m.gave_up = kGaveUpCutShort;
+                return true;
+            }
+            return false;
+    }
+    return false;
 }
 
 const char* lock_name(Lock lock) {

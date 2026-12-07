@@ -1,4 +1,5 @@
 #include "game/item.hpp"
+#include "game/handle.hpp"
 
 #include "game/offsets.hpp"
 

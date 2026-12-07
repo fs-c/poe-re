@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/skills.hpp"
+#include "model/skills.hpp"
 #include "sim/learned.hpp"
 #include "sim/movement.hpp"
 

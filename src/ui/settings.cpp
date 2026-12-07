@@ -1,6 +1,6 @@
 #include "ui/ui.hpp"
 
-#include "game/log.hpp"
+#include "base/log.hpp"
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -13,10 +13,62 @@
 #include <cstdio>
 #include <string>
 #include <string_view>
+#include <set>
 #include <type_traits>
+#include <unordered_map>
 
 namespace poe::ui {
 namespace {
+
+// AutoPlayConfig's fields (sim::visit_fields) by their ini keys.
+template <typename F>
+struct IniAutoPlay {
+    F& f;
+
+    template <typename T>
+    void operator()(const char* key, const char*, T& v) {
+        f(key, v);
+    }
+    void targets(std::array<sim::RarityRule, 4>& rules) {
+        for (std::size_t i = 0; i < rules.size(); ++i) {
+            char key[32];
+            std::snprintf(key, sizeof(key), "Rarity%zuPolicy", i);
+            f(key, rules[i].policy);
+            std::snprintf(key, sizeof(key), "Rarity%zuBudget", i);
+            f(key, rules[i].worth);
+        }
+    }
+    void loot_rules(std::vector<sim::LootRule>& rules) {
+        f.list("Loot", rules, [](auto& g, sim::LootRule& r) {
+            g("Name", r.name);
+            g("Path", r.path);
+            g("Rarity", r.min_rarity);
+            g("Worth", r.worth);
+        });
+    }
+    // By the kind's name, so new kinds leave the others' rules be.
+    void activate(std::array<sim::ActivateRule, kMapPoiKinds>& rules) {
+        for (std::size_t i = 0; i < rules.size(); ++i) {
+            const auto kind = static_cast<MapPoiKind>(i);
+            if (!activatable(kind)) {
+                continue;
+            }
+            std::string name;
+            for (const char* c = poi_name(kind); *c != '\0'; ++c) {
+                if (*c != ' ') {
+                    name += *c;
+                }
+            }
+            char key[48];
+            std::snprintf(key, sizeof(key), "Activate-%s-Policy", name.c_str());
+            f(key, rules[i].policy);
+            std::snprintf(key, sizeof(key), "Activate-%s-Stay", name.c_str());
+            f(key, rules[i].stay_s);
+            std::snprintf(key, sizeof(key), "Activate-%s-Worth", name.c_str());
+            f(key, rules[i].worth);
+        }
+    }
+};
 
 // Every saved value, by its ini key. The one list both reads and writes.
 template <typename F>
@@ -65,53 +117,8 @@ void fields(F& f, sim::Config& c, View& v) {
     f("MinManaThreshold", c.min_mana);
     f("DetonateMines", c.detonate_mines);
     f("EventLogCapMb", c.event_log_cap_mb);
-    auto& a = c.auto_play;
-    f("ManualPause", a.manual_pause_s);
-    f("TravelSkill", a.travel_id);
-    f("BlinkSkill", a.blink_id);
-    f("AttackSkill", a.attack_id);
-    f("KeepRange", a.range);
-    f("Glide", a.glide_s);
-    f("DpsWindow", a.dps_window_s);
-    f("DangerSpace", a.danger_space);
-    f("FleeHealth", a.flee_health);
-    f("RecoverHealth", a.recover_health);
-    f("CarefulHealth", a.careful_health);
-    for (std::size_t i = 0; i < a.targets.size(); ++i) {
-        char key[32];
-        std::snprintf(key, sizeof(key), "Rarity%zuPolicy", i);
-        f(key, a.targets[i].policy);
-        std::snprintf(key, sizeof(key), "Rarity%zuBudget", i);
-        f(key, a.targets[i].worth);
-    }
-    f("PackRadius", a.pack_radius);
-    f("LootEnabled", a.loot);
-    f.list("Loot", a.loot_rules, [](auto& g, sim::LootRule& r) {
-        g("Name", r.name);
-        g("Path", r.path);
-        g("Rarity", r.min_rarity);
-        g("Worth", r.worth);
-    });
-    // By the kind's name, so new kinds leave the others' rules be.
-    for (std::size_t i = 0; i < a.activate.size(); ++i) {
-        const auto kind = static_cast<MapPoiKind>(i);
-        if (!activatable(kind)) {
-            continue;
-        }
-        std::string name;
-        for (const char* c = poi_name(kind); *c != '\0'; ++c) {
-            if (*c != ' ') {
-                name += *c;
-            }
-        }
-        char key[48];
-        std::snprintf(key, sizeof(key), "Activate-%s-Policy", name.c_str());
-        f(key, a.activate[i].policy);
-        std::snprintf(key, sizeof(key), "Activate-%s-Stay", name.c_str());
-        f(key, a.activate[i].stay_s);
-        std::snprintf(key, sizeof(key), "Activate-%s-Worth", name.c_str());
-        f(key, a.activate[i].worth);
-    }
+    IniAutoPlay<F> a{f};
+    sim::visit_fields(c.auto_play, a);
     f.list("Flask", c.flasks, [](auto& g, sim::FlaskRule& r) {
         g("Key", r.key);
         g("Mode", r.mode);
@@ -157,6 +164,10 @@ struct Writer {
         buf->appendf("%s%s=%s\n", prefix.c_str(), key, value.c_str());
     }
 };
+
+// The list items each line read named ("Loot" 3), so that items missing in
+// between (an index skipped in the ini) are dropped, not left as defaults.
+std::unordered_map<std::string, std::set<std::size_t>> g_read_items;
 
 // Parses the one line it was given into the field its key names.
 struct Reader {
@@ -209,6 +220,7 @@ struct Reader {
         if (items.size() <= index) {
             items.resize(index + 1);
         }
+        g_read_items[std::string(n)].insert(index);
         Reader r{rest.substr(static_cast<std::size_t>(end - rest.data())), value};
         item(r, items[index]);
     }
@@ -247,9 +259,33 @@ std::wstring ini_path() {
     return path.substr(0, path.find_last_of(L"\\/") + 1) + L"imgui.ini";
 }
 
+// What the ini would hold now: compared once a frame with what it held.
+std::string g_saved;
+
+std::string settings_text(sim::Config cfg, View view) {
+    ImGuiTextBuffer buf;
+    Writer w{&buf, ""};
+    fields(w, cfg, view);
+    return buf.c_str();
+}
+
+// Only the items of `items` whose index a line named.
+template <typename T>
+void keep_read(std::vector<T>& items, const char* name) {
+    const auto& read = g_read_items[name];
+    std::vector<T> kept;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        if (read.contains(i)) {
+            kept.push_back(std::move(items[i]));
+        }
+    }
+    items = std::move(kept);
+}
+
 void clear_all(ImGuiContext*, ImGuiSettingsHandler*) {
     g_loaded_cfg = {};
     g_loaded_view = {};
+    g_read_items.clear();
 }
 
 void* read_open(ImGuiContext*, ImGuiSettingsHandler*, const char* name) {
@@ -270,8 +306,13 @@ void read_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
 }
 
 void apply_all(ImGuiContext*, ImGuiSettingsHandler*) {
+    keep_read(g_loaded_cfg.auto_play.loot_rules, "Loot");
+    keep_read(g_loaded_cfg.flasks, "Flask");
+    keep_read(g_loaded_cfg.skills, "Skill");
+    sanitize(g_loaded_view);
     *g_view = g_loaded_view;
     g_sim->set_config(g_loaded_cfg);
+    g_saved = settings_text(g_sim->config(), *g_view);
 }
 
 void write_all(ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* buf) {
@@ -281,6 +322,7 @@ void write_all(ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* bu
     Writer w{buf, ""};
     fields(w, cfg, view);
     buf->append("\n");
+    g_saved = settings_text(cfg, view);
 }
 
 }  // namespace
@@ -302,10 +344,35 @@ void install_settings(sim::Sim& sim, View& view) {
     dbg("settings %s", path.empty() ? "not saved (no path)" : path.c_str());
 }
 
-void mark_settings_dirty() {
-    if (GImGui != nullptr) {
+void save_settings_when_changed() {
+    if (GImGui == nullptr || g_sim == nullptr) {
+        return;
+    }
+    if (auto now = settings_text(g_sim->config(), *g_view); now != g_saved) {
+        g_saved = std::move(now);
         ImGui::MarkIniSettingsDirty();
     }
+}
+
+void sanitize(View& view) {
+    auto& m = view.map_opts;
+    const auto in = [](auto& v, auto lo, auto hi) { v = std::clamp(v, lo, hi); };
+    if (static_cast<int>(m.layout) < 0 || static_cast<int>(m.layout) >= kMapLayouts) {
+        m.layout = MapLayout::Window;
+    }
+    for (auto& look : m.looks) {
+        if (static_cast<int>(look.turn) < 0 ||
+            static_cast<int>(look.turn) > static_cast<int>(MapTurn::Perspective)) {
+            look.turn = MapTurn::North;
+        }
+        in(look.zoom, kZoomFit.min, kZoomFit.max);
+        in(look.backdrop, 0.0f, 1.0f);
+        in(look.fill, 0.0f, 1.0f);
+        in(look.outline, 0.0f, 1.0f);
+    }
+    in(m.outline_rgb, 0, 0xFFFFFF);
+    in(m.outline_width, 1.0f, 4.0f);
+    in(m.marks, 0.5f, 3.0f);
 }
 
 }  // namespace poe::ui

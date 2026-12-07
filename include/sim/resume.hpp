@@ -1,7 +1,8 @@
 #pragma once
 
-#include "game/event_log.hpp"
-#include "game/grid.hpp"
+#include "base/event_log.hpp"
+#include "model/grid.hpp"
+#include "model/activity.hpp"
 #include "sim/decide.hpp"
 
 #include <chrono>
@@ -51,13 +52,21 @@ struct Resume {
     int area = 0;
     int walk_w = 0;
     int walk_h = 0;
-    // Auto-play: running, and where to instead of exploring.
+    // Auto-play: running, where to instead of exploring, and in the learning
+    // mode.
     bool running = false;
     std::optional<GridPoint> destination;
+    bool learning = false;
     // Where the player was (coverage is stamped from these).
     std::vector<GridPoint> seen;
     std::vector<GridPoint> skipped;
+    // As of the last line: invested and stalled_s count the time from each
+    // memo's line to it.
     std::vector<LoggedMemo> memos;
+    // The ground items still there and the POIs, as last logged (Observer):
+    // what the ActivityTracker knew of beyond the lists it reads.
+    std::vector<GroundItem> items;
+    std::vector<MapPoi> pois;
     // The kinds not folded, with why.
     std::vector<std::string> dropped;
 };
@@ -72,7 +81,7 @@ struct Resume {
 class MemoLog {
    public:
     void tick(const EntityMemory& memory, std::chrono::steady_clock::time_point now,
-              EventLog& log);
+              EventSink& log);
     // `memory` as it is now counts as logged (put back from the log).
     void adopt(const EntityMemory& memory);
 
@@ -93,6 +102,6 @@ class MemoLog {
 };
 
 // A "skipped" event, for cells the route gave up.
-void log_skipped(EventLog& log, const std::vector<GridPoint>& cells);
+void log_skipped(EventSink& log, const std::vector<GridPoint>& cells);
 
 }  // namespace poe::sim

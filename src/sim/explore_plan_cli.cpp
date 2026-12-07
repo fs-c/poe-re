@@ -1,4 +1,5 @@
-#include "game/activity.hpp"
+#include "model/activity.hpp"
+#include "sim/beliefs.hpp"
 #include "sim/explore_plan.hpp"
 
 #include <algorithm>
@@ -118,7 +119,7 @@ struct Leg {
 int main(int argc, char** argv) {
     std::string stem;
     std::string out;
-    int reach = kKnownRange;
+    int reach = belief::kKnownRange;
     MoveModel model;
     std::optional<GridPoint> start;
     for (int i = 1; i < argc; ++i) {

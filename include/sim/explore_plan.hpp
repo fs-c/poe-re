@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/grid.hpp"
+#include "model/grid.hpp"
 #include "sim/movement.hpp"
 
 #include <atomic>

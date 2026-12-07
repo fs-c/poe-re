@@ -1,7 +1,8 @@
 #include "sim/belief_check.hpp"
+#include "sim/mover.hpp"
+#include "sim/beliefs.hpp"
 
-#include "game/json_line.hpp"
-#include "game/offsets.hpp"
+#include "base/json_line.hpp"
 #include "sim/move_knowledge.hpp"
 
 #include <algorithm>
@@ -23,12 +24,11 @@ constexpr double kHitTail = 0.15;
 // An Interact click's outcome is waited for this long.
 constexpr double kTouchWait = 6.0;
 // A key frame this long after the frame before it follows a gap (auto-play
-// was off): what was open then is dropped.
-constexpr double kGap = 0.25;
-// The Mover aims a little beyond the aim cap it knows, to find out.
-constexpr float kAimProbe = 12.0f;
-// Walking is sampled over this long.
-constexpr double kPaceWindow = 0.3;
+// was off; as the Pilot takes a gap between ticks): what was open then is
+// dropped.
+constexpr double kGap = std::chrono::duration<double>(kTickGap).count();
+// Walking is sampled over this long, as the Mover does.
+constexpr double kPaceWindow = std::chrono::duration<double>(kWalkSample).count();
 
 std::string text(const char* fmt, ...) {
     char buf[256];
@@ -338,7 +338,7 @@ void BeliefChecker::frame(const Frame& f) {
         if (before == st.monsters.end()) {
             if (!fresh && !f.key) {
                 const int d = square_dist(pos, m.at);
-                st.known.add(d, d > kKnownRange + 2, t);
+                st.known.add(d, d > belief::kKnownRange + 2, t);
             }
             if (const auto it = st.gone.find(m.id); it != st.gone.end()) {
                 it->second.back = true;
@@ -378,7 +378,7 @@ void BeliefChecker::frame(const Frame& f) {
                     st.min_step.add(k.d, progress > 1.0f, k.t0);
                     st.takes.reset();
                 }
-            } else if (k.d > static_cast<float>(kAimCap) + kAimProbe) {
+            } else if (k.d > kAimFurthest) {
                 if (progress > belief::kMoveTakesCells || over) {
                     const bool took = progress > belief::kMoveTakesCells;
                     st.aim.add(k.d, took && k.d >= belief::kAimDropped, k.t0);
@@ -407,7 +407,7 @@ void BeliefChecker::frame(const Frame& f) {
             }
         }
         // Walking: the pace, and how often the position is another.
-        const bool walking = act == off::kSkillIdMove && st.act == off::kSkillIdMove;
+        const bool walking = act == kSkillIdMove && st.act == kSkillIdMove;
         if (walking) {
             st.pace_s += ds;
             st.pace_len += step;
@@ -470,7 +470,7 @@ void BeliefChecker::frame(const Frame& f) {
             }
         }
 
-        const bool interacting = act == off::kSkillIdInteract;
+        const bool interacting = act == kSkillIdInteract;
         const double shows_s = std::chrono::duration<double>(belief::kInteractShows).count();
         for (auto it = st.touches.begin(); it != st.touches.end();) {
             auto& k = *it;
@@ -533,6 +533,9 @@ void BeliefChecker::frame(const Frame& f) {
     // ---- What this tick handed over ----
     const SkillSnapshot* attack = skills.find(f.cfg.attack_id);
     for (const auto& c : f.calls) {
+        if (c.what == ControlCall::What::Flask) {
+            continue;  // flask.free
+        }
         if (c.what == ControlCall::What::Move) {
             const bool swinging = st.swing && !st.swing->ended;
             if (st.swing && st.swing->shown && !st.swing->ended && !st.swing->move_frac) {
@@ -549,14 +552,14 @@ void BeliefChecker::frame(const Frame& f) {
             if (!st.takes && act == 0 && to_floor) {
                 st.takes = State::Takes{s, t, pos, d};
             } else if (st.takes && (st.takes->d < kMinStep ||
-                                    st.takes->d > static_cast<float>(kAimCap) + kAimProbe)) {
+                                    st.takes->d > kAimFurthest)) {
                 // Another click: what the first one alone did is not seen.
                 st.takes.reset();
             }
             if (!(st.leg && st.leg->to == c.at)) {
                 st.close_leg(s);
                 st.leg = State::Leg{s,        t,     pos, c.at, st.nav->line_open(pos, c.at),
-                                    to_floor, act == off::kSkillIdMove};
+                                    to_floor, act == kSkillIdMove};
             }
             continue;
         }

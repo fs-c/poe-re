@@ -1,7 +1,9 @@
 #include "game/activity.hpp"
+#include "sim/beliefs.hpp"
+#include "game/item.hpp"
 
 #include "game/buffs.hpp"
-#include "game/log.hpp"
+#include "base/log.hpp"
 #include "game/offsets.hpp"
 #include "game/std_map.hpp"
 
@@ -23,8 +25,8 @@ constexpr std::size_t kMaxGroundItems = 256;
 constexpr std::size_t kMaxItems = 2048;
 constexpr std::size_t kMaxPois = 4096;
 // Within this (square_dist) an entity is in the awake list: they go to sleep
-// from about kAwakeRange.
-constexpr int kSureAwake = kAwakeRange - 25;
+// from about sim::belief::kAwakeRange.
+constexpr int kSureAwake = sim::belief::kAwakeRange - 25;
 // Location cells: the widest rect a door is believed to rewrite.
 constexpr int kMaxDoorSize = 256;
 constexpr auto kScanInterval = std::chrono::milliseconds(80);
@@ -306,7 +308,10 @@ const ActivityTracker::Kind* ActivityTracker::classify(const Game& game,
         pois_.erase(id);
         doors_.erase(id);
         items_.erase(id);
+    }
+    if (!it->second.path_read) {
         if (const auto path = read_entity_path(game, entity)) {
+            it->second.path_read = true;
             if (const auto kind = classify_path(*path)) {
                 add_poi(*kind);
                 if (activatable(*kind)) {
@@ -325,14 +330,19 @@ const ActivityTracker::Kind* ActivityTracker::classify(const Game& game,
         if (!handle) {
             return nullptr;
         }
+        const auto comps = read_components(game, *handle);
+        if (!comps.read) {
+            return nullptr;
+        }
+        const auto blockage = comps.get(Component::TriggerableBlockage);
+        if (blockage != 0 && !read_door(game, id, at, blockage)) {
+            return nullptr;  // tried again on the next pass
+        }
         kind.components_read = true;
         kind.handle = *handle;
-        kind.comps = read_components(game, *handle);
-        const auto blockage = kind.comps.get(Component::TriggerableBlockage);
-        // A door that cannot be read is left alone.
-        kind.scenery = kind.comps.get(Component::Monster) == 0 &&
-                       kind.comps.get(Component::WorldItem) == 0 &&
-                       (blockage == 0 || !read_door(game, id, at, blockage));
+        kind.comps = comps;
+        kind.scenery = comps.get(Component::Monster) == 0 &&
+                       comps.get(Component::WorldItem) == 0 && blockage == 0;
         // The icon names what the path does not; a chest or boss keeps its
         // kind (a quest chest is still opened like a chest).
         if (const auto icon = kind.comps.get(Component::MinimapIcon); icon != 0) {
@@ -470,7 +480,7 @@ bool ActivityTracker::scan(const Game& game, const GameObjectHandle& player,
     for (auto it = items_.begin(); it != items_.end();) {
         const int d = square_dist(it->second.at, snap.pos);
         const bool gone = !seen_items.contains(it->first) && snap.incomplete.empty() &&
-                          (d <= kSureAwake || (slept && d <= kKnownRange));
+                          (d <= kSureAwake || (slept && d <= sim::belief::kKnownRange));
         it = gone ? items_.erase(it) : std::next(it);
     }
     while (items_.size() > kMaxItems) {
@@ -498,7 +508,7 @@ bool ActivityTracker::scan(const Game& game, const GameObjectHandle& player,
 void ActivityTracker::refresh_pois(const Game& game, bool map_pass) {
     for (auto it = pois_.begin(); it != pois_.end();) {
         auto& [id, poi] = *it;
-        if (!map_pass && square_dist(poi.at, snap_.pos) > kAwakeRange) {
+        if (!map_pass && square_dist(poi.at, snap_.pos) > sim::belief::kAwakeRange) {
             ++it;
             continue;
         }
@@ -607,15 +617,18 @@ const ActivitySnapshot& ActivityTracker::update(
     return snap_;
 }
 
-void ActivityTracker::remember(std::uintptr_t area,
-                               const std::unordered_map<std::int32_t, GroundItem>& items) {
+void ActivityTracker::remember(std::uintptr_t area, const std::vector<GroundItem>& items,
+                               const std::vector<MapPoi>& pois) {
     if (area != area_) {
         reset();
         area_ = area;
     }
-    for (const auto& [id, item] : items) {
-        items_.try_emplace(id, item);
-        logged_items_.insert(id);
+    for (const auto& item : items) {
+        items_.try_emplace(item.id, item);
+        logged_items_.insert(item.id);
+    }
+    for (const auto& poi : pois) {
+        pois_.try_emplace(poi.id, poi);
     }
 }
 

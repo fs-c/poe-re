@@ -2,7 +2,7 @@
 
 #include "game/activity.hpp"
 #include "game/handle.hpp"
-#include "game/json_line.hpp"
+#include "base/json_line.hpp"
 #include "game/offsets.hpp"
 #include "game/std_map.hpp"
 
@@ -75,7 +75,6 @@ void EntityCensus::resume(const std::vector<std::string>& lines) {
     }
     reset();
     area_ = std::strtoull(address->c_str(), nullptr, 16);
-    areas_ = head->area();
     struct Logged {
         std::string path;
         GridPoint at{};
@@ -107,19 +106,10 @@ void EntityCensus::resume(const std::vector<std::string>& lines) {
 }
 
 void EntityCensus::tick(const Game& game, std::uintptr_t area, GridPoint pos,
-                        std::chrono::steady_clock::time_point now, EventLog& log) {
+                        std::chrono::steady_clock::time_point now, EventSink& log) {
     if (area != area_) {
         area_ = area;
         reset();
-        if (area != 0) {
-            log.set_area(++areas_);
-            char addr[24];
-            std::snprintf(addr, sizeof(addr), "0x%llx",
-                          static_cast<unsigned long long>(area));
-            auto e = log.event("area");
-            e.add("address", addr).add("player", pos);
-            log.write(std::move(e));
-        }
     }
     if (area == 0) {
         reset();
@@ -172,7 +162,7 @@ void EntityCensus::tick(const Game& game, std::uintptr_t area, GridPoint pos,
 
 void EntityCensus::apply(const Game& game, const std::vector<CensusBook::Change>& changes,
                          const std::unordered_map<std::uint32_t, std::uintptr_t>& address,
-                         GridPoint pos, EventLog& log) {
+                         GridPoint pos, EventSink& log) {
     for (const auto& c : changes) {
         const auto addr = address.find(c.id);
         if (c.what == CensusChange::Adopt) {

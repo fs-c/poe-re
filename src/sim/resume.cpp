@@ -1,6 +1,10 @@
 #include "sim/resume.hpp"
 
-#include "game/json_line.hpp"
+#include "base/json_line.hpp"
+#include "sim/observer.hpp"
+
+#include <algorithm>
+#include <unordered_map>
 
 #include <cstdlib>
 #include <string>
@@ -65,14 +69,22 @@ std::optional<Resume> fold_resume(const std::vector<std::string>& lines) {
     }
     bool bad_skipped = false;
     bool bad_memo = false;
-    // By key, in the order first logged; the last line of each wins.
+    // By key, in the order first logged; the last line of each wins, with
+    // its time.
     std::vector<LoggedMemo> memos;
+    std::vector<double> memo_t;
+    std::unordered_map<std::int32_t, GroundItem> items;
+    std::vector<std::int32_t> item_order;
+    std::unordered_map<std::int32_t, MapPoi> pois;
+    std::vector<std::int32_t> poi_order;
+    double t_end = head->num("t").value_or(0.0);
     std::unordered_map<TaskKey, std::size_t, TaskKeyHash> memo_at;
     for (std::size_t i = 1; i < lines.size(); ++i) {
         const auto l = JsonLine::parse(lines[i]);
         if (!l) {
             continue;  // a line cut short by a crash
         }
+        t_end = l->num("t").value_or(t_end);
         const auto ev = l->ev();
         if (ev == "player" || ev == "action") {
             if (const auto p = l->point("pos")) {
@@ -84,10 +96,28 @@ std::optional<Resume> fold_resume(const std::vector<std::string>& lines) {
         } else if (ev == "autoplay") {
             r.running = l->boolean("running").value_or(false);
             r.destination = l->point("to");
+            r.learning = l->boolean("learning").value_or(false);
             if (!r.running) {
-                // The Pilot forgets everything when auto-play stops.
+                // EntityMemory is cleared whenever auto-play is not running.
                 memos.clear();
+                memo_t.clear();
                 memo_at.clear();
+            }
+        } else if (ev == "item") {
+            if (const auto i = read_item(*l)) {
+                if (i->item) {
+                    if (items.insert_or_assign(i->id, *i->item).second) {
+                        item_order.push_back(i->id);
+                    }
+                } else {
+                    items.erase(i->id);
+                }
+            }
+        } else if (ev == "poi") {
+            if (const auto p = read_poi(*l)) {
+                if (pois.insert_or_assign(p->id, *p).second) {
+                    poi_order.push_back(p->id);
+                }
             }
         } else if (ev == "skipped") {
             if (version_ok(*l, kSkippedVersion, "skipped", r.dropped, bad_skipped)) {
@@ -96,12 +126,22 @@ std::optional<Resume> fold_resume(const std::vector<std::string>& lines) {
             }
         } else if (ev == "memo") {
             if (version_ok(*l, kMemoVersion, "memo", r.dropped, bad_memo)) {
-                if (auto m = read_memo(*l)) {
+                auto m = read_memo(*l);
+                if (m && !m->gave_up.empty() && gave_up_named(m->gave_up) == nullptr) {
+                    const auto why = "memo reason \"" + m->gave_up + "\" is not this build's";
+                    if (std::find(r.dropped.begin(), r.dropped.end(), why) == r.dropped.end()) {
+                        r.dropped.push_back(why);
+                    }
+                    m.reset();
+                }
+                if (m) {
                     const auto [it, fresh] = memo_at.try_emplace(m->key, memos.size());
                     if (fresh) {
                         memos.push_back(std::move(*m));
+                        memo_t.push_back(t_end);
                     } else {
                         memos[it->second] = std::move(*m);
+                        memo_t[it->second] = t_end;
                     }
                 }
             }
@@ -111,7 +151,24 @@ std::optional<Resume> fold_resume(const std::vector<std::string>& lines) {
         r.skipped.clear();
     }
     if (!bad_memo) {
+        // A memo is logged when what it counts changes, not as time goes by.
+        for (std::size_t i = 0; i < memos.size(); ++i) {
+            const auto since = static_cast<float>(t_end - memo_t[i]);
+            auto& m = memos[i];
+            if (m.invested_s >= 0.0f) {
+                m.invested_s += since;
+            }
+            m.stalled_s = (std::max)(0.0f, m.stalled_s - since);
+        }
         r.memos = std::move(memos);
+    }
+    for (const auto id : item_order) {
+        if (const auto it = items.find(id); it != items.end()) {
+            r.items.push_back(it->second);
+        }
+    }
+    for (const auto id : poi_order) {
+        r.pois.push_back(pois.at(id));
     }
     return r;
 }
@@ -137,7 +194,7 @@ MemoLog::Seen MemoLog::seen(const Memo& m) {
             m.stalls};
 }
 
-void MemoLog::tick(const EntityMemory& memory, Clock::time_point now, EventLog& log) {
+void MemoLog::tick(const EntityMemory& memory, Clock::time_point now, EventSink& log) {
     if (memory.all().empty()) {
         // Cleared with auto-play stopping, which the "autoplay" line says.
         logged_.clear();
@@ -178,7 +235,7 @@ void MemoLog::adopt(const EntityMemory& memory) {
     }
 }
 
-void log_skipped(EventLog& log, const std::vector<GridPoint>& cells) {
+void log_skipped(EventSink& log, const std::vector<GridPoint>& cells) {
     auto e = log.event("skipped");
     e.add("v", kSkippedVersion).add("cells", cells);
     log.write(std::move(e));

@@ -1,6 +1,6 @@
 #include "game/stats.hpp"
 
-#include "game/log.hpp"
+#include "base/log.hpp"
 #include "game/offsets.hpp"
 
 #include <algorithm>

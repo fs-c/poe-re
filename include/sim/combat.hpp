@@ -1,8 +1,8 @@
 #pragma once
 
-#include "game/activity.hpp"
-#include "game/life.hpp"
-#include "game/skills.hpp"
+#include "model/activity.hpp"
+#include "model/life.hpp"
+#include "model/skills.hpp"
 #include "sim/config.hpp"
 #include "sim/decide.hpp"
 #include "sim/learned.hpp"
@@ -54,6 +54,12 @@ struct FocusView {
 // Share of the attack's tooltip damage per second that lands on a monster
 // (resistances, misses, projectiles' flight) until kills teach it: a guess.
 inline constexpr float kDpsShare = 0.5f;
+
+// Fleeing: when the damage coming in would empty health within kFleeTte
+// seconds; over once nothing has hit for kFleeQuiet (and health is above the
+// flee mark).
+inline constexpr float kFleeTte = 2.0f;
+inline constexpr auto kFleeQuiet = std::chrono::seconds(4);
 
 // Monsters: tracks the ones in sight, learns the share of the attack's
 // tooltip damage that lands (from kills), measures the damage taken,

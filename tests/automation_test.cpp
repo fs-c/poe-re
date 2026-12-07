@@ -6,7 +6,6 @@
 #include "sim/skill_auto.hpp"
 #include "test.hpp"
 
-#include "game/offsets.hpp"
 
 #include <chrono>
 #include <memory>
@@ -504,54 +503,55 @@ void test_doors() {
     const GridPoint near{-5, 6};
     const GridPoint far{-40, 6};
     DoorOpener opener;
+    EntityMemory memory;
     auto t = t0();
-    check(!opener.tick(act, through, far, false, t) && opener.note().empty(),
+    check(!opener.tick(act, through, far, false, t, memory) && opener.note().empty(),
           "opener: the route walks closer first");
-    auto click = opener.tick(act, through, near, false, t);
+    auto click = opener.tick(act, through, near, false, t, memory);
     check(click && click->id == 7, "opener: clicks the door when near");
-    check(!opener.tick(act, through, near, false, t + milliseconds(100)) &&
+    check(!opener.tick(act, through, near, false, t + milliseconds(100), memory) &&
               !opener.note().empty(),
           "opener: holds after the click");
-    check(!opener.tick(act, through, at_door, true, t + milliseconds(2000)) &&
+    check(!opener.tick(act, through, at_door, true, t + milliseconds(2000), memory) &&
               !opener.note().empty(),
           "opener: holds while walking to it");
     t += milliseconds(2000);
-    check(!opener.tick(act, through, at_door, false, t + milliseconds(100)) &&
+    check(!opener.tick(act, through, at_door, false, t + milliseconds(100), memory) &&
               !opener.note().empty(),
           "opener: the walk's end gets its time");
     t += milliseconds(100);
 
     // Taken away (a fight) and back, and walks cut short, count as no failure.
     t += milliseconds(1600);
-    check(!opener.tick(act, through, far, false, t) && opener.note().empty(),
+    check(!opener.tick(act, through, far, false, t, memory) && opener.note().empty(),
           "opener: a click left by a detour is dropped");
-    click = opener.tick(act, through, near, false, t);
+    click = opener.tick(act, through, near, false, t, memory);
     check(click && click->id == 7, "opener: clicks again when back");
     for (int cut = 1; cut <= 2; ++cut) {
         t += milliseconds(1600);
-        click = opener.tick(act, through, near, false, t);
+        click = opener.tick(act, through, near, false, t, memory);
         check(click && click->id == 7, "opener: clicks again after a walk cut short");
     }
 
     for (int again = 1; again <= 2; ++again) {
         t += milliseconds(1600);
-        click = opener.tick(act, through, at_door, false, t);
+        click = opener.tick(act, through, at_door, false, t, memory);
         check(click && click->id == 7, "opener: clicks again while shut");
     }
     t += milliseconds(1600);
-    check(!opener.tick(act, through, at_door, false, t) && opener.note().empty(),
+    check(!opener.tick(act, through, at_door, false, t, memory) && opener.note().empty(),
           "opener: gives up after three clicks at the door");
 
     // A second closed door behind the one given up is still opened.
     act.doors.push_back(make_door(8, 21, 5, 29, 8, 6, 21, 28, 3));
-    click = opener.tick(act, through, GridPoint{25, 6}, false, t);
+    click = opener.tick(act, through, GridPoint{25, 6}, false, t, memory);
     check(click && click->id == 8, "opener: the next door");
 
     // The opened door is no longer ahead.
     act.doors[0].closed = false;
     act.doors[1].closed = false;
     opener.reset();
-    check(!opener.tick(act, through, at_door, false, t) && opener.note().empty(),
+    check(!opener.tick(act, through, at_door, false, t, memory) && opener.note().empty(),
           "opener: nothing for an open door");
 }
 

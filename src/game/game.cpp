@@ -1,5 +1,5 @@
 #include "game/game.hpp"
-#include "game/log.hpp"
+#include "base/log.hpp"
 #include "game/pattern.hpp"
 #include "host/crash.hpp"
 

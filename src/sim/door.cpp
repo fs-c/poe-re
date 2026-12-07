@@ -1,6 +1,6 @@
 #include "sim/door.hpp"
 
-#include "game/log.hpp"
+#include "base/log.hpp"
 #include "sim/beliefs.hpp"
 
 #include <algorithm>
@@ -54,41 +54,47 @@ const Door* door_ahead(const ActivitySnapshot& activity,
     return nullptr;
 }
 
+namespace {
+
+TaskKey door_key(const Door& door) {
+    return {TaskKind::Door, door.id, door.at};
+}
+
+}  // namespace
+
 std::optional<Door> DoorOpener::tick(const ActivitySnapshot& activity,
                                      const std::vector<GridPoint>& ahead, GridPoint pos,
-                                     bool busy, Clock::time_point now) {
+                                     bool busy, Clock::time_point now, EntityMemory& memory) {
     note_.clear();
     const auto given_up = [&](const Door& door) {
-        const auto it = tries_.find(door.id);
-        return it != tries_.end() && (it->second.failures >= kMaxFailures ||
-                                      it->second.cut_short >= kMaxCutShort);
+        const Memo* m = memory.find(door_key(door));
+        return m != nullptr && m->gave_up != nullptr;
     };
     const Door* door = door_ahead(activity, ahead, given_up);
     if (door == nullptr) {
         return std::nullopt;
     }
-    Tries& t = tries_[door->id];
     const float away = dist(pos, door->at);
-    if (t.clicked) {
+    if (const auto it = clicks_.find(door->id); it != clicks_.end()) {
         // Clicked: the walk there, then the door's time to open.
         if (busy) {
-            t.last = now;
+            it->second.last = now;
         }
-        if (busy || now - t.last < kRetry) {
+        if (busy || now - it->second.last < kRetry) {
             note_ = busy ? "walking to a door" : "opening a door";
             return std::nullopt;
         }
         // Still shut. Only a click with the player at the door says it did
         // not take; further away the walk there was cut short, and beyond
         // clicking distance something else (a fight, loot) took the player away.
-        t.clicked = false;
+        clicks_.erase(it);
+        Memo& m = memory[door_key(*door)];
         if (away <= kReach) {
-            ++t.failures;
-            dbg("door: #%d did not open (%d in a row)", door->id, t.failures);
+            count_try(m, Try::Failed, kMaxFailures, kMaxCutShort);
+            dbg("door: #%d did not open (%d in a row)", door->id, m.failures);
         } else if (away <= kClickNear) {
-            ++t.cut_short;
-            dbg("door: #%d walk cut short %.0f cells away (%d)", door->id, away,
-                t.cut_short);
+            count_try(m, Try::CutShort, kMaxFailures, kMaxCutShort);
+            dbg("door: #%d walk cut short %.0f cells away (%d)", door->id, away, m.cut_short);
         }
         if (given_up(*door)) {
             dbg("door: leaving #%d shut", door->id);
@@ -99,10 +105,10 @@ std::optional<Door> DoorOpener::tick(const ActivitySnapshot& activity,
         // Walking to another door, or the route walks closer to this one.
         return std::nullopt;
     }
-    t.clicked = true;
-    t.last = now;
+    clicks_[door->id].last = now;
+    const Memo* m = memory.find(door_key(*door));
     dbg("door: opening #%d at %d,%d from %.0f cells (try %d)", door->id, door->at.x,
-        door->at.y, away, t.failures + t.cut_short + 1);
+        door->at.y, away, m != nullptr ? m->failures + m->cut_short + 1 : 1);
     note_ = "opening a door";
     return *door;
 }

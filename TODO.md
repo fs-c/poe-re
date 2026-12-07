@@ -4,3 +4,11 @@
 - improve feedback loops for agents (partially in progress: toy_world)
     - toy_world for auto-play development: validated against the game by `tools/deploy.sh beliefs` (first report from a real session still owed)
 - run the beliefs check, see if anything useful comes of it, but then we have to slim this part down again, too much machinery
+- consider getting rid of dbg logs & moving everything into events
+    - maybe add a nice way to get a human-readable stream of events
+    - possible to consolidate some events?
+- leftover review findings (unverified)
+    - The map and the world overlay each draw the same auto-play marks with their own code (range, aim, focus, tracks, path, grid)
+    - The census and activity tracker each walk the entity lists
+    - Pilot mode written as a number in frames and a name in events
+    - EntityCensus, Observer and FrameWriter each write entities, items, POIs, doors and the walk grid, each with its own diffing and version.
