@@ -58,7 +58,7 @@ class SkillAutomator {
    private:
     struct Watch {
         std::uintptr_t skill = 0;
-        KeepUp keep_up;
+        KeepUp keep_up{};
         std::chrono::steady_clock::time_point last_cast{};
         // OnDamage: the hit to answer.
         std::chrono::steady_clock::time_point hit_at{};

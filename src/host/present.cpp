@@ -338,14 +338,19 @@ HRESULT STDMETHODCALLTYPE hk_present1(IDXGISwapChain1* swap, UINT sync, UINT fla
     return orig_present1[N](swap, sync, flags, params);
 }
 
+// Out of resize_seh: its __try frame cannot hold the event.
+void log_resize_raised(const char* name, DWORD code) {
+    auto e = host_event("resize_raised", false);
+    e.add("call", name).hex("code", static_cast<std::uint32_t>(code));
+    events().write(std::move(e));
+}
+
 template <typename Call>
 HRESULT resize_seh(const char* name, Call& call) {
     __try {
         return call();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        auto e = host_event("resize_raised", false);
-        e.add("call", name).hex("code", static_cast<std::uint32_t>(GetExceptionCode()));
-        events().write(std::move(e));
+        log_resize_raised(name, GetExceptionCode());
         return E_FAIL;
     }
 }

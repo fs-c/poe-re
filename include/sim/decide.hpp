@@ -253,7 +253,7 @@ struct World {
     float route_dx = 0.0f;
     float route_dy = 0.0f;
     // The POI stayed by, every monster near it fought.
-    std::optional<GridPoint> guard;
+    std::optional<GridPoint> guard{};
     // A monster the rules want killed is in reach.
     bool fighting = false;
 

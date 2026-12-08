@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 namespace poe::sim {
@@ -32,6 +33,13 @@ bool stall_watched(TaskKind kind) {
     return kind != TaskKind::Explore && kind != TaskKind::Leave && kind != TaskKind::Learn;
 }
 
+// A door is opened on the way (DoorOpener), never decided on: one here is a
+// bug in decide.
+[[noreturn]] void not_a_task(TaskKind kind) {
+    std::fprintf(stderr, "Pilot: %s is not a task\n", task_kind_name(kind));
+    std::abort();
+}
+
 PilotMode mode_of(TaskKind kind) {
     switch (kind) {
         case TaskKind::Leave:
@@ -47,6 +55,8 @@ PilotMode mode_of(TaskKind kind) {
             return PilotMode::Learn;
         case TaskKind::Explore:
             break;
+        case TaskKind::Door:
+            not_a_task(kind);
     }
     return PilotMode::Route;
 }
@@ -347,6 +357,8 @@ Intent Pilot::run(const World& w, const Task& task) {
             return trainer_.run(w);
         case TaskKind::Explore:
             break;
+        case TaskKind::Door:
+            not_a_task(task.key.kind);
     }
     Intent in;
     in.what = Intent::Do::Route;
